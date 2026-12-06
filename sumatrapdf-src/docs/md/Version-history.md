@@ -8,6 +8,24 @@ TumatraPDF is a fork of SumatraPDF (~3.7-pre baseline) with custom features (fla
 - **Self-update**: the app checks the repo's `update.txt` daily and can download and replace itself with the latest GitHub Release build (unsigned portable exe — updated in place via a helper script).
 - **Removed commands:** `CmdContributeTranslation` (translations for the fork are not managed via apptranslator).
 
+**TumatraPDF 1.0.23 (2026-12-06)**
+
+Annotations created from the toolbar and menu now land on the page you clicked while Two Columns is on, instead of the wrong page (and a possible crash near the end of the book). Auto-scroll stays usable while the flashcard toolbar is open; only an active Study session disables it. The flashcard toolbar's second row is no longer clipped on narrow windows.
+
+Each window keeps its own study session: two windows no longer mix reading and study time, and the Home list still shows one line per session with totals summed. The prewarmer loads the page of a card in another document and moves that document to the card in the background while you keep reading, so the next card is ready when you get there.
+
+The study filter now lists the session's documents with their card counts and gains a "Session study" switch that studies the whole session at once; the Apply button is gone, since every change applies immediately. A floating label shows the chapter you are in (chapter/sub-chapter path), shortened to fit, with its maximum length as a setting.
+
+The update confirmation window's buttons are now visible, complete and act on the click.
+
+**New commands:**
+
+(none)
+
+**New command-line arguments:**
+
+(none)
+
 ---
 
 **next: 3.7 (upstream SumatraPDF reference, below is upstream's own history)**

@@ -1,7 +1,7 @@
 [English](README.md) · **Español**
 
 > **Última actualización:** 2026-11-23 · base: [README.md](README.md) `v1.0.20`
-<!-- readme-sync: source-blob=4f5be15ad7624cb1a931543695e113c1944d83eb version=1.0.21 synced=2026-11-25 -->
+<!-- readme-sync: source-blob=b717f126a663a3afa3d2b399eb341ea849e76b5c version=1.0.23 synced=2026-12-06 -->
 
 # TumatraPDF
 
@@ -67,6 +67,10 @@ También funciona junto con otras herramientas: `Two Columns:on` `Autoscroll:on`
 
 - `Hold`: guarda rápidamente tu posición de lectura para que puedas ir a otra sesión del libro y volver justo donde te detuviste.
 
+#### Etiqueta de capítulo flotante
+
+- Una etiqueta flotante muestra el capítulo en el que estás (ruta de capítulo/subcapítulo), acortada para que quepa en la ventana; el largo máximo es un ajuste
+___
 ### FLASHCARDS
 Tarjetas estilo Anki creadas dentro de documentos PDF.
 #### Creación
@@ -85,7 +89,7 @@ Barra secundaria que te permite estudiar las tarjetas dentro de este PDF. Algori
 - `Delete`: elimina la _tarjeta_ activa
 - `Order`: modifica el orden de las tarjetas _repasadas_ y _nuevas_
 - `List`: tarjetas dentro de este documento
-- `Filter`: repasa tarjetas de una región específica o de un capítulo (marcadores) de un documento, O estudia entre varios documentos abiertos en la misma **sesión**
+- `Filter`: repasa tarjetas de una región específica o de un capítulo (marcadores) de un documento, O estudia entre varios documentos abiertos en la misma **sesión** — el diálogo lista los documentos de la sesión con su número de tarjetas y un interruptor "Session study" estudia toda la sesión de una vez; cada cambio se aplica inmediatamente (sin botón Aplicar)
 - `Import`:
 	- convierte resaltados normales en flashcards (los duplica para conservar el formato original)
 	- importa tarjetas del **mismo documento** editadas por otra persona. Puedes dividir las tarjetas para trabajar con tus compañeros de estudio e importar las suyas en un único archivo compartido.

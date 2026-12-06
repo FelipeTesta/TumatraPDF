@@ -4,6 +4,17 @@ Per-version changelog for TumatraPDF — new functions + bug fixes, newest first
 Feature details live in [README.md](README.md); full per-session development
 history in [LOG.md](LOG.md).
 
+## v1.0.23 (2026-12-06)
+
+- **Annotations now land on the page you clicked in Two Columns:** text note, stamp, drawing and pasted-image annotations created from the toolbar/menu used to land on the wrong page (and could crash near the end of the book); they now go to the page under the cursor.
+- **Auto-scroll stays usable while the flashcard toolbar is open:** entering an active Study session is what stops auto-scroll, not just opening the toolbar.
+- **Flashcard toolbar no longer clipped:** its second row stays fully visible when the window is narrow.
+- **Each window keeps its own study session:** two windows no longer mix reading and study time; the Home list still shows one line per session with totals summed.
+- **Next card ready when you switch documents:** the prewarmer now loads the page of a card in another document in the background while you keep reading, so it waits for you when you get there.
+- **Study filter reworked:** the dialog lists the session's documents with their card counts, a "Session study" switch studies the whole session at once, and the Apply button is gone (every change applies immediately).
+- **Floating chapter label:** a label shows the chapter/sub-chapter path you're in, shortened to fit; its maximum length is a setting.
+- **Update confirmation fixed:** the buttons in the "new version available" window are visible, complete and act on the click.
+
 ## v1.0.22 (2026-11-25)
 
 - **Flashcard study no longer freezes:** the render cache used a quadratic algorithm on every repaint; now each rating takes 13-46 ms instead of locking the UI thread.
@@ -53,6 +64,7 @@ history in [LOG.md](LOG.md).
 - **Dark theme details:** the Annotations window caption and the Import dialog are dark in the dark theme.
 
 ## v1.0.18 (2026-11-16)
+
 - **Markdown preview in Explorer Preview Pane:** `.md` files render in the Windows Preview Pane through TumatraPDF's preview handler (WebView2), with mermaid/markdown support — previously only PDFs/XPS/images were previewable.
 - **Dark Installer & Uninstaller:** both windows render in dark theme (brand tile, monochrome logo, off-white text); checkbox labels are readable (off-white on dark); the "hide options" path is removed. Installer identity updated (FTesta wordmark splash, TumatraPDF icon, publisher attribution).
 - **Color tokens harmonized (DsAccents):** dark theme paints through shared design tokens — selection toolbar, link badges, toolbar/sidebar chrome, flashcard sidebar and Home page use consistent accent colors and hover/pressed states.

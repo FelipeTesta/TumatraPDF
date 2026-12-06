@@ -66,6 +66,10 @@ ___
 #### Hold
 
 - `Hold`: Quick stores your reading position so you can go to another session of the book and quickly return for where you stopped
+
+#### Chapter label
+
+- A floating label shows the chapter you are in (chapter/sub-chapter path), shortened to fit the window; the maximum length is a setting
 ___
 ### FLASHCARDS
 Anki style cards made inside PDF documents.
@@ -85,7 +89,7 @@ Secundary toolbar allows you to study the cards inside this PDF. SM-2 spaced rep
 - `Delete`: Deletes active _card_
 - `Order`: modify order of _revised_ and _new_ cards
 - `List`: Cards inside this document
-- `Filter`: Review cards from a specific region, chapter (bookmarks) of one document OR to study between multiple documents opened in the same **session** 
+- `Filter`: Review cards from a specific region, chapter (bookmarks) of one document OR to study between multiple documents opened in the same **session** — the dialog lists the session's documents with their card counts and a "Session study" switch studies the whole session at once; every change applies immediately (no Apply button)
 - `Import`:
 	- Convert normal highlights to flashcards (duplicate them so the original formating is kept)
 	- Import cards from **same document** edited from another person. You can split the card making work with your study friends then import their cards into a single shared file.
