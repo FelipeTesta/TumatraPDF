@@ -246,10 +246,16 @@
     <ClInclude Include="..\src\Flashcard.h">
       <Filter>src</Filter>
     </ClInclude>
+    <ClInclude Include="..\src\FlashcardChapterPath.h">
+      <Filter>src</Filter>
+    </ClInclude>
     <ClInclude Include="..\src\FlashcardSidebar.h">
       <Filter>src</Filter>
     </ClInclude>
     <ClInclude Include="..\src\FlashcardStats.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\FlashcardToolbar.h">
       <Filter>src</Filter>
     </ClInclude>
     <ClInclude Include="..\src\FormFields.h">
@@ -773,7 +779,9 @@
     <ClCompile Include="..\src\EngineMupdf.cpp">
       <Filter>src</Filter>
     </ClCompile>
-
+    <ClCompile Include="..\src\EngineMupdf_Preview.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\EnginePs.cpp">
       <Filter>src</Filter>
     </ClCompile>
@@ -805,6 +813,9 @@
       <Filter>src</Filter>
     </ClCompile>
     <ClCompile Include="..\src\Flashcard.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\FlashcardChapterPath.cpp">
       <Filter>src</Filter>
     </ClCompile>
     <ClCompile Include="..\src\FlashcardSidebar.cpp">

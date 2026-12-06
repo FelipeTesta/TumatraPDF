@@ -690,6 +690,7 @@ function sumatrapdf_files()
     "Flashcard.*",
     "FlashcardSidebar.*",
     "FlashcardToolbar.*",
+    "FlashcardChapterPath.*",
     "FlashcardStats.*",
     "Commands_Flashcard.*",
     "Commands_AutoScroll.*",
