@@ -280,6 +280,7 @@ end
 function static_app_objdir()
   for_each_out_config(function(platform, config, outDir)
     filter { platform, config }
+    targetdir(outDir)
     project_objdir(outDir, "obj-s")
   end)
 end
@@ -287,6 +288,7 @@ end
 function dll_app_objdir()
   for_each_out_config(function(platform, config, outDir)
     filter { platform, config }
+    targetdir(outDir)
     project_objdir(outDir, "obj")
   end)
 end

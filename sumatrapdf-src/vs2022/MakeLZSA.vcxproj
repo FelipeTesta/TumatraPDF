@@ -269,112 +269,112 @@
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <LinkIncremental>true</LinkIncremental>
-    <OutDir>$(ProjectDir)..\..\out\dbg32\</OutDir>
+    <OutDir>$(ProjectDir)..\out\dbg32\</OutDir>
     <IntDir>$(ProjectDir)..\out\dbg32\obj-s\MakeLZSA\</IntDir>
     <TargetName>MakeLZSA</TargetName>
     <TargetExt>.exe</TargetExt>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <LinkIncremental>true</LinkIncremental>
-    <OutDir>$(ProjectDir)..\..\out\dbg64\</OutDir>
+    <OutDir>$(ProjectDir)..\out\dbg64\</OutDir>
     <IntDir>$(ProjectDir)..\out\dbg64\obj-s\MakeLZSA\</IntDir>
     <TargetName>MakeLZSA</TargetName>
     <TargetExt>.exe</TargetExt>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">
     <LinkIncremental>true</LinkIncremental>
-    <OutDir>$(ProjectDir)..\..\out\dbgarm64\</OutDir>
+    <OutDir>$(ProjectDir)..\out\dbgarm64\</OutDir>
     <IntDir>$(ProjectDir)..\out\dbgarm64\obj-s\MakeLZSA\</IntDir>
     <TargetName>MakeLZSA</TargetName>
     <TargetExt>.exe</TargetExt>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug x64_asan|x64'">
     <LinkIncremental>false</LinkIncremental>
-    <OutDir>$(ProjectDir)..\..\out\dbg64_asan\</OutDir>
+    <OutDir>$(ProjectDir)..\out\dbg64_asan\</OutDir>
     <IntDir>$(ProjectDir)..\out\dbg64_asan\obj-s\MakeLZSA\</IntDir>
     <TargetName>MakeLZSA</TargetName>
     <TargetExt>.exe</TargetExt>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='DebugFull|Win32'">
     <LinkIncremental>true</LinkIncremental>
-    <OutDir>$(ProjectDir)..\..\out\dbgfull32\</OutDir>
+    <OutDir>$(ProjectDir)..\out\dbgfull32\</OutDir>
     <IntDir>$(ProjectDir)..\out\dbgfull32\obj-s\MakeLZSA\</IntDir>
     <TargetName>MakeLZSA</TargetName>
     <TargetExt>.exe</TargetExt>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='DebugFull|x64'">
     <LinkIncremental>true</LinkIncremental>
-    <OutDir>$(ProjectDir)..\..\out\dbgfull64\</OutDir>
+    <OutDir>$(ProjectDir)..\out\dbgfull64\</OutDir>
     <IntDir>$(ProjectDir)..\out\dbgfull64\obj-s\MakeLZSA\</IntDir>
     <TargetName>MakeLZSA</TargetName>
     <TargetExt>.exe</TargetExt>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='DebugFull|ARM64'">
     <LinkIncremental>true</LinkIncremental>
-    <OutDir>$(ProjectDir)..\..\out\dbgfullarm64\</OutDir>
+    <OutDir>$(ProjectDir)..\out\dbgfullarm64\</OutDir>
     <IntDir>$(ProjectDir)..\out\dbgfullarm64\obj-s\MakeLZSA\</IntDir>
     <TargetName>MakeLZSA</TargetName>
     <TargetExt>.exe</TargetExt>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='DebugFull x64_asan|x64'">
     <LinkIncremental>false</LinkIncremental>
-    <OutDir>$(ProjectDir)..\..\out\dbgfull64_asan\</OutDir>
+    <OutDir>$(ProjectDir)..\out\dbgfull64_asan\</OutDir>
     <IntDir>$(ProjectDir)..\out\dbgfull64_asan\obj-s\MakeLZSA\</IntDir>
     <TargetName>MakeLZSA</TargetName>
     <TargetExt>.exe</TargetExt>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
     <LinkIncremental>false</LinkIncremental>
-    <OutDir>$(ProjectDir)..\..\out\rel32\</OutDir>
+    <OutDir>$(ProjectDir)..\out\rel32\</OutDir>
     <IntDir>$(ProjectDir)..\out\rel32\obj-s\MakeLZSA\</IntDir>
     <TargetName>MakeLZSA</TargetName>
     <TargetExt>.exe</TargetExt>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <LinkIncremental>false</LinkIncremental>
-    <OutDir>$(ProjectDir)..\..\out\rel64\</OutDir>
+    <OutDir>$(ProjectDir)..\out\rel64\</OutDir>
     <IntDir>$(ProjectDir)..\out\rel64\obj-s\MakeLZSA\</IntDir>
     <TargetName>MakeLZSA</TargetName>
     <TargetExt>.exe</TargetExt>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">
     <LinkIncremental>false</LinkIncremental>
-    <OutDir>$(ProjectDir)..\..\out\arm64\</OutDir>
+    <OutDir>$(ProjectDir)..\out\arm64\</OutDir>
     <IntDir>$(ProjectDir)..\out\arm64\obj-s\MakeLZSA\</IntDir>
     <TargetName>MakeLZSA</TargetName>
     <TargetExt>.exe</TargetExt>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release x64_asan|x64'">
     <LinkIncremental>false</LinkIncremental>
-    <OutDir>$(ProjectDir)..\..\out\rel64_asan\</OutDir>
+    <OutDir>$(ProjectDir)..\out\rel64_asan\</OutDir>
     <IntDir>$(ProjectDir)..\out\rel64_asan\obj-s\MakeLZSA\</IntDir>
     <TargetName>MakeLZSA</TargetName>
     <TargetExt>.exe</TargetExt>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseAnalyze|Win32'">
     <LinkIncremental>false</LinkIncremental>
-    <OutDir>$(ProjectDir)..\..\out\rel32_prefast\</OutDir>
+    <OutDir>$(ProjectDir)..\out\rel32_prefast\</OutDir>
     <IntDir>$(ProjectDir)..\out\rel32_prefast\obj-s\MakeLZSA\</IntDir>
     <TargetName>MakeLZSA</TargetName>
     <TargetExt>.exe</TargetExt>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseAnalyze|x64'">
     <LinkIncremental>false</LinkIncremental>
-    <OutDir>$(ProjectDir)..\..\out\rel64_prefast\</OutDir>
+    <OutDir>$(ProjectDir)..\out\rel64_prefast\</OutDir>
     <IntDir>$(ProjectDir)..\out\rel64_prefast\obj-s\MakeLZSA\</IntDir>
     <TargetName>MakeLZSA</TargetName>
     <TargetExt>.exe</TargetExt>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseAnalyze|ARM64'">
     <LinkIncremental>false</LinkIncremental>
-    <OutDir>$(ProjectDir)..\..\out\arm64_prefast\</OutDir>
+    <OutDir>$(ProjectDir)..\out\arm64_prefast\</OutDir>
     <IntDir>$(ProjectDir)..\out\arm64_prefast\obj-s\MakeLZSA\</IntDir>
     <TargetName>MakeLZSA</TargetName>
     <TargetExt>.exe</TargetExt>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseAnalyze x64_asan|x64'">
     <LinkIncremental>false</LinkIncremental>
-    <OutDir>$(ProjectDir)..\..\out\rel64_prefast_asan\</OutDir>
+    <OutDir>$(ProjectDir)..\out\rel64_prefast_asan\</OutDir>
     <IntDir>$(ProjectDir)..\out\rel64_prefast_asan\obj-s\MakeLZSA\</IntDir>
     <TargetName>MakeLZSA</TargetName>
     <TargetExt>.exe</TargetExt>
