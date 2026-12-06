@@ -9,9 +9,7 @@ Un lector de PDF para sesiones largas y un motor de flashcards integrado (en des
 
 ## 📹 Míralo en acción
 
-[![Presentación de TumatraPDF](https://img.youtube.com/vi/1lx40vES_sk/maxresdefault.jpg)](https://youtu.be/1lx40vES_sk)
-
-**▶ Ver la presentación:** [Tumatra PDF v120 with Flashcards](https://youtu.be/1lx40vES_sk) — un recorrido por la app para sesiones largas de lectura y las flashcards integradas.
+<a href="https://youtu.be/1lx40vES_sk" target="_blank" rel="noopener"><img src="https://img.youtube.com/vi/1lx40vES_sk/maxresdefault.jpg" alt="Presentación de TumatraPDF"></a>
 
 ## Créditos
 
@@ -97,6 +95,7 @@ Barra secundaria que te permite estudiar las tarjetas dentro de este PDF. Algori
 > Puedes 'ver' las regiones marcadas como flashcards en otros programas de PDF, pero solo podrás estudiarlas dentro de `Tumatra PDF`
 
 El historial de estudio se guarda dentro de una carpeta `Profile Data` que puedes cambiar en `Profile Sync`. También puedes ubicarla en una carpeta sincronizada en la nube, como _Google Drive_, y compartirla entre varias PCs (solo Windows por ahora — multiplataforma es un objetivo futuro).
+
 ### Pestañas y sesiones ⭕🟢
 
 #### SESIONES
@@ -110,50 +109,49 @@ Sincroniza _sesiones_ para abrir rápido varios documentos que usas con frecuenc
 	- `Delete`
 - `Ctrl+N` inicia una ventana no sincronizada.
 - `Alt+clic` en las pestañas para cerrar documentos — el botón `[x]` fue eliminado
+
 ### Estadísticas y perfil
 
 #### Estadísticas de lectura
-
 - La lectura con `autoscroll` se registra por documento y por día, y se muestra en un panel `Home`.
 - Ranking de más leídos, totales de Hoy/Total, mapa de calor de 365 días y gráfico anual; el total maestro sobrevive al renombrar o mover un libro.
-#### Memoria y sincronización del perfil
 
+#### Memoria y sincronización del perfil
 - Todo el tiempo de lectura, los datos de flashcards y el estado por libro en un único `tumatraPDF-data_1.json` que se puede exportar, importar y sincronizar (por ejemplo, con Google Drive).
 - El botón "🔁 Sync" de `Home` abre la ventana `Profile Sync`; 9 copias de seguridad locales rotativas; el ajuste `profileDataDir` apunta a una carpeta sincronizada; importación de portable→instalado.
 - `Profile Sync`: define la carpeta de datos (una sola raíz para perfil + copias + estadísticas + estudio), fusión correcta (conserva el total diario mayor y el estado más nuevo por tarjeta), interfaz honesta con una línea de estado y copias de seguridad navegables por teclado.
+
 ### Edición
 
 #### Edición de imágenes (clic derecho sobre una imagen)
-
 - `Replace Image`, `Edit With Paint`, `Crop/Resize` y `Copy Image` al portapapeles — se muestran solo cuando hay una imagen bajo el cursor.
 - Los cambios de `Crop/Resize` se escriben de vuelta en el PDF al guardar; la proporción se conserva arrastrando con `Shift`.
 
 #### Edit mode
-
 - Pega una imagen del portapapeles en la página actual y ubícala con un clic; arrastra los tiradores para moverla o recortarla; `Apply` escribe los cambios en el PDF.
 - Se activa y desactiva desde la barra de herramientas; es mutuamente excluyente con `Arch Tools` y `Flashcards`.
 
 #### Capture tool (Shift+S)
-
 - Dibuja un rectángulo sobre la página para capturarla al DPI del documento y copiarla al portapapeles.
 - Funciona en la página donde empezó el arrastre; se cierra automáticamente después de capturar; `Esc` cancela.
-#### Arch Tools (escala y medición)
 
+#### Arch Tools (escala y medición)
 - Para PDFs de arquitectura: dibuja una línea, ingresa su longitud real y luego mide x/y/longitud en unidades reales.
 - `Radius` (arco de 3 clics) y `Ref Line` (línea guía de página completa); borra líneas individuales con `E`.
 - Las restricciones de conflicto evitan que `Arch Tools`, `Flashcards`, `AutoScroll`, `Scan Mode` y `Trim` se superpongan.
-#### Barra lateral de marcadores editable
 
+#### Barra lateral de marcadores editable
 - Agrega marcadores para la página actual; con clic derecho puedes `Rename`, `Delete` o `Update`; arrastra para reordenar y aplicar sangría con una línea guía blanca.
 - Los cambios se guardan en el PDF al guardar y se conservan al reabrir.
+
 ### Actualización
 
 #### Sistema de actualización AUTOMÁTICA
-
 - La aplicación consulta a diario sus propias GitHub Releases (`update.txt`) en lugar de las comprobaciones de SumatraPDF upstream; descarga, valida (cabecera MZ + tamaño) y se reemplaza a sí misma (portable) o ejecuta el instalador (instalado).
 - Totalmente aislada de SumatraPDF upstream: directorio, claves de registro, archivo de ajustes y nombre del exe propios.
 
 ---
+
 ## Descarga y sistema de actualización
 
 - **Releases:** compiladas por GitHub Actions a partir de etiquetas `v*` — descarga `TumatraPDF-portable-win64.exe` (solo ejecutar) o `TumatraPDF-install-win64.exe` (instalador) desde [Releases](https://github.com/FelipeTesta/TumatraPDF/releases)
@@ -167,21 +165,7 @@ TumatraPDF no está firmado con código, así que la primera vez que Windows eje
 
 Haz clic en "Más información" -> "Ejecutar de todos modos"; o haz clic derecho en el archivo -> Propiedades -> marca "Desbloquear" al final -> Aplicar; o en PowerShell: `Unblock-File .\TumatraPDF-portable-win64.exe`.
 
-El instalador descargado lleva la marca de la Web (advierte una vez al ejecutarlo); la app que instala se extrae localmente desde el payload embebido y nunca lleva la marca, así que la app instalada no advierte. El portable es el archivo descargado — conserva la marca y hay que desbloquearlo una vez ("Más información -> Ejecutar de todos modos" / Propiedades -> Desbloquear); eliminamos el auto-desbloqueo al inicio porque es una solución ineficaz para SmartScreen en un binario sin firmar Y un detonante clásico de falsos positivos en antivirus. Windows recuerda la aprobación para ese archivo.
-
-**Algunos productos antivirus también marcan compilaciones sin firmar — ver la siguiente sección.**
-
-### Falsos positivos de antivirus en compilaciones sin firmar
-
-**Los binarios de las versiones no están firmados con código.** SumatraPDF upstream tampoco está firmado — su documentación indica que los falsos positivos de antivirus son comunes en binarios de Windows sin firmar. Por eso, Windows SmartScreen puede avisar, y los productos antivirus que dependen de heurísticas (motores de "comportamiento" / "control de amenazas avanzado") pueden marcar un binario recién publicado y sin firmar como sospechoso. Una detección en una compilación sin firmar es, en la mayoría de los casos, un falso positivo, no una infección.
-
-**Qué cambió para que la compilación actual pase limpio:** la app ya no borra su propia marca de la Web (Mark of the Web) al iniciar, y la auto-actualización ya no lanza un `.bat` auxiliar a través de `cmd.exe` — ambos comportamientos son exactamente lo que los motores heurísticos penalizan. Las compilaciones actuales pasan limpias en la máquina que reportó el problema (0 cuarentenas, 0 reportes de fallo).
-
-**Cómo verificar que el archivo es nuestro:** cada versión publica el SHA-256 de ambos archivos (el portable y el instalador) en las notas de la versión. Si el hash de tu archivo coincide, el archivo es byte a byte lo que publicamos y cualquier detección es un falso positivo.
-
-**Qué hacer:** agrega una exclusión para el archivo (o su carpeta) en tu antivirus — **no** desactives la protección. Si sigue marcando, abre un issue con el nombre del producto antivirus y el ID de la detección para que podamos actuar.
-
-**Caso concreto:** en noviembre de 2026 un antivirus (el "Advanced Threat Control" de Bitdefender) puso en cuarentena una versión publicada — detección `ATC.Malicious`, id `SuspiciousBehavior.54B279F15D24AA5B` — por los dos comportamientos descritos arriba; tras la corrección, los nuevos binarios ya no lo disparan. Ver `SECURITY.md` para el informe completo del incidente.
+La versión instalada advierte solo una vez (el instalador elimina la marca de descarga); la versión portable deja de advertir después del primer lanzamiento. Si Defender pone el archivo en cuarentena en su lugar, compara su SHA-256 con los hashes publicados en las notas de la versión y abre un issue si difieren.
 
 ## Arquitectura
 

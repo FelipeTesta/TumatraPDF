@@ -1,4 +1,5 @@
-// dot-sync: verified=2026-11-25 refs=ffed2df6c06e
+// dot-sync: verified=2026-12-06 refs=eeab9ba0b7a3
+﻿// dot-sync: verified=2026-12-06 refs=eeab9ba0b7a3
 digraph ProfilePortableDrive {
     rankdir=TB;
     node [shape=box, style=rounded, fontname="Consolas", fontsize=9];
@@ -7,7 +8,7 @@ digraph ProfilePortableDrive {
 
     // ===================== TWO APPS, TWO ROOTS (user's real layout) =====================
     subgraph cluster_portable {
-        label="PORTABLE app (user's daily driver) — repo Compiled build";
+        label="PORTABLE app (user's daily driver) ÔÇö repo Compiled build";
         color="#4caf50";
         style=filled;
         fillcolor="#e8f5e9";
@@ -33,7 +34,7 @@ NOT in exe dir:\nFlashcardStudyDir = G:\\Meu Drive\\3 Arquivos\n(5 md5.json file
     }
 
     subgraph cluster_installed {
-        label="INSTALLED app — v1.0.17 (15/11 00:48), fresh start";
+        label="INSTALLED app ÔÇö v1.0.17 (15/11 00:48), fresh start";
         color="#2196f3";
         style=filled;
         fillcolor="#e3f2fd";
@@ -46,8 +47,8 @@ TabGroups ~10 lines | FileStates ~253 lines\nSessionData ~60 lines
 NO profileDataDir | NO flashcardStudyDir", fillcolor="#90caf9", style=filled];
         i_profile [label="%LOCALAPPDATA%\\TumatraPDF\\tumatraPDF-data_1.json
 1,219 B (EMPTY husk, books:{})
-NO perDoc/day rows — nothing was adopted\nstats\\: reading 15B | flashcard 0B", fillcolor="#90caf9", style=filled];
-        i_study [label="%LOCALAPPDATA%\\TumatraPDF\\FlashcardStudy\\ — EMPTY\n(installed has zero study books)", fillcolor="#90caf9", style=filled];
+NO perDoc/day rows ÔÇö nothing was adopted\nstats\\: reading 15B | flashcard 0B", fillcolor="#90caf9", style=filled];
+        i_study [label="%LOCALAPPDATA%\\TumatraPDF\\FlashcardStudy\\ ÔÇö EMPTY\n(installed has zero study books)", fillcolor="#90caf9", style=filled];
     }
 
     p_exe -> p_settings;
@@ -59,7 +60,7 @@ NO perDoc/day rows — nothing was adopted\nstats\\: reading 15B | flashcard 0B"
 
     // ===================== WHY THE PORTABLE->INSTALL IMPORT DOES NOTHING =====================
     subgraph cluster_f5 {
-        label="Root cause — ProfImportPortableInstall (ProfileData.cpp, F5, s36-br F4-lineage)";
+        label="Root cause ÔÇö ProfImportPortableInstall (ProfileData.cpp, F5, s36-br F4-lineage)";
         color="#f44336";
         style=filled;
         fillcolor="#ffebee";
@@ -68,7 +69,7 @@ NO perDoc/day rows — nothing was adopted\nstats\\: reading 15B | flashcard 0B"
 (1) gForTesting -> skip
 (2) IsRunningInPortableMode() -> return (we ARE installed)
 (3) profileDataDir advanced-set -> RETURN early (user custom root)", fillcolor="#ffcdd2", style=filled];
-        f5_probe [label="Probe paths — ADJACENT TO THE INSTALLED EXE ONLY:
+        f5_probe [label="Probe paths ÔÇö ADJACENT TO THE INSTALLED EXE ONLY:
   <installExeDir>\\tumatraPDF-data_1.json
   <installExeDir>\\FlashcardStudy\\*.json
   <installExeDir>\\reading-stats.txt / flashcard-stats.txt
@@ -103,14 +104,14 @@ FileStates (trim/zoom/readingTimeSec) stay unmirrored", fillcolor="#fff9c4", sty
   stats\\ sidecars         (R9o: reading-stats.txt /
      flashcard-stats.txt; copy-migrated on load)
   study\\<md5>.json        (when FlashcardStudyDir EMPTY:
-     default root study\\ — covers BOTH apps)
+     default root study\\ ÔÇö covers BOTH apps)
   Drive conflicted copies  (ProfMergeConflictedCopies adopts
      tumatraPDF-data_*.json newest-wins/absent)
    Export: complete snapshot (primary + backup + stats + study),
       can overwrite existing destination (s69)
    Merge: keeps larger total per day, newer state per card
       (no longer wipes local study states / lowers trials)", fillcolor="#c8e6c9", style=filled];
-        nosync [label="DOES NOT SYNC — lives ONLY in each app's
+        nosync [label="DOES NOT SYNC ÔÇö lives ONLY in each app's
 TumatraPDF-settings.txt:
   Sessions / TabGroups / ActiveTabGroup / RestoreSession
   FileStates (trim/contrast/invert/zoom/pageNo per book,
@@ -131,9 +132,9 @@ primary is NOT clobbered if already present)", fillcolor="#bbdefb", style=filled
         syncs -> setfolder [style=dotted];
     }
 
-    // ===================== UNIFIED GOOGLE DRIVE ROOT — PLAN =====================
+    // ===================== UNIFIED GOOGLE DRIVE ROOT ÔÇö PLAN =====================
     subgraph cluster_plan {
-        label="Unification plan — single Drive root for BOTH apps (target: G:\\Meu Drive\\DriveSyncFiles\\TumatraPDF)";
+        label="Unification plan ÔÇö single Drive root for BOTH apps (target: G:\\Meu Drive\\DriveSyncFiles\\TumatraPDF)";
         color="#9c27b0";
         style=filled;
         fillcolor="#f3e5f5";
@@ -145,7 +146,7 @@ primary is NOT clobbered if already present)", fillcolor="#bbdefb", style=filled
    copy portable stats\\reading-stats.txt (205B) + flashcard-stats.txt (96B)
       -> <R>\\stats\\  (keep richer copies; installed 0B versions discarded)
    copy 5 portable md5.json from G:\\Meu Drive\\3 Arquivos -> <R>\\study\\
-   (md5 = hash of full PDF path — files stay valid for both apps)", fillcolor="#e1bee7", style=filled];
+   (md5 = hash of full PDF path ÔÇö files stay valid for both apps)", fillcolor="#e1bee7", style=filled];
         step3 [label="3. Portable settings (<exeDir>\\TumatraPDF-settings.txt):
    SET profileDataDir = <R>
    CLEAR FlashcardStudyDir (leave empty)
@@ -158,13 +159,13 @@ primary is NOT clobbered if already present)", fillcolor="#bbdefb", style=filled
    F4 migrate skipped (Drive primary already present);
    portable legacy <exeDir> sidecar leftovers = dead files (kept, never deleted)", fillcolor="#e1bee7", style=filled];
         step6 [label="6. SESSIONS (if wanted): copy portable settings -> installed settings
-   (same machine/user, same PDF paths — paths stay valid)
+   (same machine/user, same PDF paths ÔÇö paths stay valid)
    installs ALL sessions + FileStates from portable
-   ONLY DESTRUCTIVE STEP — overwrites installed's 515-line settings
+   ONLY DESTRUCTIVE STEP ÔÇö overwrites installed's 515-line settings
    product options: A) fresh sessions kept apart, B) full portable adopt", fillcolor="#fff9c4", style=filled];
         step7 [label="7. Steady state:
-   both apps share ONE Drive root — stats/books sync automatically
-   sessions stay per-app (documented limitation —
+   both apps share ONE Drive root ÔÇö stats/books sync automatically
+   sessions stay per-app (documented limitation ÔÇö
    settings file is local and never merged)
    AVOID running both apps against Drive simultaneously
    (last-writer-wins on whole-file save; Drive conflicted-copy

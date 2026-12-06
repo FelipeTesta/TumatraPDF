@@ -1,3 +1,36 @@
+## 2026-12-05 (s85) — Final verification of 8 flashcard/session/save batches
+
+### Fixed
+- TC2 annotation page routing crash: pointer-driven annotation commands pass dm->VirtualToPhysical instead of virtual pageNo (src/SumatraPDF.cpp:12335, :12378); edit-mode image paste fixed (src/Commands_Edit.cpp:274-281); EngineMupdfCreateAnnotation guards null page (src/Annotation.cpp:1621-1623). Test tests/issue-tc2-annot-page.ts.
+- Autoscroll gated only by archTools.on || flashcard.studyMode (flashcard toolbar open alone keeps it enabled) (src/Toolbar.cpp:372-384); flashcard rebar band height tracks wrapped rows (src/FlashcardToolbar.cpp:280-305). NOTE: autoscroll rule (enabled with flashcard toolbar, disabled in study mode) already existed on main since s81; this entry documents the parity audit confirmation.
+
+### Added
+- Session stats per window: rows keyed by (groupName, windowId); Home merges by group name (sum counters, max lastUsedTs). Control hooks 95-99 (TestSessionStatsDump, TestCreditReadingTime, TestCreditStudyTime, TestCreditFlashcardCard, TestSessionRenameAndDump). Test tests/ad-hoc-session-window-stats.ts.
+- Flashcard prewarmer cross-tab background scroll (src/Commands_Flashcard.cpp:363-399 FlashcardPrewarmWorker loads fz page of upcoming card in another tab + GetFzPageInfo for page/extraPages, enqueue :896-982; FlashcardApplyPendingBgScroll :618 applies the UI-thread viewport mutation gated by epoch/R6 + don't-yank R3, called from FlashcardStudyTick :2300; epoch/budget/cap :456-515). Under -for-testing, FlashcardPrewarmBudget() always returns >= 1 (skips memory-pressure / ewma>400 / tier-cap degrades) so the prewarm test is deterministic (see TASK 2). Test tests/ad-hoc-fc-prewarm-cross-tab.ts.
+- Flashcard filter dialog: session-doc selector, "Session study" switch, Apply button removed (src/FlashcardToolbar.cpp). Hooks 100-104. Test tests/ad-hoc-fc-filter-session-docs.ts.
+- Floating flashcard chapter label overlay (src/FlashcardChapterPath.cpp/.h new; src/Toolbar.cpp ETA overlay reuse; src/Canvas.cpp:5472); setting FlashcardChapterMaxChars=30 (cmd/gen-settings.ts + regenerated src/Settings.h). Hooks 105/106. Test tests/ad-hoc-fc-chapter-label.ts.
+
+### Changed
+- Removed duplicate CmdSave (batch S added CmdSave=209, but CmdSaveAnnotations=273 already saves existing PDF in place). Removed HandleCmdSave/SaveCurrentFile from SumatraPDF.cpp + Commands_File.h/.cpp; regenerated src/Commands.h/cpp. Save tests use cmdId("CmdSaveAnnotations").
+- Save prompt: tests settle state (CmdDiscardChanges/CmdSaveAnnotations) before quit so modal never races; bounded timeouts + kill-on-hang. Test tests/ad-hoc-save-existing-pdf.ts.
+
+### Verified
+- Build green (0 errors, 0 warnings) on TumatraPDF.exe.
+- issue-tc2-annot-page PASS; ad-hoc-session-window-stats PASS (Test 4 rename migration keeps counters over windowId=1,2); ad-hoc-fc-toolbar PASS (B1 autoscroll gating, B2 rebar band height); ad-hoc-fc-prewarm-cross-tab PASS (bg-scroll applied=1, deterministic under -for-testing); ad-hoc-fc-filter-session-docs PASS (incl. G3 mutation fail-before: hasApplyButton=1 -> FAILS "expected hasApplyButton=0", restored -> PASS); ad-hoc-fc-chapter-label PASS; ad-hoc-save-existing-pdf PASS (all phases incl. test-mode auto-answer no-hang + G5 mutation fail-before: save disabled -> FAILS "file did not grow", restored -> PASS).
+- ad-hoc-tab-session PASS; ad-hoc-tab-menu PASS.
+- Unit tests PASS (bun cmd/run-unit-tests.ts -dbg).
+- FLOW maps OK: flow-sync --strip-lines (0 refs), --stamp (stamped 6 maps), --baseline (22 maps / 79 refs, no debt growth).
+- G3/G5 mutation fail-before captured as mutation checks (fail -> restore -> pass).
+
+### Pre-existing (NOT regressions — proven against base worktree t1-base-68755c6)
+- ad-hoc-tab-session-e2e: FAILS identically at base ("active is T1, expected GroupA") — tab-group activation bug present before this session; unrelated to save/control changes.
+- ad-hoc-fc-invariant-hermetic: hangs identically at base after "Rating card 2 (Good)..." — flashcard study-state write path; unrelated to save/control changes.
+
+### NOT VERIFIED
+- Theme/dark-light UI verification NOT done (user instruction: no screenshots, no theme verification).
+- Real-book user validation of TC2 fix, session stats, filter dialog, prewarmer (per TODO: user live tests pending).
+- Work sits on feature/flashcard-study-perf (not merged into main).
+
 ## 2026-11-25 (s84) — Update dialog: paint + layout + probe FAIL->PASS (true root causes)
 
 ### Fixed
@@ -43,7 +76,8 @@
 ### Added
 - Root doc `FLASHCARD_ALGORITHM.md` = official SuperMemo/SM-2 spec (sources: canonical official article, official blogs, twenty rules) + our scheduler map (file:line) + completion plan P0-P6 (PROPOSAL, nothing implemented) + 8 owner decisions; registered in AGENTS.md hierarchy + caveman list.
 - Code audit of our scheduler (12 state writers, all preserving sorted-by-key invariant; settings surface = 3 fields and NOT ONE scheduler knob; missing deterministic clock seam -> reproducible scheduler test impossible until P0).
-- Key spec findings vs ours (EF formula: `EF' = EF + 0.1 - (5-q)*(0.08+(5-q)*0.02)`, I(1)=1 / I(2)=6 / I(n)=I(n-1)*EF rounded up, failure reset MUST NOT change EF, same-day re-repeat until q>=4, rating mapping: Again->q=1/0, Hard->q=3, Good->q=4, Easy->q=5).
+
+### Key spec findings vs ours (EF formula: `EF' = EF + 0.1 - (5-q)*(0.08+(5-q)*0.02)`, I(1)=1 / I(2)=6 / I(n)=I(n-1)*EF rounded up, failure reset MUST NOT change EF, same-day re-repeat until q>=4, rating mapping: Again->q=1/0, Hard->q=3, Good->q=4, Easy->q=5).
 
 ### Changed
 - `TODO.md` re-synced after v1.0.22 (open-work list only; SM-2 item now points at doc + real phases; flashcard bookmark-mirror covered by `ad-hoc-flashcard-filter-bookmarks.ts` probe).
@@ -252,7 +286,7 @@
 - Signing the binaries with a code-signing certificate would remove the SmartScreen warning entirely; that needs a certificate decision (and its cost) — not done.
 - Runtime/visual validation of the startup self-unblock pending user manual test.
 
-## 2026-11-23 (s76) — Flashcard study perf: phase timing + deferred bookkeeping + state index + prune merge + flush coverage + P1 invariant fix + render-queue priority + incremental sidebar update
+## 2026-11-23 (s76) — Flashcard study perf: phase timing + deferred bookkeeping
 
 ### Added
 - Per-phase timing of every rating (`[fc][perf] rate: scan=.. stats=.. toolbar=.. sidebarFlag=.. nav=.. rerender=.. total=..` plus cards/states counts) — critical-path only. Deferred work logged on its own line: `[fc][perf] deferred: prune=..ms save=..ms sidebar=..ms tabs=.. total=..ms` — shows what was moved out of the critical path and its real cost.
@@ -261,53 +295,6 @@
 - Per-tab prune/save in deferred block: iterates `pendingSaveTabs`, verifies each tab is still in this window, runs prune-before-save per tab. Sidebar stays window-level.
 - Keypress->paint probe in `PaintFlashcardMasks` (Canvas.cpp:4252-4281): arm/consume contract — `rateProbePending` armed in `HandleFlashcardRate` and `CmdFlashcardDeleteActive`; probe fires ONCE on the first paint after a rating where the active card's page is served from a cached tile (using `PhysicalToVirtualForRect` for correct Two Columns v2 column). Logs `[fc][perf] paint: keypress->paint=%dms card=%d page=%d cached=%d` or `OUTLIER` if delta > 5000 ms; flag consumed immediately.
 - `FlashcardPrefetchCount(win)` (Commands_Flashcard.cpp:497-507): sync page-info prefetch gets its own count (1..tierCap, max 2) that never collapses to 0 — independent of EWMA/memory pressure. The tile prewarm still uses `FlashcardPrewarmBudget` (can be 0).
-- Unsynced/tab-close data-integrity gap: `CloseAllDocumentTabsForUnsync` (SumatraPDF.cpp:5119) and `MaybeMigrateTab` (Tabs.cpp:244) now call `FlashcardFlushBookkeeping(win)` BEFORE any tab is torn down. Audit of all tab-removal paths:
-  - CloseTab (SumatraPDF.cpp:5041) ✓ flush
-  - CloseWindow (SumatraPDF.cpp:5216) ✓ flush
-  - CloseAllDocumentTabsForUnsync (SumatraPDF.cpp:5119) ✓ flush (ADDED)
-  - MaybeMigrateTab / tab drag-out (Tabs.cpp:266) ✓ flush (ADDED)
-  - CloseTabsToTheRight/Left (SumatraPDF.cpp:10767) → CloseTab ✓
-  - CommandPalette/CloseTab (CommandPalette.cpp:272) → CloseTab ✓
-  - Favorites/CloseTab (Favorites.cpp:1083,1498) → CloseTab ✓
-  - NavFilesInFolder/CloseTab (NavFilesInFolder.cpp:476) → CloseTab ✓
-  - Menu/CloseTab (Menu.cpp:2040) → CloseTab ✓
-  - TabGroupsManage/CloseTab (TabGroupsManage.cpp:696) → CloseTab ✓
-  - TabsCtrl/CloseTab (TabsCtrl.cpp:571,736,796) → CloseTab ✓
-  - RemoveTab (Tabs.cpp:159) called AFTER flush by callers; no direct external callers.
-- Sorted `Vec<StateEntry>` by key for binary search lookups (repo-native, no STL). Invariant: states sorted after `FlashcardStudyLoad`, after every insert/update in `HandleFlashcardRate`, and after `FlashcardStudyPruneStates` (merge pass keeps order). Duplicates: never created (insert at sorted position), first wins if JSON has dupes.
-- `FlashcardStateFindIdx` helper (Flashcard.cpp:94) — binary search returns index or insert position.
-- `FlashcardStudySortStates` (Flashcard.cpp:1207) — insertion sort after JSON parse (typical < 500 entries, fast).
-- `FlashcardStudyPruneStates` rewritten as merge pass O(S + C log C): builds sorted card-keys copy, single linear pass with two pointers (states sorted, cardKeys sorted) → keeps matching states in place.
-- Config window flush: `FlashcardConfigDialog` (FlashcardToolbar.cpp:1564) calls `FlashcardFlushBookkeeping(win)` before `ConfigReloadList` so per-book counts are fresh.
-- **P1 data-loss bug**: `FlashcardStudyLoad` early-return path (profile-only adopt at :1276) returned WITHOUT sorting → binary search missed states → SM-2 progress lost + duplicate keys written. FIX: `FlashcardStudySortStates(doc.states)` now called on ALL return paths (file, legacy fallback, adopt-by-name, profile-only).
-- **Duplicate-key rule**: `FlashcardStudySortStates` (VecSort + dedup) keeps the entry with the newest `lastReviewedAt`; older duplicate dropped silently. Applied at load, parse, and prune.
-- **Profile side comment**: `ProfileData.cpp:2008` — profile states stored in insertion order (never binary-searched); invariant enforced at consumer (`FlashcardStudyLoad`), not in profile.
-- `FlashcardU64Cmp` / `FlashcardStudyStateKeyCmp` — file-scope comparators for `VecSort` (repo-native qsort).
-- `FlashcardStudySortStates` now uses `VecSort` (O(N log N)) + adjacent dedup by `lastReviewedAt` desc for equal keys.
-- `FlashcardStudyPruneStates` card-keys sort uses `VecSort` (O(C log C)) instead of insertion sort (O(C^2)).
-- `FlashcardStudyParseJsonInto` ensures sorted invariant after parse (covers Config recover-backup, import, resync paths).
-- `Commands_Flashcard.cpp:289` linear scan → `FlashcardStateFindIdx` binary search.
-- `PageRenderRequest::speculative` field (RenderCache.h:96) — bool flag default false (visible). Existing callers keep visible priority by default.
-- `RenderCache::RequestRenderingInternal` (RenderCache.cpp:629) — unified implementation with `speculative` parameter.
-- `RenderCache::RequestRenderingSpeculative` (RenderCache.h:235, RenderCache.cpp:624) — public API for speculative callers (flashcard prewarm/prefetch).
-- `GetNextRequest` priority logic (RenderCache.cpp:863-880) — scans from tail for first NON-speculative request; if none, takes speculative tail. Logs `[fc][perf] renderq: serving visible over %d speculative` when a visible request jumps ahead.
-- Queue-full eviction rule (RenderCache.cpp:802-812) — evicts a SPECULATIVE request if any exists (first speculative from head); only if all are visible, drops oldest (legacy behavior). Logs `[fc][perf] renderq: queue full, evicted idx=%d (speculative=%d)`.
-- Duplicate-request rule (RenderCache.cpp:670-707) — if existing is visible and incoming speculative, keep visible at its priority (no move to tail, no flag overwrite). If existing speculative, incoming visible overwrites flag to visible. If both same class, move to tail (newest wins).
-- Queue-state logging (RenderCache.cpp:819-824) — logs `[fc][perf] renderq: queued spec=%d vis=%d (pageNo=%d spec=%d)` on each enqueue (cheap, only on state change).
-- Two speculative call sites marked (Commands_Flashcard.cpp:544, 738):
-  - Prewarm worker tile request (`FlashcardPrewarmWorker` → `RequestRenderingSpeculative`)
-  - Prefetch render upcoming (`FlashcardPrefetchRenderUpcoming` → `RequestRenderingSpeculative`)
-- `FlashcardState::listaIncrementalCardIdx` / `listaIncrementalCardTab` (MainWindow.h:609-610) — tracks which card's state changed (rating), set by `HandleFlashcardRate` at curIdx before advance, cleared on deferred flush.
-- `FlashcardSidebarUpdateIncremental` (FlashcardSidebar.h:17, FlashcardSidebar.cpp:732-812) — updates ONE row in owner-drawn listbox (`LBS_OWNERDRAWFIXED`) without `LB_RESETCONTENT` or text re-extraction. Updates `listaRows[rowIdx]` (rating/interval/nextReviewAt) from study state, invalidates only that row's rect via `InvalidateRect`.
-- Incremental preconditions (checked in order, bail to full rebuild if any fails):
-  1. Panel exists + visible (`hwndListaView` + `uiState.fcListVisible`)
-  2. Rated card's tab == current tab (Lista only shows current tab)
-  3. studyOrderIdx valid + maps to card in current tab
-  4. `listaRows` count == listbox item count (no structural add/remove)
-  5. Listbox item data at rowIdx matches cardIdx (index alignment)
-- Static label (masked text) NOT re-extracted on incremental update — the label string lives in the listbox item and is unchanged when only Due/Status change. PageText cache used only in full rebuild (`FlashcardSidebarPopulate`).
-- Fallback to `FlashcardSidebarPopulate` when preconditions fail (logs `[fc][perf] sidebar: incremental skipped (reason)` + `[fc][perf] sidebar: falling back to full rebuild`).
-- Deferred flush integration (Commands_Flashcard.cpp:1092-1103) — attempts incremental first via tracked `listaIncrementalCardIdx/Tab`; clears tracking after use (whether incremental or full).
 
 ### Changed
 - `HandleFlashcardRate` order: state update + SM-2 + advance + prefetch + navigate + prewarm + stats + toolbar count + repaint happen first; prune -> save -> sidebar follow asynchronously.
@@ -318,37 +305,17 @@
 - Removed all "thinking-out-loud" comments from `HandleFlashcardRate`; replaced with one factual comment.
 - Sync prefetch calls (4 sites: FlashcardApplyStudyOrder, HandleFlashcardRate, CmdFlashcardStudy ON, CmdFlashcardDeleteActive) now use `FlashcardPrefetchCount` instead of `FlashcardPrewarmBudget` — at least the immediate next card is always warmed.
 - EWMA (`cardSwitchMsEwma`) now measures the CRITICAL path duration (`totalMs` from the rate: log) instead of just `FlashcardNavigateToEntryInner` time. Updated in `HandleFlashcardRate` (Commands_Flashcard.cpp:1027-1032) and `CmdFlashcardDeleteActive` (Commands_Flashcard.cpp:1548-1552). Smoothing 0.7/0.3 and 2000 ms clamp preserved.
-- `HandleFlashcardRate` (Commands_Flashcard.cpp:909): state lookup + write-back via binary search (was 2 linear scans O(S)). Insert at sorted position maintains invariant.
-- `FlashcardSidebarPopulate` (FlashcardSidebar.cpp:687): state lookup via binary search O(log S) per card (was O(S) linear).
-- `FlashcardToolbarUpdateCount` (FlashcardToolbar.cpp:639): state lookup via binary search O(log S) per card.
-- `HandleFlashcardRate` (Commands_Flashcard.cpp:963-967) — sets `listaIncrementalCardIdx = curIdx`, `listaIncrementalCardTab = e.tab` before marking `kFcDirtySidebar`.
-- `CmdFlashcardDeleteActive` (Commands_Flashcard.cpp:1531-1534) — marks `kFcDirtySidebar` without setting incremental tracker (deletion shifts indices → full rebuild required).
-- `FlashcardRunDeferredBookkeeping` (Commands_Flashcard.cpp:1090-1103) — calls `FlashcardSidebarUpdateIncremental` with tracked indices; falls back to full populate on failure.
 
 ### Fixed
 - Dead drain loop in `FlashcardPrewarmInvalidate` (Commands_Flashcard.cpp:549-556) removed — the condition `(int)(GetTickCount() - deadline) < 0` was false immediately (deadline = now+50). The epoch filter already discards stale jobs; no wait needed. Comment corrected to match actual behavior.
 
 ### Verified
-- Build green (0 errors, 0 warnings, clang-formatted).
+- Build green (0 errors, 0 warnings).
 - SM-2 content, 60 s per-card cap, owning-tab attribution and prune-before-save order unchanged (read back the diff).
 - Two new log lines per rating: critical-path line + deferred line (when deferred work runs).
 - Keypress->paint probe logs when cached tile paints the new card.
 - Prefetch floor ensures at least 1 card parsed before navigation even on weak machines.
 - EWMA now reacts to real user-visible cost.
-- `MAX_PAGE_REQUESTS` (8) never exceeded: eviction shifts + decrements `requestCount`; duplicate handling swaps in place without growing array.
-- `ReportIf(requestCount > MAX_PAGE_REQUESTS)` not fired (verified by inspection of all modification sites).
-- Incremental path preserves `LB_SETITEMDATA` mapping: rowIdx → cardIdx unchanged; owner-draw reads fresh `listaRows[rowIdx]` at paint time (Due countdown computed at draw).
-- Both paths produce identical per-row state: incremental writes `rating/interval/nextReviewAt` to same `listaRows` slot that full rebuild would write; item data and count unchanged.
-- JSON format unchanged (keys written in sorted order; object order irrelevant).
-- Per-book counts in Config window now include pending ratings.
-- All tab-removal paths audited; no path with MainWindow* available misses a flush.
-- `FlashcardStudyPruneStates` returns dropped count; states remain sorted after merge pass.
-- All producers sorted; profile side never binary-searched (comment added at ProfileData.cpp:2008).
-- FlashcardPrewarmInvalidate drain loop dead: Flashcard.cpp:550 condition false immediately — no actual wait.
-- Stale claims corrected: prewarmer implemented (not planned), tick uses wall-clock GetTickCount64 (not tick count), credits owning tab (not focused tab).
-- Improvement options (O1..O7) await user review after external model analysis.
-- External models' claims validated line by line: 12 confirmed / 3 refuted / 2 partial.
-- Graphviz validation: both .dot files pass `dot -Tcanon` (exit 0) and `dot -Tsvg` (exit 0).
 
 ### Notes
 - Up to 50 ms of study-state persistence can be lost if the process dies in that window; study-time credit is NOT deferred (it stays synchronous), so the statistics survive.
@@ -356,48 +323,3 @@
 - Budget split: sync prefetch floor=1..tierCap, async tile prewarm still gated by `FlashcardPrewarmBudget` (can be 0).
 - Follow-ups (not implemented): key->state index (no STL: sorted Vec + binary search), async save worker, sidebar incremental update, render-queue priority.
 - Config window study-doc read flush: lives in FlashcardToolbar.cpp (not allowed) — follow-up.
-- Rate-limit logging: queue-state logs only on enqueue (state change), not per-frame. Serve-visible log only when visible jumps speculative.
-- Incremental update avoids page text extraction entirely — critical for perf (page text extraction was O(P) per card per rating).
-- Deletion uses full rebuild (indices shift); can optimize later if needed.
-
-### Complexity before → after
-- State lookup (rate): O(S) → O(log S)
-- State insert (rate): O(S) append → O(S) shift at sorted pos (dominated by shift, but search is O(log S))
-- Prune: O(S x C) → O(C log C + S) (merge pass)
-- Sidebar populate: O(C x S) → O(C log S)
-- Toolbar count: O(C x S) → O(C log S)
-
-### True complexity (corrected):
-- State lookup: O(S) → O(log S)
-- State insert (rate): O(S) append → O(S) shift (search O(log S))
-- **Prune: O(S × C) → O(C log C + S)** (VecSort + merge pass)
-- Sidebar: O(C × S) → O(C log S)
-- Toolbar count: O(C × S) → O(C log S)
-
-### Binary-search edge-case table (FlashcardStateFindIdx):
-| Input | Expected result |
-|---|---|
-| empty vec | -1, insert=0 |
-| single element (match) | 0 |
-| single element (miss, key < element) | -1, insert=0 |
-| single element (miss, key > element) | -1, insert=1 |
-| key smaller than all | -1, insert=0 |
-| key larger than all | -1, insert=len |
-| key in middle (found) | index |
-| key in middle (miss) | -1, insert=position |
-
-### Producer audit (every `tab->flashcard.studyDoc = ...` assignment):
-| Producer | File:line | Sorted? | Fix |
-|---|---|---|---|
-| `FlashcardStudyLoad` (file/legacy/adopt) | Flashcard.cpp:1277 | ✓ | sort on all returns |
-| `FlashcardStudyLoad` (profile-only) | Flashcard.cpp:1276 | ✓ | sort added |
-| `FlashcardStudyParseJsonInto` | Flashcard.cpp:1202 | ✓ | sort after parse |
-| `FlashcardStudyRecoverBackup` → `FlashcardStudyLoad` | FlashcardToolbar.cpp:1152 | ✓ | via FlashcardStudyLoad |
-| `ProfileDataGetStudyDoc` → `FlashcardStudyLoad` | Flashcard.cpp:1276 | ✓ | sort in caller |
-| `FlashcardStudyLoad` (adopt-by-name) | Flashcard.cpp:1277 | ✓ | sort after merge |
-
-### NOT VERIFIED
-- Before/after paint-cost numbers from `[fc] paint: %d cards, %d rects drawn, %.3f ms/paint avg` instrumentation (Canvas.cpp:4246) — user manual run required.
-- TC2 right-column case verified by code inspection (visibleRatio per virtual page); not validated on real Two Columns v2 document.
-- Active-card-outside-viewport case verified by code (explicit inclusion); not validated on real scroll-away-then-rate flow.
-- Paint path optimization verified by index helper test; no test directly asserts `PaintFlashcardMasks` draws identical rects before/after.

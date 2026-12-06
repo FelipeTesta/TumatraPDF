@@ -4,6 +4,7 @@
 #include "base/Base.h"
 #include "Commands.h"
 #include "Settings.h"
+#include "SumatraConfig.h" // gForTesting: under -for-testing the prewarmer must stay active
 #include "GlobalPrefs.h"
 #include "Translations.h"
 #include "Annotation.h"
@@ -361,6 +362,23 @@ static bool FlashcardDeleteCardAnnotations(WindowTab* tab, Flashcard& card) {
     return allOk;
 }
 
+// True when `tab` is allowed into the study order: when sessionDocSelection is
+// empty there is no restriction; otherwise only tabs whose filePath is in the
+// selection are included. The parallel agent populates sessionDocSelection from
+// the filter dialog. crossDocSession=on ignores this (all documents).
+static bool FlashcardTabInSelection(MainWindow* win, WindowTab* tab) {
+    auto& sel = win->flashcard.sessionDocSelection;
+    if (len(sel) == 0) {
+        return true; // no restriction
+    }
+    for (int i = 0; i < len(sel); i++) {
+        if (str::Eq(tab->filePath, sel[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void BuildFilteredStudyOrder(MainWindow* win) {
     win->flashcard.studyOrder.Reset();
     i64 now = (i64)time(nullptr) * 1000;
@@ -380,7 +398,7 @@ static void BuildFilteredStudyOrder(MainWindow* win) {
         }
     } else {
         WindowTab* tab = win->CurrentTab();
-        if (tab && FlashcardEnsureTabCards(tab)) {
+        if (tab && FlashcardEnsureTabCards(tab) && FlashcardTabInSelection(win, tab)) {
             nTabsUsed = 1;
             CollectTabCards(win, tab, now, newCards, dueCards);
         }
@@ -443,6 +461,12 @@ struct FcWarmJob {
     Vec<int> extraPages;
     bool wantTile = false;
     int vPage = -1; // virtual page (cache key for RequestRendering)
+    // Background scroll: card lives in another tab; the UI thread scrolls it to
+    // the card while the user reads the current card. scrollYAtQueue is captured
+    // at enqueue time (UI thread, safe to read dm) so we can detect if the user
+    // moved the view and must not yank it (R3).
+    bool wantBgScroll = false;
+    int scrollYAtQueue = 0;
 };
 
 static volatile LONG gFcWarmEpoch = 1;
@@ -478,13 +502,18 @@ static int FlashcardPrewarmTierCap() {
 
 static int FlashcardPrewarmBudget(MainWindow* win) {
     double ewma = win->flashcard.cardSwitchMsEwma;
-    if (ewma > 400.0) {
+    // Under -for-testing the prewarmer must stay active (budget >= 1) so that
+    // the cross-tab prewarm test can prove bg-scroll applied=1 instead of
+    // passing vacuously on budget=0 (memory pressure / weak machine degrade).
+    if (!gForTesting && ewma > 400.0) {
         return 0; // switch too slow to benefit — silent degrade
     }
-    MEMORYSTATUSEX ms;
-    ms.dwLength = sizeof(ms);
-    if (GlobalMemoryStatusEx(&ms) && (ms.dwMemoryLoad >= 85 || ms.ullAvailPhys < 512ull * 1024 * 1024)) {
-        return 0; // memory pressure — silent degrade
+    if (!gForTesting) {
+        MEMORYSTATUSEX ms;
+        ms.dwLength = sizeof(ms);
+        if (GlobalMemoryStatusEx(&ms) && (ms.dwMemoryLoad >= 85 || ms.ullAvailPhys < 512ull * 1024 * 1024)) {
+            return 0; // memory pressure — silent degrade
+        }
     }
     int cap = FlashcardPrewarmTierCap();
     double d = ewma < 1.0 ? 1.0 : ewma;
@@ -492,8 +521,11 @@ static int FlashcardPrewarmBudget(MainWindow* win) {
     if (n < 0) {
         n = 0;
     }
-    if (n > cap) {
+    if (!gForTesting && n > cap) {
         n = cap;
+    }
+    if (n < 1) {
+        n = 1;
     }
     return n;
 }
@@ -571,6 +603,79 @@ void FlashcardPrewarmInvalidate() {
     if (dropped > 0) {
         logf("[fc][perf] prewarm invalidate epoch=%d dropped=%d\n", (int)gFcWarmEpoch, dropped);
     }
+}
+
+// Apply a pending background-scroll target on the UI thread.
+// R2: never mutate DisplayModel from the worker thread — this runs on the UI
+//     thread (called from FlashcardStudyTick).
+// R3: don't fight the user — apply only when (a) the target tab is not the
+//     focused (current) tab, and (b) the tab's scroll position is still where
+//     it was when the target was queued.
+// R6: the epoch check protects against a tab closing mid-flight —
+//     FlashcardPrewarmInvalidate bumps gFcWarmEpoch on tab close / order rebuild
+//     / session end, making the target stale. All access is UI-thread only, so
+//     the bgScrollTab pointer cannot dangle between the epoch check and the dm
+//     dereference.
+static void FlashcardApplyPendingBgScroll(MainWindow* win) {
+    WindowTab* tab = win->flashcard.bgScrollTab;
+    if (!tab || win->flashcard.bgScrollApplied) {
+        win->flashcard.bgScrollTab = nullptr;
+        win->flashcard.bgScrollApplied = false;
+        return;
+    }
+    if (win->flashcard.bgScrollEpoch != gFcWarmEpoch) {
+        // Stale target: invalidation bumped the epoch (tab closed, order rebuilt,
+        // session ended). Drop it.
+        logf("[fc][perf] prewarm bg-scroll tab=%p page=%d applied=0 reason=stale-epoch\n", (void*)tab,
+             win->flashcard.bgScrollPageNo);
+        win->flashcard.bgScrollTab = nullptr;
+        win->flashcard.bgScrollApplied = false;
+        return;
+    }
+    if (tab == win->CurrentTab()) {
+        // R3: the target tab is the focused tab — don't yank the user's view.
+        logf("[fc][perf] prewarm bg-scroll tab=%p page=%d applied=0 reason=target-tab-focused\n", (void*)tab,
+             win->flashcard.bgScrollPageNo);
+        win->flashcard.bgScrollTab = nullptr;
+        win->flashcard.bgScrollApplied = false;
+        return;
+    }
+    DisplayModel* dm = tab->AsFixed();
+    if (!dm) {
+        logf("[fc][perf] prewarm bg-scroll tab=%p page=%d applied=0 reason=no-dm\n", (void*)tab,
+             win->flashcard.bgScrollPageNo);
+        win->flashcard.bgScrollTab = nullptr;
+        win->flashcard.bgScrollApplied = false;
+        return;
+    }
+    // R3: if the user scrolled this tab manually after the target was queued,
+    // don't yank the view.
+    if (dm->yOffset() != win->flashcard.bgScrollYAtQueue) {
+        logf("[fc][perf] prewarm bg-scroll tab=%p page=%d applied=0 reason=scroll-moved was=%d now=%d\n", (void*)tab,
+             win->flashcard.bgScrollPageNo, win->flashcard.bgScrollYAtQueue, (int)dm->yOffset());
+        win->flashcard.bgScrollTab = nullptr;
+        win->flashcard.bgScrollApplied = false;
+        return;
+    }
+    // Center the card in the viewport (same idiom as FlashcardNavigateToEntryInner:
+    // CvtToScreen gives viewport-relative coords; ScrollYBy clamps).
+    int vPage = dm->PhysicalToVirtualPage(win->flashcard.bgScrollPageNo, win->flashcard.bgScrollAnchor);
+    if (!dm->ValidPageNo(vPage)) {
+        logf("[fc][perf] prewarm bg-scroll tab=%p page=%d applied=0 reason=invalid-vpage\n", (void*)tab,
+             win->flashcard.bgScrollPageNo);
+        win->flashcard.bgScrollTab = nullptr;
+        win->flashcard.bgScrollApplied = false;
+        return;
+    }
+    Rect screenRect = dm->CvtToScreen(vPage, win->flashcard.bgScrollAnchor);
+    int dy = screenRect.y + screenRect.dy / 2 - dm->viewPort.dy / 2;
+    if (dy != 0) {
+        dm->ScrollYBy(dy, false);
+    }
+    win->flashcard.bgScrollTab = nullptr;
+    win->flashcard.bgScrollApplied = true;
+    logf("[fc][perf] prewarm bg-scroll tab=%p page=%d applied=1 dy=%d\n", (void*)tab, win->flashcard.bgScrollPageNo,
+         dy);
 }
 
 static void FlashcardPrewarmEnsureWorker() {
@@ -962,12 +1067,40 @@ static void FlashcardPrewarmEnqueue(MainWindow* win, int fromIdx) {
         for (int k = 0; k < nExtra; k++) {
             job.extraPages.Append(card.extraPages[k].pageNo);
         }
-        if (isD1 && sameTab && tileReqs < 2) {
+        // Background scroll target (R1/R2): when the card lives in another tab,
+        // mark the job for bg scroll and capture the scroll position at queue
+        // time (UI thread, safe to read dm). The first other-tab card in the d2
+        // window becomes the pending target; the UI thread applies it later
+        // via FlashcardApplyPendingBgScroll (never mutate dm from the worker).
+        if (!sameTab) {
+            job.wantBgScroll = true;
+            job.scrollYAtQueue = dm->yOffset();
+            if (!win->flashcard.bgScrollTab) { // first other-tab card wins
+                win->flashcard.bgScrollTab = e.tab;
+                win->flashcard.bgScrollEpoch = gFcWarmEpoch;
+                win->flashcard.bgScrollPageNo = card.pageNo;
+                win->flashcard.bgScrollAnchor = card.bounds;
+                win->flashcard.bgScrollYAtQueue = dm->yOffset();
+                win->flashcard.bgScrollApplied = false;
+            }
+        }
+        // Tile request (R5): same-tab d1 cards require PageVisibleNearby (their
+        // page is in view). Other-tab cards also get a speculative tile —
+        // RequestRenderingSpeculative attaches a valid renderFinishedCb
+        // (RenderCache.cpp:714-715), so RenderCacheThread line 1116 does NOT
+        // drop non-visible pages (drops only when NOT visible AND no callback).
+        // Speculative tiles for background tabs are served after visible ones
+        // (GetNextRequest prefers non-speculative). The render cache allows it
+        // — do not hack around the visibility rule.
+        if (tileReqs < 2) {
             int vPage = dm->PhysicalToVirtualPage(card.pageNo, card.bounds);
-            if (dm->ValidPageNo(vPage) && dm->PageVisibleNearby(vPage)) {
-                job.wantTile = true;
-                job.vPage = vPage;
-                tileReqs++;
+            if (dm->ValidPageNo(vPage)) {
+                bool requireNearby = (isD1 && sameTab);
+                if (!requireNearby || dm->PageVisibleNearby(vPage)) {
+                    job.wantTile = true;
+                    job.vPage = vPage;
+                    tileReqs++;
+                }
             }
         }
         EnterCriticalSection(&gFcWarmLock);
@@ -1080,8 +1213,11 @@ void FlashcardApplyStudyOrder(MainWindow* win) {
             win->flashcard.studyTimeSec = 0.0f;
             win->flashcard.lastStudyTick = 0;
             FlashcardPrefetchUpcoming(win, 0, FlashcardPrefetchCount(win));
-            FlashcardPrewarmEnqueue(win, 0);
             FlashcardNavigateToEntry(win, win->flashcard.studyOrder[0], true);
+            // Enqueue prewarm AFTER NavigateToEntry so win->CurrentTab() is the
+            // card's tab — needed for correct sameTab vs other-tab classification
+            // (R1: bg-scroll only for cards in other tabs).
+            FlashcardPrewarmEnqueue(win, 0);
         } else {
             win->flashcard.currentCardIdx = -1;
             win->flashcard.studyTimeSec = 0.0f;
@@ -1274,6 +1410,8 @@ static void HandleFlashcardRate(MainWindow* win, int rating) {
         win->flashcard.currentCardIdx = -1;
         FlashcardStudyTimerStop(win);
         sessionEnded = true;
+        // study ended -> autoscroll button enable state must be re-evaluated
+        ToolbarUpdateStateForWindow(win, true);
         logf("[fc] HandleFlashcardRate - study session ended (all %d cards rated)\n", len(win->flashcard.studyOrder));
     } else {
         logf("[fc] HandleFlashcardRate - advancing to card %d/%d\n", win->flashcard.currentCardIdx + 1,
@@ -1707,8 +1845,11 @@ bool HandleCommandFlashcard(MainWindow* win, int cmd) {
                 if (len(win->flashcard.studyOrder) > 0) {
                     win->flashcard.currentCardIdx = 0;
                     FlashcardPrefetchUpcoming(win, 0, FlashcardPrefetchCount(win));
-                    FlashcardPrewarmEnqueue(win, 0);
                     FlashcardNavigateToEntry(win, win->flashcard.studyOrder[0], true);
+                    // Enqueue prewarm AFTER NavigateToEntry so win->CurrentTab() is
+                    // the card's tab — needed for correct sameTab vs other-tab
+                    // classification (R1: bg-scroll only for cards in other tabs).
+                    FlashcardPrewarmEnqueue(win, 0);
                 }
                 FlashcardStudyTimerStart(win);
             } else {
@@ -1944,6 +2085,8 @@ bool HandleCommandFlashcard(MainWindow* win, int cmd) {
                 win->flashcard.studyMode = false;
                 win->flashcard.currentCardIdx = -1;
                 FlashcardStudyTimerStop(win);
+                // study ended -> autoscroll button enable state must be re-evaluated
+                ToolbarUpdateStateForWindow(win, true);
                 logf("[fc] CmdFlashcardDeleteActive - study session ended (queue empty)\n");
             } else {
                 logf("[fc] CmdFlashcardDeleteActive - advancing to card %d/%d\n", win->flashcard.currentCardIdx + 1,
@@ -2103,6 +2246,8 @@ void FlashcardStudyTick(MainWindow* win, HWND hwnd) {
             win->flashcard.studyOrder.Reset();
             FlashcardStudyTimerStop(win);
             FlashcardToolbarUpdateState(win);
+            // study ended -> autoscroll button enable state must be re-evaluated
+            ToolbarUpdateStateForWindow(win, true);
             MainWindowRerender(win);
             // Feedback: beep + "∴" overlay (same as autoscroll timer done)
             MessageBeep(MB_OK);
@@ -2166,6 +2311,8 @@ void FlashcardStudyTick(MainWindow* win, HWND hwnd) {
             FlashcardRunDeferredBookkeeping(win);
         }
     }
+    // --- 5. Background scroll: apply pending bg-scroll target on UI thread ---
+    FlashcardApplyPendingBgScroll(win);
 }
 
 // --- Study session-timer progress bar (bottom of screen) + "done" overlay ---

@@ -1,4 +1,5 @@
-// dot-sync: verified=2026-11-25 refs=da39a3ee5e6b
+// dot-sync: verified=2026-12-06 refs=da39a3ee5e6b
+﻿// dot-sync: verified=2026-12-06 refs=da39a3ee5e6b
 // Toolbar White/No Buttons - Cause Tree & Analysis Map
 // TumatraPDF - Debug Flow: all potential causes, discarded items, and current status
 digraph ToolbarWhiteNoButtons {
@@ -14,7 +15,7 @@ digraph ToolbarWhiteNoButtons {
         label="CAUSE A: Theme Strip Order (SetWindowTheme vs TbAddButtons)";
         color="#ff9800";
 
-        a1 [label="A1: SetWindowTheme AFTER TbAddButtons\nInvalidates comctl per-button layout\n→ TB_GETITEMRECT returns 0 → blank band", fillcolor="#fff3e0"];
+        a1 [label="A1: SetWindowTheme AFTER TbAddButtons\nInvalidates comctl per-button layout\nÔåÆ TB_GETITEMRECT returns 0 ÔåÆ blank band", fillcolor="#fff3e0"];
         a2 [label="A2: SetWindowTheme BEFORE TbAddButtons\nCorrect order (CreateToolbar2 pattern)", fillcolor="#c8e6c9", color="#2e7d32"];
 
         symptom -> a1 [label="suspected"];
@@ -26,7 +27,7 @@ digraph ToolbarWhiteNoButtons {
         label="CAUSE B: iBitmap for text-only buttons";
         color="#9c27b0";
 
-        b1 [label="B1: iBitmap = 0 (wrong)\ncomctl thinks image list index 0\nbut no image list set → blank buttons", fillcolor="#fff3e0"];
+        b1 [label="B1: iBitmap = 0 (wrong)\ncomctl thinks image list index 0\nbut no image list set ÔåÆ blank buttons", fillcolor="#fff3e0"];
         b2 [label="B2: iBitmap = TbIcon::Text (-2 = I_IMAGENONE)\nCorrect for text-only buttons", fillcolor="#c8e6c9", color="#2e7d32"];
 
         symptom -> b1 [label="suspected"];
@@ -38,7 +39,7 @@ digraph ToolbarWhiteNoButtons {
         label="CAUSE C: NM_CUSTOMDRAW not reaching secondary toolbars";
         color="#e91e63";
 
-        c1 [label="C1: ReBarWndProc only checked win->hwndToolbar\nArch/FC/Edit got no themed drawing → white", fillcolor="#fff3e0"];
+        c1 [label="C1: ReBarWndProc only checked win->hwndToolbar\nArch/FC/Edit got no themed drawing ÔåÆ white", fillcolor="#fff3e0"];
         c2 [label="C2: Extended check to all 4 toolbars\n(main + archTools2 + flashcard + edit)", fillcolor="#c8e6c9", color="#2e7d32"];
 
         symptom -> c1 [label="suspected"];
@@ -50,7 +51,7 @@ digraph ToolbarWhiteNoButtons {
         label="CAUSE D: NM_CUSTOMDRAW dwItemSpec interpretation";
         color="#7b1fa2";
 
-        d1 [label="D1: dwItemSpec is COMMAND ID for toolbars\n(not index per MSDN docs)\nTB_GETBUTTONINFOW with TBIF_BYINDEX fails → -1", fillcolor="#fff3e0"];
+        d1 [label="D1: dwItemSpec is COMMAND ID for toolbars\n(not index per MSDN docs)\nTB_GETBUTTONINFOW with TBIF_BYINDEX fails ÔåÆ -1", fillcolor="#fff3e0"];
         d2 [label="D2: Query by command id, resolve index via TB_COMMANDTOINDEX\nfor TB_GETITEMRECT only", fillcolor="#c8e6c9", color="#2e7d32"];
 
         symptom -> d1 [label="suspected (flashcard)"];
@@ -59,10 +60,10 @@ digraph ToolbarWhiteNoButtons {
 
     // === CAUSE CATEGORY E: RELAYOUT LOOP ===
     subgraph cluster_loop {
-        label="CAUSE E: Infinite RelayoutFrame loop → flashing/freeze";
+        label="CAUSE E: Infinite RelayoutFrame loop ÔåÆ flashing/freeze";
         color="#f57c00";
 
-        e1 [label="E1: ToolbarRewrapAfterSizing(force=true) on every RelayoutFrame\n→ rebuilds buttons → WM_SIZE → ScheduleUiUpdate → loop", fillcolor="#fff3e0"];
+        e1 [label="E1: ToolbarRewrapAfterSizing(force=true) on every RelayoutFrame\nÔåÆ rebuilds buttons ÔåÆ WM_SIZE ÔåÆ ScheduleUiUpdate ÔåÆ loop", fillcolor="#fff3e0"];
         e2 [label="E2: Removed force=true rewrap from RelayoutFrame\nKept only SetToolbarBandToRowHeight", fillcolor="#c8e6c9", color="#2e7d32"];
         e3 [label="E3: Hard reentrancy guard in RelayoutFrame\n(static bool gRelayoutFrameActive)", fillcolor="#c8e6c9", color="#2e7d32"];
         e4 [label="E4: Guard in WndProcToolbar WM_SIZE timer\n(don't arm timer while gInRelayoutFrame)", fillcolor="#c8e6c9", color="#2e7d32"];
@@ -104,11 +105,11 @@ digraph ToolbarWhiteNoButtons {
         style=dashed;
 
         h1 [label="H1: RBBS_FIXEDSIZE on main toolbar band\nRemoved (s36-k round 2)", fillcolor="#eceff1"];
-        h2 [label="H2: RB_GETBANDINFO→RB_SETBANDINFO cx write-back\nFeedback loop glues transient width", fillcolor="#eceff1"];
+        h2 [label="H2: RB_GETBANDINFOÔåÆRB_SETBANDINFO cx write-back\nFeedback loop glues transient width", fillcolor="#eceff1"];
         h3 [label="H3: collapsed-child recovery + pre-measure pass\nFixed drag-DOWN but drag-UP regressed", fillcolor="#eceff1"];
         h4 [label="H4: TbSetButtonSize(iconDx, dyBtn) in rebuild\nNo effect", fillcolor="#eceff1"];
         h5 [label="H5: rbi.cx = rebar-client-dx in band height path\nUnreachable when client==0", fillcolor="#eceff1"];
-        h6 [label="H6: PrintWindow on comctl toolbar\nRe-entrant render → wedge/AV", fillcolor="#eceff1"];
+        h6 [label="H6: PrintWindow on comctl toolbar\nRe-entrant render ÔåÆ wedge/AV", fillcolor="#eceff1"];
 
         symptom -> h1 [style=dotted];
         h1 -> h2 [style=dotted];

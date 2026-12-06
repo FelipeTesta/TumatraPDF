@@ -1,0 +1,179 @@
+﻿// dot-sync: verified=2026-12-06 refs=d9a352ae8ffa
+digraph TumatraPDF {
+    rankdir=TB;
+    node [shape=box, style=rounded];
+    compound=true;
+
+    // ===================== PROJECT PHASES =====================
+    fase0 [label="Phase 0: Setup Ô£ô\nClone SumatraPDF\nInit Git\nDocument", fillcolor="#c8e6c9", style=filled];
+    fase1 [label="Phase 1: Build Base Ô£ô\nVS2022 + Premake5\nCompile without mods", fillcolor="#c8e6c9", style=filled];
+    fase2 [label="Phase 2: Analysis Ô£ô\nRender pipeline\nIntegration hooks\nUpdate checker", fillcolor="#c8e6c9", style=filled];
+    fase3 [label="Phase 3: Features Ô£ô\nAutoScroll + Contrast + Themes\nMenu New Tools + Toolbar Icons\nCommand Registration + Invert", fillcolor="#c8e6c9", style=filled];
+    fase4 [label="Phase 4: Feature 3 Ô£ô\nViewport Crop + Margin Trim\n(zoom bug fixed; trim cache;\nper-doc invert/contrast)", fillcolor="#c8e6c9", style=filled];
+    fase5 [label="Phase 5: Debug Tooling (PARTIAL)\n1. Ô£ù Fix ASan: build-asan.ts still\n   references SumatraPDF.sln\n2. Ô£ù Fix .vscode F5\n   (launch/tasks ÔåÆ SumatraPDF-dll)\n3. Ôùï -dbg-control: Test* for custom\n   features (crop/trim/autoscroll/contrast)\n4. Ôùï test_util: crop/trim regression\n5. Ôùï AGENTS.md: debug loop", shape=box, style="rounded,filled", fillcolor="#fff9c4"];
+    fase6 [label="Phase 6: Integration\nAutomated tests\nFinal Build\nMerge upstream", shape=box, style="rounded,filled", fillcolor="#f8bbd0"];
+
+    fase0 -> fase1;
+    fase1 -> fase2;
+    fase2 -> fase3;
+    fase2 -> fase4;
+    fase3 -> fase6;
+    fase4 -> fase5;
+    fase4 -> fase6;
+    fase5 -> fase6;
+
+    // Upstream update loop
+    update [label="Upstream Update\nCheck (check-updates.ps1 + MERGE.md)", shape=hexagon, fillcolor="#e1bee7", style=filled];
+    fase6 -> update [label="release"];
+    update -> fase6 [label="new version\navailable", style=dashed];
+
+    // ===================== REAL ARCHITECTURE (audit 2026-11-01) =====================
+    subgraph cluster_modular {
+        label="Code Reality (Ôëá aspirational README)";
+        style=dashed;
+        color="#666";
+
+        upstream [label="sumatrapdf-src/\n(upstream 3.7.20958 preserved)", shape=folder, fillcolor="#ffcdd2", style=filled];
+        patches [label="DIRECT PATCHES in sumatrapdf-src/src/\n~810 insertions in 34 files\n+ TrimConfigDialog.{h,cpp} (new)\n+ AutoScroll.{h,cpp} (new)\n+ ArchVector.{h,cpp} (new)\n+ ArchScaleDialog.{h,cpp} (new)\nDOES NOT EXIST src/features/ nor src/hooks/", shape=folder, fillcolor="#ffecb3", style=filled];
+
+        upstream -> patches [label="modified by\ndirect patch"];
+    }
+
+    // ===================== TOOLBAR ÔÇö REAL ORDER (Toolbar.cpp) =====================
+    subgraph cluster_toolbar {
+        label="Toolbar ÔÇö gToolbarButtons[] (Toolbar.cpp)";
+        style=dashed;
+        color="#666";
+
+        tbA [label="Open ┬À Print ┬À PageInfo (text box,\npseudo-id PageInfoId L66)\nPagePrev ┬À PageNext"];
+        tbB [label="ReadAloud Ôû¥ (BTNS_DROPDOWN L326)"];
+        tbC [label="FitWidth+Continuous ┬À FitSinglePage\nRotateL ┬À RotateR ┬À ZoomOut ┬À ZoomIn"];
+        tbD [label="Find"];
+        tbE [label="Autoscroll ┬À VelÔêÆ ┬À Vel+   [TUMATRA]\n(autoscroll group, own separator)"];
+        tbF [label="Contrast ┬À Invert ┬À Crop ┬À Trim ┬À TrimConfig\n[TUMATRA ÔÇö all with icon-text BTNS_SHOWTEXT]"];
+
+        tbA -> tbB -> tbC -> tbD -> tbE -> tbF [style=invis];
+
+        tb_toggles [label="BTNS_CHECK toggles (L330-334):\nContrast ┬À AutoscrollToggle ┬À ViewportCropToggle ┬À MarginTrimToggle\n(+ find case/whole-word upstream)", shape=note, fillcolor="#e3f2fd", style=filled];
+        tbE -> tb_toggles [style=dotted];
+    }
+
+    // ===================== MENUS =====================
+    subgraph cluster_menus {
+        label="Menus (Menu.cpp)";
+        style=dashed;
+        color="#666";
+
+        menubar [label="Bar: File ┬À View ┬À Go To ┬À Zoom ┬À Selection ┬À Read Aloud\nFavorites (+Tab Groups submenu L558) ┬À Settings\nNew &Tools [TUMATRA] ┬À Help ┬À Debug   (menuDefMenubar L862-911)"];
+        newtools [label="New &Tools [TUMATRA] ÔÇö menuDefNewTools L592-641:\nAuto-Scroll: Toggle ┬À Speed Up ┬À Speed Down\nContrast: Toggle ┬À Up (+10%) ┬À Down (ÔêÆ10%)\nViewport Crop ┬À Margin Trim ┬À Trim Config", shape=box, style="rounded,filled", fillcolor="#c8e6c9"];
+        filepicker [label="File: \"Use TumatraPDF File Picker\" [TUMATRA]\n(CmdToggleFilePicker; dup in Settings; handler SumatraPDF.cpp)", shape=note, fillcolor="#e3f2fd", style=filled];
+
+        menubar -> newtools;
+        menubar -> filepicker [style=dotted];
+    }
+
+    // ===================== SHORTCUTS =====================
+    subgraph cluster_keys {
+        label="Shortcuts (Accelerators.cpp)";
+        style=dashed;
+        color="#666";
+
+        keysU [label="[UPSTREAM] default sets intact:\nnav (BkSp/Alt+arrows) ┬À file (Ctrl+O/W/N/S/P/Q)\nedit/annotation ┬À find (Ctrl+F/F3) ┬À zoom/layout (Ctrl+0-4/+/-)\npresentation (F5/F11/F12/L) ┬À tabs (Ctrl+Tab, Ctrl+Shift+T)"];
+        keysT [label="[TUMATRA]\nF7 = AutoScroll SpeedDown (L115)\nF8 = AutoScroll SpeedUp (L116)\nF9 = AutoScroll Toggle (L117)\nCtrl+Shift+C = Contrast Toggle (L166)\nAlt+Click = close tab (TabsCtrl WM_LBUTTONDOWN)\nMiddle-click = close tab / autoscroll anchor (upstream)", shape=box, style="rounded,filled", fillcolor="#c8e6c9"];
+        keygap [label="ÔÜá NO shortcut: Crop, Trim, TrimConfig,\nContrast ┬▒10% (menu/toolbar only)\nÔÜá fixed 2026-08-24: README now says F9 (matches code)", shape=note, fillcolor="#ffcdd2", style=filled];
+
+        keysT -> keygap [style=dotted];
+    }
+
+    // ===================== SETTINGS =====================
+    subgraph cluster_settings {
+        label="Settings (cmd/gen-settings.ts ÔåÆ Settings.h generated)";
+        style=dashed;
+        color="#666";
+
+        setG [label="Globals [TUMATRA]:\nViewportCrop ver3.7 {Left Right Top Bottom=0,\nColGap=0, Enabled=f, QuickToggle=f (orphan)}\nTrim ver3.7 {Top=0, Bottom=0, Enabled=f}\nAutoScrollShowEta=t (gate ETA toolbar)\nfilePicker=\"\" (os|sumatrapdf)"];
+        setD [label="Per-document (FileState) [TUMATRA]:\nAutoScrollSpeedMultiplier=0.1 (clamp 0.1ÔÇô10)\nInvertColors=f ┬À ContrastEnabled=f ┬À ContrastOpacity=50\nsave SumatraPDF.cpp / restore :2039-2045\nspeed save in AutoScroll.cpp (AutoScrollSpeedAdjust)\nUpdateDocumentColors() :2045 (invert restore fix)"];
+        setwarn [label="ÔÜá NEVER edit @gen-start/@gen-end by hand ÔÇö\nchange cmd/gen-settings.ts and regenerate\n(bun cmd/gen-settings.ts)", shape=note, fillcolor="#fff3e0", style=filled];
+
+        setG -> setwarn [style=dotted];
+    }
+
+    // ===================== FEATURES =====================
+    subgraph cluster_features {
+        label="TUMATRA Features (file:line)";
+        style=dashed;
+        color="#1565c0";
+
+        feat_scroll [label="AutoScroll\n┬À continuous F9: timer tick -> AutoScrollContinuousTick\n  (AutoScroll.cpp) -> MoveDocBy -> ScrollYBy -> WM_PAINT\n┬À ETA: page-based (timePerPage x remaining, resync per page)\n  pause (Shift-hold/Ctrl) excluded; canvas overlay label\n  (WS_EX_LAYERED + colorkey, Toolbar.cpp WndProcEtaOverlay)\n┬À md-webview: wv->Eval(window.scrollBy(0,dy)) branch;\n  JS autoscrollBottom -> OnAutoScrollBottom -> stop timer\n┬À see FLOW/autoscroll.dot (full pipeline)"];
+        feat_contrast [label="Contrast (overlay)\n┬À layered child window over canvas:\n  ContrastOverlay.cpp\n  alpha via AlphaFromOpacity static helper :10\n  call sites L77 + L107\n┬À handlers SumatraPDF.cpp (steps ┬▒10)\n┬À per-document persistence\n┬À md-webview: div#__sumatra_contrast CSS overlay via Eval\n  (pointer-events:none, z-index max,\n  opacity=contrastOpacity*255/100/255.0f];\n  CreateContrastOverlay no-op for md;\n  RestoreContrastOverlay on OnDocumentComplete"];
+        feat_crop [label="ViewportCrop v1 (legacy, candidates to remove)\n+ TC2 (Two Columns v2): 2N virtual pages, colGap overlap,\n  Shift-hold quick view - see FLOW/two-columns-v2.dot\n┬À DisplayModel VirtualToPhysical/ColumnOfVirtual\n┬À render cache re-enabled (cached tc2 ~1ms blit)"];
+        feat_trim [label="MarginTrim (clip top/bottom)\n┬À tile clip via pageRect:\n  RenderCache.cpp/745/1170\n┬À toggle relayout + frees cache\n  SumatraPDF.cpp\n┬À draggable red guide lines:\n  Canvas.cpp/2019/3179"];
+        feat_trimdlg [label="TrimConfigDialog (new)\n┬À singleton gTrimConfigWnd, Show L335\n┬À edits synced on drag:\n  TrimConfigDialogSyncEdits L189"];
+        feat_tabs [label="Tabs (VirtWnds ÔÇö TabsCtrl.cpp)\n┬À active tab underline 3px: Paint L224-225\n┬À Alt+Click closes tab: L719-723\n┬À Middle-click closes: L775-779\n┬À freeze mechanism REMOVED (2026-08-24)\n┬À Home tab always idx 0 pinned (Tabs.cpp)\n  ÔçÆ nTabs ÔëÑ 2 with 1 doc\n┬À LayoutTabs dx=min(DpiScale(TabWidth),(clientWÔêÆ5)/nTabs)\n┬À Tab groups (TabGroupsManage): activeTabGroup, live auto-sync, dropdown button/menu\n  ÔçÆ see FLOW/tab-system.dot (full pipeline: boot restore, dropdown, new/rename/delete,\n  auto-sync guards, lazy switch)"];
+        feat_persist [label="Per-doc persistence\ninvert+contrast restored on reopen\nLoadDocument :2039-2045 ÔåÆ\nUpdateDocumentColors() :2045\nCreateContrastOverlay after ctrl=:2096"];
+        feat_picker [label="Own File Picker\npref osÔåösumatrapdf\nSumatraPDF.cpp"];
+
+        feat_flash [label="Flashcards (cloze positional)\n┬À selection -> MuPDF highlight (author=TumatraPDF-Flashcard)\n┬À study: opaque mask only current card; reveal removes\n┬À SM-2 due filter + relearn; keys 1-4, Space/Enter\n┬À Flashcard.cpp / Commands_Flashcard.cpp / FlashcardToolbar.\n  / FlashcardSidebar ÔÇö see FLOW/flashcard.dot"];
+
+        feat_scroll -> feat_contrast -> feat_crop -> feat_trim -> feat_flash [style=invis];
+        feat_trimdlg -> feat_tabs -> feat_persist -> feat_picker [style=invis];
+    }
+
+    // Feature hooks in upstream architecture
+    subgraph cluster_arch {
+        label="SumatraPDF Architecture (upstream)";
+        node [shape=record];
+        ui [label="Win32 UI\n(Window, Menus, Toolbar)"];
+        render [label="Render Pipeline\nMuPDF ÔåÆ Bitmap ÔåÆ Display\n(RenderCache tiles)"];
+        input [label="Input Handler\n(Keyboard, Mouse, Scroll)"];
+        docm [label="Document Model\n(PDF, EPUB, etc.)"];
+    }
+    feat_scroll -> input [style=dotted];
+    feat_contrast -> ui [style=dotted, label="overlay"];
+    feat_crop -> render [style=dotted, label="viewport"];
+    feat_trim -> render [style=dotted, label="clip tile"];
+    feat_tabs -> ui [style=dotted];
+    patches -> cluster_arch [lhead=cluster_arch, style=dashed, label="integration"];
+
+    // ===================== DEAD CODE / PENDING =====================
+    subgraph cluster_dead {
+        label="Dead / Half-done (future cleanup)";
+        style=dashed;
+        color="#b71c1c";
+
+        dead1 [label="V1 crop: QuickToggleViewportCrop() v1 REMOVED 2026-09-22 (zero callers)\n(DisplayModel.cpp 'QuickToggleViewportCrop (v1) was removed 2026-09-22')\n+ v1 CROP still live: ApplyViewportCrop() (DisplayModel.cpp), used by CmdViewportCropToggle\n  (SumatraPDF.cpp 'cropDm->ApplyViewportCrop();')\n+ v1/v2 fields coexist in DisplayModel.h: viewportCropEnabled (L368), viewportCropV2Enabled (L375)\n+ hwndCardCount / studyModeType: PRUNED (no longer exist)\n+ CmdFlashcardNext IS wired (Commands_Flashcard.cpp 'case CmdFlashcardNext:')\n-> TODO.md R5 prune (stale entry)", fillcolor="#ffebee", style=filled];
+    }
+
+    // ===================== DEPENDENCIES =====================
+    subgraph cluster_deps {
+        label="Dependencies";
+        mupdf [label="MuPDF\n(PDF Engine)"];
+        vs2022 [label="Visual Studio 2022"];
+        premake5 [label="Premake5\n(Build System)"];
+        buntool [label="bun\n(cmd/*.ts build/codegen/tests)"];
+    }
+    mupdf -> render;
+
+    // ===================== NOTES / FINDINGS =====================
+    notes [label="AUDIT 2026-11-01 (tree-sitter + serena):\ndup: colX math x4, trim rect x3, contrast JS x3 divergent,\ntrim-drag lines x3. Bug: TrimConfigDialog no VirtualToPhysical ÔåÆ FIXED: TrimConfigDialog.cpp comment + L96 'RectF mb = dm->PageMediaBox(dm->CurrentPageNo());' routes virtual->physical under TC2.\nGod files: SumatraPDF.cpp 14.2k lines (16C continues).\nRefactor phases R1-R7 in TODO.md.", shape=note, fillcolor="#fff9c4", style=filled];
+    audit [label="AUDIT 2026-08-24:\ndiagram rewritten from real code\n(gToolbarButtons, menuDefNewTools, Accelerators,\ngen-settings.ts, explore agent).\nBottlenecks logged in lemma memory.\n\nBATCHES 1-3 (2026-08-24):\n┬À dead close-icon code removed (TabsCtrl)\n┬À AutoScroll module extracted (src/AutoScroll.{h,cpp})\n┬À perf guards: gAnyToggleChecked early-out,\n  width-gated ETA reposition, StringFormat statics\n  in TabWnd::Paint\n┬À lint: RenderCache unused param, static\n  SafeDeleteTrimConfigDialog, comment moved .hÔåÆ.cpp\n┬À MERGE.md corrected (factual, fork point ~912ecf2)"];
+
+    // ===================== LEGEND =====================
+    subgraph cluster_legend {
+        label="Legend";
+        color="#ccc";
+        done [label="Done", fillcolor="#c8e6c9", style=filled];
+        progress [label="Partial/plan", fillcolor="#fff9c4", style=filled];
+        critical [label="Critical/pending", fillcolor="#f8bbd0", style=filled];
+        tumatraN [label="[TUMATRA] fork-exclusive", fillcolor="#c8e6c9", style="rounded,filled"];
+        deadN [label="Dead code", fillcolor="#ffebee", style=filled];
+    }
+
+    hold_pdf [label="Page Hold frame (PDF)\nPageHoldCapture (DisplayModel.cpp) + PaintPageHoldFrame\n(DisplayModel.cpp): 2px peru border-only, stored in PAGE coords\nof anchor page, repainted via CvtToScreen -> zoom/scroll faithful.\nCmdPageHoldToggle (SumatraPDF.cpp) toggles hold + auto-scroll pause.", fillcolor="#e3f2fd", style=filled];
+    hold_md [label="Page Hold (markdown/webview)\nDOM frame full-width at reading line (MarkdownModel.cpp HoldCapture,\n854 HoldInjectFrame, 885 HoldRestore); page-side JS is scroll authority;\nfirst click now works.", fillcolor="#e3f2fd", style=filled];
+    hold_autoscroll [label="Hold -> auto-scroll pause\nAutoScrollSetHoldActive (AutoScroll.cpp);\nautoPausedByHold (fact) vs autoSuspendedByHold (intent,\nMainWindow.h); start refused while Hold active;\nresume only when foreground + no other pause owns it.", fillcolor="#e3f2fd", style=filled];
+
+    feat_scroll -> hold_pdf [style=dotted];
+    hold_pdf -> hold_md [style=dotted];
+    hold_md -> hold_autoscroll [style=dotted];
+}

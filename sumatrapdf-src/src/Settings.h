@@ -71,6 +71,10 @@ struct FlashcardSettings {
     // values make the marker more subtle. Default 10 for very subtle
     // highlighting.
     int flashcardMarkerAlpha;
+    // max chars of the floating chapter/bookmark label shown during
+    // flashcard study (10-200). The label shows the TOC ancestor chain of
+    // the current page, truncated per-level to fit this budget.
+    int flashcardChapterMaxChars;
 };
 
 // top, right, bottom and left margin (in that order) between window and
@@ -1128,16 +1132,19 @@ static const FieldInfo gFlashcardSettingsFields[] = {
     {offsetof(FlashcardSettings, randomOrder), SettingType::Bool, true},
     {offsetof(FlashcardSettings, newCardsPosition), SettingType::Int, 2},
     {offsetof(FlashcardSettings, flashcardMarkerAlpha), SettingType::Int, 10},
+    {offsetof(FlashcardSettings, flashcardChapterMaxChars), SettingType::Int, 30},
 };
 static const StructInfo gFlashcardSettingsInfo = {
     sizeof(FlashcardSettings),
-    3,
+    4,
     gFlashcardSettingsFields,
-    "RandomOrder\0NewCardsPosition\0FlashcardMarkerAlpha",
+    "RandomOrder\0NewCardsPosition\0FlashcardMarkerAlpha\0FlashcardChapterMaxChars",
     "if true, flashcard study presents cards in random order instead of document order; on by default\0where new "
     "(never rated) cards go relative to due reviews in the study queue: 0 = new first, 1 = new last, 2 = mixed "
     "(interleaved proportionally)\0alpha (0-255) for the flashcard translucent gray marker. Lower values make the "
-    "marker more subtle. Default 10 for very subtle highlighting.",
+    "marker more subtle. Default 10 for very subtle highlighting.\0max chars of the floating chapter/bookmark label "
+    "shown during flashcard study (10-200). The label shows the TOC ancestor chain of the current page, truncated "
+    "per-level to fit this budget.",
     false};
 
 static const FieldInfo gWindowMarginFields[] = {

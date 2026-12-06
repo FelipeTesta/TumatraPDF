@@ -1,0 +1,130 @@
+﻿// dot-sync: verified=2026-12-06 refs=7e33e41590e1
+digraph StressTesting {
+    rankdir=TB;
+    node [shape=box, style=rounded, fontname="Consolas", fontsize=9];
+    edge [fontname="Consolas", fontsize=8];
+    compound=true;
+
+    // ===================== STRESS TEST RUNNER =====================
+    subgraph cluster_runner {
+        label="Stress Test Runner (StressTesting.cpp)";
+        color="#4285f4";
+        style=filled;
+        fillcolor="#e3f2fd";
+
+        stress_struct [label="StressTest struct\nMainWindow.h\nÔÇó int iteration\nÔÇó int maxIterations\nÔÇó Str testFile\nÔÇó bool running\nÔÇó Timer ID", fillcolor="#c8e6c9", style=filled]
+        runner [label="StressTestRunner()\nStressTesting.cpp\nÔÇó Creates dedicated MainWindow\nÔÇó Loads test file (CmdLine)\nÔÇó Runs iterations sequentially\nÔÇó Logs each iteration result\nÔÇó Reports summary on exit", fillcolor="#bbdefb", style=filled]
+        cmdline [label="Command Line\nÔÇó -stress-test <file> <iterations>\nÔÇó -stress-test-auto (CI mode)\nÔÇó Runs without UI interaction\nÔÇó Exit code = failures", fillcolor="#bbdefb", style=filled]
+    }
+
+    // ===================== TEST SCENARIOS =====================
+    subgraph cluster_scenarios {
+        label="Test Scenarios (StressTesting.cpp+)";
+        color="#e91e63";
+        style=filled;
+        fillcolor="#fce4ec";
+
+        open_close [label="Open/Close Cycle\nStressTesting.cpp\nÔÇó LoadDocument()\nÔÇó Wait for IsDocLoaded()\nÔÇó CloseTab()\nÔÇó Verify no leaks\nÔÇó Iterate N times", fillcolor="#c8e6c9", style=filled]
+        nav_stress [label="Navigation Stress\nÔÇó PageNext/Prev rapid\nÔÇó GoToPage random\nÔÇó Zoom In/Out\nÔÇó Rotate L/R\nÔÇó Continuous mode toggle", fillcolor="#bbdefb", style=filled]
+        search_stress [label="Search Stress\nÔÇó Find random terms\nÔÇó FindNext/Prev\nÔÇó Highlight verification\nÔÇó Clear + repeat", fillcolor="#bbdefb", style=filled]
+        selection_stress [label="Selection Stress\nÔÇó Text select/deselect\nÔÇó Copy to clipboard\nÔÇó Annotation create/delete\nÔÇó Highlight/underline", fillcolor="#e1bee7", style=filled]
+        render_stress [label="Render Stress\nÔÇó Scroll rapidly\nÔÇó Zoom to trigger re-render\nÔÇó Toggle continuous\nÔÇó Cache hit/miss verify", fillcolor="#fff9c4", style=filled]
+        feature_stress [label="TumatraPDF Features\nÔÇó AutoScroll on/off\nÔÇó TC2 toggle\nÔÇó Trim on/off\nÔÇó Contrast/Invert\nÔÇó Flashcard create/study", fillcolor="#c8e6c9", style=filled]
+    }
+
+    // ===================== MEMORY / LEAK CHECK =====================
+    subgraph cluster_leak {
+        label="Memory/Leak Detection";
+        color="#f44336";
+        style=filled;
+        fillcolor="#ffebee";
+
+        leak_check [label="Leak Checks\nÔÇó gRenderCache tile count\nÔÇó Engine ref count\nÔÇó DisplayModel allocations\nÔÇó GDI handles (GetGuiResources)\nÔÇó Virtual memory (VMMap)", fillcolor="#c8e6c9", style=filled]
+        asan [label="ASan Integration\nÔÇó build-asan.ts (BROKEN - references SumatraPDF.sln)\nÔÇó Would catch: buffer overflow, use-after-free\nÔÇó Fix needed for CI", fillcolor="#ffcdd2", style=filled, shape=note];
+        valgrind [label="Valgrind/DrMemory\nÔÇó Not configured\nÔÇó Could add to CI pipeline\nÔÇó Suppressions for MuPDF", fillcolor="#fff9c4", style=filled]
+    }
+
+    // ===================== AUTOMATION / CI =====================
+    subgraph cluster_ci {
+        label="CI Integration";
+        color="#ff9800";
+        style=filled;
+        fillcolor="#fff3e0";
+
+        ci_script [label="CI Script (tests/stress-ci.ts)\nÔÇó bun tests/stress-ci.ts\nÔÇó Spawns TumatraPDF.exe -stress-test\nÔÇó Parses output for failures\nÔÇó Timeout per iteration (30s)\nÔÇó Artifact: stress-log.txt", fillcolor="#c8e6c9", style=filled]
+        github_actions [label="GitHub Actions\nÔÇó .github/workflows/stress.yml\nÔÇó Runs on push/PR\nÔÇó Matrix: Debug/Release\nÔÇó Fails on any leak/crash", fillcolor="#bbdefb", style=filled]
+    }
+
+    // ===================== TEST UTILITIES =====================
+    subgraph cluster_util {
+        label="Test Utilities (tests/)";
+        color="#9c27b0";
+        style=filled;
+        fillcolor="#f3e5f5";
+
+        win_automation [label="tests/win-automation.ts\nÔÇó FFI Win32 (PostMessage)\nÔÇó captureWindowToPng()\nÔÇó Works occluded\nÔÇó Click/type automation", fillcolor="#bbdefb", style=filled]
+        winapi [label="tests/winapi.ts\nÔÇó User32/GDI32/DwmApi FFI\nÔÇó HWND find by class/title\nÔÇó GetClientRect / WindowRect\nÔÇó packCoords for clicks", fillcolor="#bbdefb", style=filled]
+        dbg_control [label="cmd/control.ts\nÔÇó -dbg-control <pipe>\nÔÇó 44 Test* commands\nÔÇó TestSearch/TestToc\nÔÇó TestToolbarButtons\nÔÇó Preferred over GUI auto", fillcolor="#c8e6c9", style=filled]
+        ad_hoc [label="Ad-hoc Tests\nÔÇó tests/ad-hoc-*.ts\nÔÇó Register in before-release.ts\nÔÇó Issue repro: tests/issue-<n>.ts\nÔÇó Run: bun tests/issue-<n>.ts", fillcolor="#e1bee7", style=filled]
+    }
+
+    // ===================== PERFORMANCE BASELINES =====================
+    subgraph cluster_perf {
+        label="Performance Baselines";
+        color="#795548";
+        style=filled;
+        fillcolor="#efebe9";
+
+        baselines [label="Baselines (s36-v)\nÔÇó Compile: 36s / 238 TUs\nÔÇó Edit-build-test: ~10s\nÔÇó Debug render: ~23ms/page\nÔÇó Cached render: ~1ms/tile\nÔÇó Startup: <2s cold", fillcolor="#c8e6c9", style=filled]
+        regression [label="Regression Detection\nÔÇó Compare iteration times\nÔÇó Memory growth per iter\nÔÇó Cache hit rate\nÔÇó Frame time (autoscroll)", fillcolor="#bbdefb", style=filled]
+    }
+
+    // ===================== EDGES =====================
+    cmdline -> runner;
+    runner -> stress_struct;
+    stress_struct -> open_close;
+    stress_struct -> nav_stress;
+    stress_struct -> search_stress;
+    stress_struct -> selection_stress;
+    stress_struct -> render_stress;
+    stress_struct -> feature_stress;
+
+    open_close -> leak_check;
+    nav_stress -> leak_check;
+    search_stress -> leak_check;
+    selection_stress -> leak_check;
+    render_stress -> leak_check;
+    feature_stress -> leak_check;
+
+    leak_check -> asan [style=dashed];
+    leak_check -> valgrind [style=dashed];
+
+    runner -> ci_script [style=dotted];
+    ci_script -> github_actions;
+
+    runner -> win_automation [style=dotted];
+    runner -> winapi [style=dotted];
+    runner -> dbg_control [style=dotted];
+    runner -> ad_hoc [style=dotted];
+
+    baselines -> regression;
+
+    // Cross-refs
+    feature_stress -> autoscroll [style=dotted, label="see autoscroll.dot"];
+    feature_stress -> tc2 [style=dotted, label="see two-columns-v2.dot"];
+    feature_stress -> trim [style=dotted, label="see trim-contrast.dot"];
+    feature_stress -> flashcard [style=dotted, label="see flashcard.dot"];
+
+    // Legend
+    subgraph cluster_legend {
+        label="Legend";
+        color="#ccc";
+        runner_n [label="Runner", fillcolor="#e3f2fd", style=filled];
+        scenarios [label="Scenarios", fillcolor="#fce4ec", style=filled];
+        leak [label="Leak Check", fillcolor="#ffebee", style=filled];
+        ci [label="CI", fillcolor="#fff3e0", style=filled];
+        util [label="Test Utils", fillcolor="#f3e5f5", style=filled];
+        perf [label="Perf Baselines", fillcolor="#efebe9", style=filled];
+        broken [label="ÔÜá Broken", fillcolor="#ffcdd2", style="filled,shape=note"];
+    }
+}

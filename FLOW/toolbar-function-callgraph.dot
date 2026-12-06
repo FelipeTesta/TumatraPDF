@@ -1,4 +1,5 @@
-// dot-sync: verified=2026-11-25 refs=8fd640f0df33
+// dot-sync: verified=2026-12-06 refs=a5991f24eabb
+﻿// dot-sync: verified=2026-12-06 refs=fe8db7205b0b
 digraph ToolbarFunctionCallGraph {
     rankdir=LR;
     node [shape=box, style=rounded, fontname="Consolas", fontsize=9];
@@ -15,8 +16,8 @@ digraph ToolbarFunctionCallGraph {
         color="#4285f4";
         
         frame_on_cmd [label="FrameOnCommand(hwnd, msg, wp, lp)\nSumatraPDF.cpp+", fillcolor="#c8e6c9", style=filled];
-        win_main [label="WinMain → CreateAndShowMainWindow\nSumatraStartup.cpp+", fillcolor="#c8e6c9", style=filled];
-        load_doc [label="LoadDocument → LoadDocumentFinish\nSumatraPDF.cpp/3308", fillcolor="#c8e6c9", style=filled];
+        win_main [label="WinMain ÔåÆ CreateAndShowMainWindow\nSumatraStartup.cpp+", fillcolor="#c8e6c9", style=filled];
+        load_doc [label="LoadDocument ÔåÆ LoadDocumentFinish\nSumatraPDF.cpp/3308", fillcolor="#c8e6c9", style=filled];
     }
 
     // ============================================================
@@ -33,7 +34,7 @@ digraph ToolbarFunctionCallGraph {
         
         toolbar_setup_rebar [label="ToolbarSetupSecondaryRebar(hwndRebar)\nToolbar.cpp", fillcolor="#fff9c4", style=filled];
         toolbar_subclass_tb [label="ToolbarSubclassSecondaryToolbar(win, hwnd)\nToolbar.cpp", fillcolor="#ffcdd2", style=filled];
-        toolbar_apply_theme [label="ToolbarApplyThemeToRebar(hwndRebar, hwndTb)\nToolbar.cpp — LEGACY", fillcolor="#ffcdd2", style=filled];
+        toolbar_apply_theme [label="ToolbarApplyThemeToRebar(hwndRebar, hwndTb)\nToolbar.cpp ÔÇö LEGACY", fillcolor="#ffcdd2", style=filled];
     }
 
     // ============================================================
@@ -79,12 +80,12 @@ digraph ToolbarFunctionCallGraph {
         wndproc_tb [label="WndProcToolbar(hwnd, msg, wp, lp)\nToolbar.cpp", fillcolor="#ffcdd2", style=filled];
         
         // Message handlers
-        on_ctlcolor [label="WM_CTLCOLORSTATIC/EDIT/BTN\n→ Theme colors for child controls", fillcolor="#bbdefb", style=filled];
-        on_lbuttondown [label="WM_LBUTTONDOWN/DBLCLK\n→ Window drag from empty area", fillcolor="#bbdefb", style=filled];
-        on_paint [label="WM_PAINT\n→ Draw checked button underlines", fillcolor="#bbdefb", style=filled];
-        on_size [label="WM_SIZE\n→ Debounce rewrap (timer 200ms)\n→ SetToolbarBandToRowHeight\n→ ScheduleUiUpdate if band changed", fillcolor="#bbdefb", style=filled];
-        on_timer [label="WM_TIMER (kRewrapToolbarTimerId)\n→ ToolbarRewrapAfterSizing", fillcolor="#ffcdd2", style=filled];
-        on_relocate [label="kMsgToolbarRelocateChildren\n→ PositionToolbarChildWindows\n→ UpdateToolbarTooltipRects", fillcolor="#bbdefb", style=filled];
+        on_ctlcolor [label="WM_CTLCOLORSTATIC/EDIT/BTN\nÔåÆ Theme colors for child controls", fillcolor="#bbdefb", style=filled];
+        on_lbuttondown [label="WM_LBUTTONDOWN/DBLCLK\nÔåÆ Window drag from empty area", fillcolor="#bbdefb", style=filled];
+        on_paint [label="WM_PAINT\nÔåÆ Draw checked button underlines", fillcolor="#bbdefb", style=filled];
+        on_size [label="WM_SIZE\nÔåÆ Debounce rewrap (timer 200ms)\nÔåÆ SetToolbarBandToRowHeight\nÔåÆ ScheduleUiUpdate if band changed", fillcolor="#bbdefb", style=filled];
+        on_timer [label="WM_TIMER (kRewrapToolbarTimerId)\nÔåÆ ToolbarRewrapAfterSizing", fillcolor="#ffcdd2", style=filled];
+        on_relocate [label="kMsgToolbarRelocateChildren\nÔåÆ PositionToolbarChildWindows\nÔåÆ UpdateToolbarTooltipRects", fillcolor="#bbdefb", style=filled];
     }
 
     // ============================================================
@@ -95,9 +96,9 @@ digraph ToolbarFunctionCallGraph {
         color="#9c27b0";
         
         rebar_wndproc [label="ReBarWndProc(hWnd, uMsg, wParam, lParam, ...)\nToolbar.cpp", fillcolor="#fff9c4", style=filled];
-        rebar_chevrondrop [label="RBN_CHEVRONPUSHED\n→ Show chevron dropdown menu", fillcolor="#bbdefb", style=filled];
-        rebar_heightchange [label="RBN_HEIGHTCHANGE\n→ Forward to parent for relayout", fillcolor="#bbdefb", style=filled];
-        rebar_layout [label="WM_SIZE / WM_WINDOWPOSCHANGED\n→ Band height sync", fillcolor="#bbdefb", style=filled];
+        rebar_chevrondrop [label="RBN_CHEVRONPUSHED\nÔåÆ Show chevron dropdown menu", fillcolor="#bbdefb", style=filled];
+        rebar_heightchange [label="RBN_HEIGHTCHANGE\nÔåÆ Forward to parent for relayout", fillcolor="#bbdefb", style=filled];
+        rebar_layout [label="WM_SIZE / WM_WINDOWPOSCHANGED\nÔåÆ Band height sync", fillcolor="#bbdefb", style=filled];
     }
 
     // ============================================================
@@ -107,12 +108,12 @@ digraph ToolbarFunctionCallGraph {
         label="NM_CUSTOMDRAW Handling";
         color="#3f51b5";
         
-        frame_notify [label="FrameWndProc WM_NOTIFY\n→ NM_CUSTOMDRAW from toolbar", fillcolor="#c8e6c9", style=filled];
-        tb_notify [label="WndProcToolbar WM_NOTIFY\n→ NM_CUSTOMDRAW (toolbar buttons)", fillcolor="#bbdefb", style=filled]
-        fc_notify [label="FlashcardWndProc WM_NOTIFY\n→ NM_CUSTOMDRAW (flashcard toolbar)", fillcolor="#fff9c4", style=filled]
-        menu_notify [label="MenuBarWndProc WM_NOTIFY\n→ NM_CUSTOMDRAW (menu bar)", fillcolor="#e1bee7", style=filled]
+        frame_notify [label="FrameWndProc WM_NOTIFY\nÔåÆ NM_CUSTOMDRAW from toolbar", fillcolor="#c8e6c9", style=filled];
+        tb_notify [label="WndProcToolbar WM_NOTIFY\nÔåÆ NM_CUSTOMDRAW (toolbar buttons)", fillcolor="#bbdefb", style=filled]
+        fc_notify [label="FlashcardWndProc WM_NOTIFY\nÔåÆ NM_CUSTOMDRAW (flashcard toolbar)", fillcolor="#fff9c4", style=filled]
+        menu_notify [label="MenuBarWndProc WM_NOTIFY\nÔåÆ NM_CUSTOMDRAW (menu bar)", fillcolor="#e1bee7", style=filled]
         
-        cd_prepaint [label="CDDS_PREPAINT → CDRF_NOTIFYITEMDRAW", fillcolor="#bbdefb", style=filled];
+        cd_prepaint [label="CDDS_PREPAINT ÔåÆ CDRF_NOTIFYITEMDRAW", fillcolor="#bbdefb", style=filled];
         cd_item_prepaint [label="CDDS_ITEMPREPAINT\nDraw button background + text\nChecked underline overlay", fillcolor="#bbdefb", style=filled]
         cd_postpaint [label="CDDS_POSTPAINT", fillcolor="#bbdefb", style=filled]
     }

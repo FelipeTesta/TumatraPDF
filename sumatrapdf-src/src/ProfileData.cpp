@@ -111,6 +111,7 @@ struct SessionStatRow {
     int fcSec = 0;
     int fcCards = 0;
     u32 lastUsedTs = 0; // unix seconds of the last recorded activity
+    int windowId = 0;   // per-window-instance ID (0 = legacy single-window row)
 };
 
 static Vec<SessionStatRow> gSessionStats;
@@ -544,7 +545,7 @@ static void ProfileDataSessionFlush() {
     dir::CreateAll(Str(path::GetDirTemp(Str(sidecarPath))));
     str::Builder sb;
     for (auto& row : gSessionStats) {
-        sb.Append(fmt("%s\t%d\t%d\t%d\t%u\n", row.name, row.readSec, row.fcSec, row.fcCards, (unsigned)row.lastUsedTs));
+        sb.Append(fmt("%s\t%d\t%d\t%d\t%u\t%d\n", row.name, row.readSec, row.fcSec, row.fcCards, (unsigned)row.lastUsedTs, row.windowId));
     }
     file::WriteFile(sidecarPath, sb.TakeStr());
     gSessionDirtySec = 0;
@@ -600,10 +601,10 @@ static void ProfileDataEnsureSessionStatsLoaded() {
                     }
                 }
             }
-            // upsert: check if row with same name already exists
+            // upsert: check if row with same name already exists (windowId=0 for seed)
             bool found = false;
             for (auto& entry : gSessionStats) {
-                if (str::EqI(entry.name, groupName)) {
+                if (str::EqI(entry.name, groupName) && entry.windowId == 0) {
                     entry.readSec += rSec;
                     entry.fcSec += fcSec;
                     entry.fcCards += fcCards;
@@ -612,16 +613,16 @@ static void ProfileDataEnsureSessionStatsLoaded() {
                 }
             }
             if (!found) {
-                gSessionStats.Append({str::Dup(groupName), rSec, fcSec, fcCards});
+                gSessionStats.Append({str::Dup(groupName), rSec, fcSec, fcCards, 0, 0}); // windowId=0 for legacy compat
             }
         }
     }
-    // write sidecar
+    // write sidecar (6 fields: name, readSec, fcSec, fcCards, lastUsedTs, windowId)
     {
         str::Builder sb;
         for (auto& entry : gSessionStats) {
-            sb.Append(fmt("%s\t%d\t%d\t%d\t%u\n", entry.name, entry.readSec, entry.fcSec, entry.fcCards,
-                          (unsigned)entry.lastUsedTs));
+            sb.Append(fmt("%s\t%d\t%d\t%d\t%u\t%d\n", entry.name, entry.readSec, entry.fcSec, entry.fcCards,
+                          (unsigned)entry.lastUsedTs, entry.windowId));
         }
         TempStr sidecarPath = ProfileDataSessionSidecarPathTemp();
         file::WriteFile(sidecarPath, sb.TakeStr());
@@ -660,18 +661,25 @@ static void ProfileDataLoadSessionStatsFromFile() {
         int t2 = str::IndexOfChar(rest, '\t');
         if (t2 < 0) continue;
         Str rest2(rest.s + t2 + 1, rest.len - t2 - 1);
-        // fields: name \t readSec \t fcSec \t fcCards [\t lastUsedTs]
+        // fields: name \t readSec \t fcSec \t fcCards [\t lastUsedTs [\t windowId]]
         int t3 = str::IndexOfChar(rest2, '\t');
         Str fcSecB = (t3 >= 0) ? Str(rest2.s, t3) : rest2;
         Str tail = (t3 >= 0) ? Str(rest2.s + t3 + 1, rest2.len - t3 - 1) : Str{};
         Str fcCardsB = tail;
         u32 lastUsed = 0;
+        int windowId = 0;
         if (tail.s) {
             int t4 = str::IndexOfChar(tail, '\t');
             if (t4 >= 0) {
                 fcCardsB = Str(tail.s, t4);
                 Str tsB(tail.s + t4 + 1, tail.len - t4 - 1);
                 lastUsed = (u32)_strtoi64(CStrTemp(tsB), nullptr, 10);
+                // optional 6th field: windowId
+                int t5 = str::IndexOfChar(tsB, '\t');
+                if (t5 >= 0) {
+                    Str windowIdB(tsB.s + t5 + 1, tsB.len - t5 - 1);
+                    windowId = (int)_strtoi64(CStrTemp(windowIdB), nullptr, 10);
+                }
             }
         }
         Str name(line.s, t1);
@@ -679,9 +687,10 @@ static void ProfileDataLoadSessionStatsFromFile() {
         int readSec = (int)_strtoi64(CStrTemp(rSecB), nullptr, 10);
         int fcSec = (int)_strtoi64(CStrTemp(fcSecB), nullptr, 10);
         int fcCards = fcCardsB.s ? (int)_strtoi64(CStrTemp(fcCardsB), nullptr, 10) : 0;
+        // find row by (name, windowId) or create
         bool found = false;
         for (auto& entry : gSessionStats) {
-            if (str::EqI(entry.name, name)) {
+            if (str::EqI(entry.name, name) && entry.windowId == windowId) {
                 entry.readSec += readSec;
                 entry.fcSec += fcSec;
                 entry.fcCards += fcCards;
@@ -692,11 +701,11 @@ static void ProfileDataLoadSessionStatsFromFile() {
                 break;
             }
         }
-        if (!found) gSessionStats.Append({str::Dup(name), readSec, fcSec, fcCards, lastUsed});
+        if (!found) gSessionStats.Append({str::Dup(name), readSec, fcSec, fcCards, lastUsed, windowId});
     }
 }
 
-void ProfileDataAddSessionReadingSec(Str group, int sec) {
+void ProfileDataAddSessionReadingSec(Str group, int sec, int windowId) {
     if (!group.s || !*group.s || sec <= 0) {
         return;
     }
@@ -704,10 +713,10 @@ void ProfileDataAddSessionReadingSec(Str group, int sec) {
     Str g = ProfileDataSessionCleanName(group);
     if (!g.s) return;
     u32 now = (u32)time(nullptr);
-    // find row (linear scan) or create (name dup'd into persistent arena)
+    // find row by (name, windowId) or create
     bool found = false;
     for (auto& entry : gSessionStats) {
-        if (str::EqI(entry.name, g)) {
+        if (str::EqI(entry.name, g) && entry.windowId == windowId) {
             entry.readSec += sec;
             entry.lastUsedTs = now;
             gSessionDirtySec += sec;
@@ -716,7 +725,7 @@ void ProfileDataAddSessionReadingSec(Str group, int sec) {
         }
     }
     if (!found) {
-        gSessionStats.Append({g, sec, 0, 0, now});
+        gSessionStats.Append({g, sec, 0, 0, now, windowId});
         gSessionDirtySec += sec;
     }
     // flush if threshold reached
@@ -736,7 +745,7 @@ static Str ProfileDataSessionCleanName(Str s) {
     return str::Dup(d);
 }
 
-void ProfileDataAddSessionStudySec(Str group, int sec) {
+void ProfileDataAddSessionStudySec(Str group, int sec, int windowId) {
     if (!group.s || !*group.s || sec <= 0) {
         return;
     }
@@ -744,10 +753,10 @@ void ProfileDataAddSessionStudySec(Str group, int sec) {
     Str g = ProfileDataSessionCleanName(group);
     if (!g.s) return;
     u32 now = (u32)time(nullptr);
-    // find row or create
+    // find row by (name, windowId) or create
     bool found = false;
     for (auto& entry : gSessionStats) {
-        if (str::EqI(entry.name, g)) {
+        if (str::EqI(entry.name, g) && entry.windowId == windowId) {
             entry.fcSec += sec;
             entry.lastUsedTs = now;
             gSessionDirtySec += sec;
@@ -756,7 +765,7 @@ void ProfileDataAddSessionStudySec(Str group, int sec) {
         }
     }
     if (!found) {
-        gSessionStats.Append({g, 0, sec, 0, now});
+        gSessionStats.Append({g, 0, sec, 0, now, windowId});
         gSessionDirtySec += sec;
     }
     if (gSessionDirtySec >= 60) {
@@ -764,7 +773,7 @@ void ProfileDataAddSessionStudySec(Str group, int sec) {
     }
 }
 
-void ProfileDataAddSessionCard(Str group) {
+void ProfileDataAddSessionCard(Str group, int windowId) {
     if (!group.s || !*group.s) {
         return;
     }
@@ -772,10 +781,10 @@ void ProfileDataAddSessionCard(Str group) {
     Str g = ProfileDataSessionCleanName(group);
     if (!g.s) return;
     u32 now = (u32)time(nullptr);
-    // find row or create
+    // find row by (name, windowId) or create
     bool found = false;
     for (auto& entry : gSessionStats) {
-        if (str::EqI(entry.name, g)) {
+        if (str::EqI(entry.name, g) && entry.windowId == windowId) {
             entry.fcCards++;
             entry.lastUsedTs = now;
             gSessionDirtyCards++;
@@ -784,7 +793,7 @@ void ProfileDataAddSessionCard(Str group) {
         }
     }
     if (!found) {
-        gSessionStats.Append({g, 0, 0, 1, now});
+        gSessionStats.Append({g, 0, 0, 1, now, windowId});
         gSessionDirtyCards++;
     }
     // flush if threshold reached (60 seconds OR 20 cards)
@@ -796,11 +805,43 @@ void ProfileDataAddSessionCard(Str group) {
 void ProfileDataGetSessionStats(Vec<SessionStatEntry>& out) {
     ProfileDataEnsureSessionStatsLoaded();
     out.Clear();
+
+    // Merge rows by group name (case-insensitive) for display.
+    // Sum counters, take max lastUsedTs. The merged entry's windowId is 0 (not window-specific).
+    // Raw per-window rows remain available via ProfileDataGetAllSessionStats.
+    struct MergedEntry {
+        Str name;
+        int readSec = 0;
+        int fcSec = 0;
+        int fcCards = 0;
+        u32 lastUsedTs = 0;
+    };
+    Vec<MergedEntry> merged;
+
     for (auto& entry : gSessionStats) {
-        // only append rows with any value > 0
-        if (entry.readSec > 0 || entry.fcSec > 0 || entry.fcCards > 0) {
-            out.Append({entry.name, entry.readSec, entry.fcSec, entry.fcCards, entry.lastUsedTs});
+        if (entry.readSec == 0 && entry.fcSec == 0 && entry.fcCards == 0) {
+            continue;
         }
+        int idx = -1;
+        for (int i = 0; i < len(merged); i++) {
+            if (str::EqI(merged[i].name, entry.name)) {
+                idx = i;
+                break;
+            }
+        }
+        if (idx < 0) {
+            merged.Append({str::Dup(entry.name), entry.readSec, entry.fcSec, entry.fcCards, entry.lastUsedTs});
+        } else {
+            merged[idx].readSec += entry.readSec;
+            merged[idx].fcSec += entry.fcSec;
+            merged[idx].fcCards += entry.fcCards;
+            if (entry.lastUsedTs > merged[idx].lastUsedTs) {
+                merged[idx].lastUsedTs = entry.lastUsedTs;
+            }
+        }
+    }
+    for (auto& m : merged) {
+        out.Append({m.name, m.readSec, m.fcSec, m.fcCards, m.lastUsedTs, 0});
     }
 }
 
@@ -817,38 +858,86 @@ void ProfileDataRenameSession(Str oldName, Str newName) {
         return;
     }
     ProfileDataEnsureSessionStatsLoaded();
-    // find old row
-    int oldIdx = -1;
+    // find ALL old rows (by name, any windowId)
+    Vec<int> oldIndices;
     for (int i = 0; i < len(gSessionStats); i++) {
         if (str::EqI(gSessionStats[i].name, on)) {
-            oldIdx = i;
-            break;
+            oldIndices.Append(i);
         }
     }
-    if (oldIdx < 0) {
+    if (len(oldIndices) == 0) {
         return; // old name not found
     }
-    // check if new name row already exists
-    int newIdx = -1;
+    // check if new name rows already exist (any windowId)
+    Vec<int> newIndices;
     for (int i = 0; i < len(gSessionStats); i++) {
         if (str::EqI(gSessionStats[i].name, nn)) {
-            newIdx = i;
-            break;
+            newIndices.Append(i);
         }
     }
-    if (newIdx >= 0) {
-        // MERGE: add old row's values into new row, then delete old row
-        gSessionStats[newIdx].readSec += gSessionStats[oldIdx].readSec;
-        gSessionStats[newIdx].fcSec += gSessionStats[oldIdx].fcSec;
-        gSessionStats[newIdx].fcCards += gSessionStats[oldIdx].fcCards;
-        // remove old row (swap-remove)
-        gSessionStats[oldIdx] = gSessionStats[len(gSessionStats) - 1];
-        gSessionStats.Pop();
+    if (len(newIndices) > 0) {
+        // MERGE: for each old row, find matching new row by windowId, or merge into first new row
+        for (int oldIdx : oldIndices) {
+            int matchedNewIdx = -1;
+            // try to match by windowId
+            for (int newIdx : newIndices) {
+                if (gSessionStats[newIdx].windowId == gSessionStats[oldIdx].windowId) {
+                    matchedNewIdx = newIdx;
+                    break;
+                }
+            }
+            if (matchedNewIdx < 0) {
+                // no matching windowId, merge into first new row
+                matchedNewIdx = newIndices[0];
+            }
+            gSessionStats[matchedNewIdx].readSec += gSessionStats[oldIdx].readSec;
+            gSessionStats[matchedNewIdx].fcSec += gSessionStats[oldIdx].fcSec;
+            gSessionStats[matchedNewIdx].fcCards += gSessionStats[oldIdx].fcCards;
+            if (gSessionStats[oldIdx].lastUsedTs > gSessionStats[matchedNewIdx].lastUsedTs) {
+                gSessionStats[matchedNewIdx].lastUsedTs = gSessionStats[oldIdx].lastUsedTs;
+            }
+        }
+        // remove all old rows (iterate backwards to keep indices valid)
+        for (int i = len(oldIndices) - 1; i >= 0; i--) {
+            int idx = oldIndices[i];
+            gSessionStats[idx] = gSessionStats[len(gSessionStats) - 1];
+            gSessionStats.Pop();
+        }
     } else {
-        // just rename old row's name
-        gSessionStats[oldIdx].name = nn;
+        // just rename all old rows' name
+        for (int oldIdx : oldIndices) {
+            gSessionStats[oldIdx].name = nn;
+        }
     }
     ProfileDataSessionFlush();
+}
+
+// Adopt a legacy session row (windowId=0) for 'group' by 'windowInstanceId'.
+// Returns true if a legacy row was found and adopted.
+bool ProfileDataAdoptLegacySessionRow(Str group, int windowInstanceId) {
+    if (!group.s || !*group.s || windowInstanceId <= 0) {
+        return false;
+    }
+    ProfileDataEnsureSessionStatsLoaded();
+    Str g = ProfileDataSessionCleanName(group);
+    if (!g.s) return false;
+    for (auto& entry : gSessionStats) {
+        if (str::EqI(entry.name, g) && entry.windowId == 0) {
+            entry.windowId = windowInstanceId;
+            ProfileDataSessionFlush();
+            return true;
+        }
+    }
+    return false;
+}
+
+// Get all session stats rows (including zero-value rows) for control-pipe dump.
+void ProfileDataGetAllSessionStats(Vec<SessionStatEntry>& out) {
+    ProfileDataEnsureSessionStatsLoaded();
+    out.Clear();
+    for (auto& entry : gSessionStats) {
+        out.Append({entry.name, entry.readSec, entry.fcSec, entry.fcCards, entry.lastUsedTs, entry.windowId});
+    }
 }
 
 // flush session stats if dirty threshold reached

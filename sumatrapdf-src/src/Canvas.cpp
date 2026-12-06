@@ -28,6 +28,7 @@
 #include "DisplayMode.h"
 #include "Annotation.h"
 #include "Flashcard.h"
+#include "FlashcardChapterPath.h"
 #include "FormFields.h"
 #include "DocController.h"
 #include "EngineBase.h"
@@ -5465,6 +5466,10 @@ static void OnPaintDocument(MainWindow* win) {
     }
 
     DrawCanvasKeyboardFocusIfNeeded(win, hdc);
+
+    // Flashcard chapter label: update the floating overlay when the page
+    // changes (recomputed only when the physical page differs from last).
+    UpdateChapterOverlayText(win);
 
     EndPaint(win->hwndCanvas, &ps);
     if (gShowFrameRate) {

@@ -1,0 +1,129 @@
+﻿// dot-sync: verified=2026-12-06 refs=15ecf7d674af
+digraph HomePage {
+    // NOTE (s63, 2026-11-13): this file maps the LEGACY pre-VirtWnd HOME (tiles).
+    // Current paint path: see cluster_s63 near the end (OnPaintAbout ÔåÆ DrawHomePage).
+    // Full rewrite pending ÔÇö cluster_s63 wins conflicts on paint details.
+    rankdir=TB;
+    node [shape=box, style=rounded, fontname="Consolas", fontsize=9];
+    edge [fontname="Consolas", fontsize=8];
+    compound=true;
+
+    // ===================== HOME PAGE UI =====================
+    subgraph cluster_ui {
+        label="Home Page UI (HomePage.cpp)";
+        color="#4285f4";
+        style=filled;
+        fillcolor="#e3f2fd";
+
+        home_wnd [label="HomePageWnd (VirtWnd)\nÔÇó hwndHomePage (child of frame)\nÔÇó Owner-drawn: background + tiles\nÔÇó Class: TUMATRA_HOMEPAGE\nÔÇó WM_PAINT: DrawHomePage()", fillcolor="#c8e6c9", style=filled]
+        tiles [label="Tile Grid\nÔÇó Recent files (max 20)\nÔÇó Pinned files (starred)\nÔÇó Each tile: thumb + title + date\nÔÇó Click ÔåÆ LoadDocument\nÔÇó Right-click ÔåÆ context menu", fillcolor="#bbdefb", style=filled]
+        toolbar_home [label="Home Toolbar Button\nÔÇó 1st button (before Open)\nÔÇó ¯é© Home icon\nÔÇó CmdOpenHome\nÔÇó Toggles showHomeOverlay", fillcolor="#e1bee7", style=filled]
+        empty_state [label="Empty State\nÔÇó No recent files\nÔÇó \"Drag PDF here\" text\nÔÇó Centered illustration\nÔÇó Handles DROPFILES", fillcolor="#fff9c4", style=filled]
+    }
+
+    // ===================== STATE MANAGEMENT =====================
+    subgraph cluster_state {
+        label="State Management";
+        color="#e91e63";
+        style=filled;
+        fillcolor="#fce4ec";
+
+        overlay_flag [label="win->showHomeOverlay\nMainWindow.h\nÔÇó true = Home visible\nÔÇó false = Document visible\nÔÇó Mutually exclusive with tabs", fillcolor="#c8e6c9", style=filled]
+        recent_files [label="Recent Files\nÔÇó gFileHistory.RecentlyOpened\nÔÇó Vec<FileState> sorted by time\nÔÇó Max 20 entries\nÔÇó Pinned files float to top", fillcolor="#bbdefb", style=filled]
+        pinned_files [label="Pinned Files\nÔÇó FileState.pinned = true\nÔÇó Persisted in FileHistory\nÔÇó Never auto-removed\nÔÇó Star icon on tile", fillcolor="#bbdefb", style=filled]
+        thumb_cache [label="Thumbnail Cache\nÔÇó %LOCALAPPDATA%\\SumatraPDF\\<hash>\\thumbs\nÔÇó 256x256 PNG per file\nÔÇó Generated on close / idle\nÔÇó Loaded async for tiles", fillcolor="#e1bee7", style=filled]
+    }
+
+    // ===================== INTERACTIONS =====================
+    subgraph cluster_interactions {
+        label="User Interactions";
+        color="#ff9800";
+        style=filled;
+        fillcolor="#fff3e0";
+
+        click_tile [label="Click Tile\nÔÇó StartLoadDocument(&args)\nÔÇó args.activateExisting = !Ctrl\nÔÇó args.activateExistingInWindow = true\nÔÇó HomePage.cpp / 2980", fillcolor="#c8e6c9", style=filled]
+        right_click [label="Right-Click Tile\nÔÇó Context Menu:\n  ÔÇô Open\n  ÔÇô Open in New Window\n  ÔÇô Pin / Unpin\n  ÔÇô Remove from List\n  ÔÇô Show in Folder\n  ÔÇô Properties", fillcolor="#bbdefb", style=filled]
+        drag_drop [label="Drag & Drop onto Home\nÔÇó WM_DROPFILES\nÔÇó Canvas.cpp\nÔÇó StartLoadDocuments(files, win)\nÔÇó Multiple files = multiple tabs", fillcolor="#bbdefb", style=filled]
+        pin_toggle [label="Pin Toggle\nÔÇó FileState.pinned = !pinned\nÔÇó SaveSettings()\nÔÇó Re-render tile grid\nÔÇó Pinned sort to top", fillcolor="#e1bee7", style=filled]
+        remove [label="Remove from List\nÔÇó gFileHistory.Remove(path)\nÔÇó Deletes thumbnail\nÔÇó SaveSettings()\nÔÇó Does NOT delete file", fillcolor="#fff9c4", style=filled]
+        keyboard [label="Keyboard\nÔÇó Enter = Open selected\nÔÇó Delete = Remove\nÔÇó Ctrl+Click = Multi-select\nÔÇó Arrow keys = Navigate tiles", fillcolor="#bbdefb", style=filled]
+    }
+
+    // ===================== RELAYOUT / VISIBILITY =====================
+    subgraph cluster_relayout {
+        label="Visibility & Relayout";
+        color="#9c27b0";
+        style=filled;
+        fillcolor="#f3e5f5";
+
+        toggle [label="CmdOpenHome\nSumatraPDF.cpp\nÔÇó ToggleFavoritesTab pattern:\n  SaveCurrentWindowTab()\n  AddTabToWindow(homeTab)\n  LoadModelIntoTab(home)\nÔÇó win->showHomeOverlay = true\nÔÇó RelayoutFrame()", fillcolor="#c8e6c9", style=filled]
+        hide [label="Hide Home Overlay\nÔÇó User opens document\nÔÇó win->showHomeOverlay = false\nÔÇó RelayoutFrame()\nÔÇó Hide secondary toolbars\n  (hideSecondaryToolbars flag)", fillcolor="#bbdefb", style=filled]
+        relayout_home [label="RelayoutFrame Home Block\nSumatraPDF.cpp\nÔÇó if (showHomeOverlay) {\n    ShowWindow(hwndHomePage, SW_SHOW)\n    SetWindowPos(hwndHomePage, rc)\n    rc.dy -= homeDy; rc.y += homeDy\n  } else SW_HIDE\nÔÇó hideSecondaryToolbars = true", fillcolor="#bbdefb", style=filled]
+    }
+
+    // ===================== THUMBNAIL GENERATION =====================
+    subgraph cluster_thumbs {
+        label="Thumbnail Generation";
+        color="#795548";
+        style=filled;
+        fillcolor="#efebe9";
+
+        gen_thumb [label="GenerateThumbnail()\nHomePage.cpp\nÔÇó Engine renders page 1\nÔÇó Scale to 256x256\nÔÇó GDI+ Save as PNG\nÔÇó Background thread", fillcolor="#c8e6c9", style=filled]
+        thumb_trigger [label="Triggers\nÔÇó On document close\nÔÇó Idle timer (5s after paint)\nÔÇó Manual: right-click ÔåÆ Refresh\nÔÇó Failed thumbs = placeholder", fillcolor="#bbdefb", style=filled]
+    }
+
+    // ===================== EDGES =====================
+    home_wnd -> tiles;
+    home_wnd -> toolbar_home [style=dotted];
+    home_wnd -> empty_state [style=dashed];
+
+    overlay_flag -> home_wnd [style=dotted];
+    recent_files -> tiles;
+    pinned_files -> tiles [style=dotted, label="sort top"];
+    thumb_cache -> tiles [style=dotted, label="async load"];
+
+    click_tile -> overlay_flag [style=dashed, label="hide home"];
+    right_click -> pin_toggle;
+    right_click -> remove;
+    drag_drop -> overlay_flag [style=dashed];
+    pin_toggle -> pinned_files;
+    remove -> recent_files;
+    keyboard -> click_tile [style=dashed];
+
+    toggle -> overlay_flag;
+    hide -> overlay_flag;
+    overlay_flag -> relayout_home;
+    relayout_home -> toolbar_home [style=dotted];
+
+    gen_thumb -> thumb_cache;
+    thumb_trigger -> gen_thumb;
+
+    // ===================== s63 UPDATE: CURRENT PAINT PATH =====================
+    subgraph cluster_s63 {
+        label="Current paint path (s63, supersedes UI/relayout above)";
+        color="#2e7d32";
+        style=filled;
+        fillcolor="#e8f5e9";
+
+        s63_flow [label="OnPaintAbout ÔåÆ DrawHomePage (CanvasAboutUI.cpp)\nÔÇó double-buffered DC (win->buffer)\nÔÇó always full layout (scroll-only cache removed)\nÔÇó LayoutHomePage: one origin, -homePageScrollY\n  Stats hdr+Ôƒ│Sync ÔåÆ stats band ÔåÆ books hdr+icons\n  ÔåÆ search HWND ÔåÆ thumbs/list\nÔÇó tip = fixed footer (never scrolls)", fillcolor="#c8e6c9", style=filled]
+        s63_clip [label="Clip rules (HomePage.cpp)\nÔÇó thumbs/list: GDI clip = rcThumbsArea (viewport above tip)\nÔÇó chrome/flow: clipped to tip-band top (DrawHomePageLayout)\nÔÇó tip painted on top, unclipped (PaintTree)\nÔÇó flow elements fully below tip: Visibility::Collapse (hit-test)\nÔÇó search HWND: SW_HIDE out of view", fillcolor="#bbdefb", style=filled]
+        s63_removed [label="Removed (s63)\nÔÇó ApplyHomeLayoutCache / HomeLayoutCacheMatches\n  HomeLayoutCacheFilesMatch / CollectHomePageFiles\nÔÇó SaveHomeLayoutCache kept (thumb fileSize cache only)\nÔÇó empty-history x=50 force removed (content centers)", fillcolor="#fff9c4", style=filled]
+        s63_flow -> s63_clip;
+    }
+
+    // Cross-refs
+    overlay_flag -> hide_secondary [style=dotted, label="hideSecondaryToolbars"];
+    click_tile -> load_doc [style=dotted, label="StartLoadDocument"];
+    drag_drop -> load_doc [style=dotted];
+
+    // Legend
+    subgraph cluster_legend {
+        label="Legend";
+        color="#ccc";
+        ui_n [label="UI", fillcolor="#e3f2fd", style=filled];
+        state [label="State", fillcolor="#fce4ec", style=filled];
+        interact [label="Interactions", fillcolor="#fff3e0", style=filled];
+        relayout [label="Relayout", fillcolor="#f3e5f5", style=filled];
+        thumbs [label="Thumbnails", fillcolor="#efebe9", style=filled];
+    }
+}

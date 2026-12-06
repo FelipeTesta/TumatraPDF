@@ -32,6 +32,7 @@ extern "C" {
 #include "Darkmodelib.h"
 #include "AppSettings.h"
 #include "Flashcard.h"
+#include "FlashcardToolbar.h"
 #include "ProfileData.h"
 
 // Forward declarations — these are defined in other translation units
@@ -280,6 +281,30 @@ static LRESULT CALLBACK FlashcardReBarSubclassProc(HWND hWnd, UINT uMsg, WPARAM 
         MainWindow* win = FindMainWindowByHwnd(hWnd);
         if (win && win->flashcard.hwndToolbarFlashcard && !win->isBeingClosed) {
             FlashcardPositionTimerTrio(win);
+            // The flashcard toolbar is NOT subclassed with WndProcToolbar, so
+            // nothing else re-fits the band when the toolbar wraps on a narrow
+            // window: do it here (same helper as the main toolbar — writes only
+            // RBBIM_CHILDSIZE), then grow the rebar WINDOW itself so the taller
+            // band is not clipped; RelayoutFrame re-sizes the rebar from the
+            // toolbar client height only on its next pass, so schedule one.
+            HWND hwndFcTb = win->flashcard.hwndToolbarFlashcard;
+            if (SetToolbarBandToRowHeight(hwndFcTb)) {
+                REBARBANDINFOW rbi{};
+                rbi.cbSize = sizeof(rbi);
+                rbi.fMask = RBBIM_CHILDSIZE;
+                if (SendMessageW(hWnd, RB_GETBANDINFO, 0, (LPARAM)&rbi)) {
+                    Rect rcWin = HwndWindowRect(hWnd);
+                    int chrome = rcWin.dy - HwndClientRect(hWnd).dy;
+                    int needDy = (int)rbi.cyChild + chrome;
+                    if (needDy > rcWin.dy) {
+                        SetWindowPos(hWnd, nullptr, 0, 0, rcWin.dx, needDy, SWP_NOZORDER | SWP_NOMOVE);
+                    }
+                }
+                win->uiState.layout = {}; // force the deferred relayout (see WM_SIZE)
+                if (!IsInRelayoutFrame()) {
+                    ScheduleUiUpdate(win, kUiRelayout);
+                }
+            }
         }
         return res;
     }
@@ -555,10 +580,11 @@ void FlashcardToolbarCreate(MainWindow* win) {
     REBARBANDINFOW rbBand{};
     rbBand.cbSize = sizeof(REBARBANDINFOW);
     rbBand.fMask = RBBIM_STYLE | RBBIM_CHILD | RBBIM_CHILDSIZE;
-    // same wrap-on-narrow intent as the main toolbar; NOTE: the flashcard
-    // toolbar is NOT subclassed with WndProcToolbar (own subclass chain —
-    // see FlashcardToolbarCreate), so band-height-on-wrap tracking
-    // (SetToolbarBandToRowHeight) does NOT run for it (known limitation)
+    // same wrap-on-narrow intent as the main toolbar; the band starts at one
+    // row and FlashcardReBarSubclassProc WM_SIZE grows it via
+    // SetToolbarBandToRowHeight whenever the toolbar wraps (the flashcard
+    // toolbar is NOT subclassed with WndProcToolbar, so the main toolbar's
+    // WM_SIZE path never runs for it)
     rbBand.fStyle = RBBS_FIXEDSIZE | RBBS_VARIABLEHEIGHT;
     if (IsAppThemed() && IsCurrentThemeDefault()) {
         rbBand.fStyle |= RBBS_CHILDEDGE;
@@ -577,8 +603,8 @@ void FlashcardToolbarCreate(MainWindow* win) {
     {
         Rect rcFrame = HwndClientRect(hwndParent);
         SetWindowPos(hwndRebar, nullptr, 0, 0, rcFrame.dx, rc.dy + (2 * rc.y), SWP_NOZORDER | SWP_NOMOVE);
-        // Toolbar receives WM_SIZE and wraps naturally; band height updated in RelayoutFrame
-        // via SetToolbarBandToRowHeight when rebar receives WM_SIZE.
+        // Toolbar receives WM_SIZE and wraps naturally; the band height follows
+        // in FlashcardReBarSubclassProc WM_SIZE via SetToolbarBandToRowHeight.
     }
 
     ShowWindow(hwndRebar, SW_SHOW);
@@ -2840,18 +2866,23 @@ void FlashcardOrderOptionsDialog(MainWindow* win) {
 
 // ---- Study Filter dialog ---------------------------------------------------
 // Opens from the toolbar "Filter" button. Layout (top to bottom):
-//   [x] Study all open PDFs (session)   — cross-doc session toggle
+//   [x] Session study                           — session scope switch (on/off)
+//   Documents in session:                       — owner-drawn checkbox list
+//   | [ ] C:\docs\book1.pdf                     — check to include in study
+//   | [ ] C:\docs\book2.pdf                     -- ignored when Session study ON
+//   +------------------------------------+
 //   Page filter:       [EDIT expression] — "1-15;20-25;-22-23;"
 //   Chapters (bookmarks):                 — checkbox mirror of the
 //   +------------------------------------+           TOC; checking a bookmark
 //   | [ ] Chapter 1 (1-15)               |           injects its page range
 //   | [ ] Chapter 2 (16-30)              |           into the expression
 //   +------------------------------------+
-//   [Apply] [Filters: ON/OFF] [Clear Filters]    — clear is a 2s hold
+//   [Filters: ON/OFF] [Clear Filters]    — clear is a 2s hold (Apply removed: auto-applies on every change)
 //
-// Apply happens on: Apply button, Enter in the edit, every checkbox click,
-// the ON/OFF toggle, the cross-doc toggle and the Clear hold. X / Esc closes
-// and keeps the last APPLIED state (pending typed text is not applied).
+// Apply happens on: Enter in the edit, every checkbox click (bookmark or
+// session doc), the ON/OFF toggle, the Session study switch and the Clear
+// hold. X / Esc closes and keeps the last APPLIED state (pending typed text
+// is not applied).
 // Each book keeps its own filter (per-tab); the cross-doc checkbox is the
 // window-level session scope: current document vs all PDF tabs of THIS
 // window (tabs dragged to another window no longer count).
@@ -2859,6 +2890,7 @@ void FlashcardOrderOptionsDialog(MainWindow* win) {
 enum {
     IDC_FC_FILTER_EDIT = 60001,
     IDC_FC_FILTER_LIST = 60002,
+    IDC_FC_FILTER_SESSION_DOCS = 60003,
 };
 
 struct FilterBookmarkItem {
@@ -2873,12 +2905,22 @@ struct FilterOptionsDialog {
     MainWindow* win = nullptr;
     WindowTab* tab = nullptr; // the tab whose filter is being edited
     HWND hwndEdit = nullptr;
-    HWND hwndList = nullptr;
+    HWND hwndList = nullptr;        // bookmark listbox (owner-drawn)
+    HWND hwndListSession = nullptr; // session document listbox (owner-drawn)
     Vec<FilterBookmarkItem> bmItems;
     Vec<bool> bmChecked;
+    Vec<Str> sessionDocPaths;      // document paths of the session's loaded PDF tabs
+    Vec<Str> sessionDocNames;      // base file name of each session doc (for display only)
+    Vec<int> sessionDocCardCounts; // number of cards in each session doc (computed at build time)
+    Vec<bool> sessionDocChecked;   // which session docs are selected for study (ALL true on open)
+    // INVARIANT: at least one session doc stays checked. An empty selection would silently
+    // fall back to "current document" scope (BuildFilteredStudyOrder honours sessionDocSelection
+    // only when it is non-empty), so unchecking the last doc is a no-op.
     RECT rcCrossDoc{};
+    RECT rcSessionCaption{}; // "Documents in session:" caption
+    RECT rcListSession{};    // session document listbox rect
     RECT rcEditCaption{}, rcListCaption{};
-    RECT rcApply{}, rcToggle{}, rcClear{};
+    RECT rcToggle{}, rcClear{};
     int holdingClear = 0; // 0 none, 1 holding the Clear button
     ULONGLONG holdStartTick = 0;
     int holdMs = 2000;
@@ -2960,12 +3002,45 @@ static void FilterBuildBookmarkItems(FilterOptionsDialog* d) {
     logf("[fc] Filter - bookmark mirror: %d items\n", len(d->bmItems));
 }
 
+// Build the session document selector: all loaded PDF tabs of this window
+// (same set as the "all PDF tabs of this window" scope). Every document starts
+// CHECKED — it is easier for the user to uncheck what they do not want than to
+// check everything one by one. Built fresh each time the dialog opens.
+// The card count is the number of card objects in the tab (a cross-page card
+// counts as ONE card, not one per page).
+static void FilterBuildSessionDocItems(FilterOptionsDialog* d) {
+    d->sessionDocPaths.Reset();
+    d->sessionDocNames.Reset();
+    d->sessionDocCardCounts.Reset();
+    d->sessionDocChecked.Reset();
+    auto tabs = d->win->Tabs();
+    for (WindowTab* tab : tabs) {
+        if (!tab || !tab->AsFixed() || !tab->filePath) {
+            continue;
+        }
+        d->sessionDocPaths.Append(tab->filePath);
+        d->sessionDocNames.Append(path::GetBaseNameTemp(tab->filePath));
+        int nCards = len(tab->flashcard.cards);
+        d->sessionDocCardCounts.Append(nCards);
+        d->sessionDocChecked.Append(true); // all documents checked by default
+    }
+    // Write ALL paths into the window-level selection so state is never stale
+    // when the Session study switch is ON (the switch wins over the selection).
+    d->win->flashcard.sessionDocSelection.Reset();
+    for (int i = 0; i < len(d->sessionDocChecked); i++) {
+        if (d->sessionDocChecked[i]) {
+            d->win->flashcard.sessionDocSelection.Append(d->sessionDocPaths[i]);
+        }
+    }
+    logf("[fc] Filter - session docs: %d items (all checked)\n", len(d->sessionDocPaths));
+}
+
 static void FilterSetEditText(HWND hwndEdit, Str text) {
     SetWindowTextW(hwndEdit, CWStrTemp(ToWStrTemp(text)));
 }
 
 // Save the edit's expression as the tab's filter and rebuild the session
-// queue (when a session is active). Called by Apply / Enter / checkbox.
+// queue (when a session is active). Called by Enter / checkbox / Clear.
 static void FilterApplyText(FilterOptionsDialog* d) {
     Str text = FcGetEditText(d->hwndEdit);
     str::ReplaceWithCopy(&d->tab->flashcard.filterExpr, text);
@@ -2986,20 +3061,83 @@ static void FilterToggleEnabled(FilterOptionsDialog* d) {
     InvalidateRect(d->hwnd, nullptr, TRUE);
 }
 
-// Toggle the cross-document session scope (window-level, not per-book):
-// current document vs all PDF tabs of THIS window
+// Toggle the Session study switch (was "study all open PDFs" scope):
+// ON = study ALL documents of this window's session (selection ignored, but all
+// paths are written to sessionDocSelection so state is never stale);
+// OFF = study ONLY the checked documents in the session document selector.
 static void FilterToggleCrossDoc(FilterOptionsDialog* d) {
     MainWindow* win = d->win;
     win->flashcard.crossDocSession = !win->flashcard.crossDocSession;
-    logf("[fc] Filter - study scope -> %s\n", win->flashcard.crossDocSession
-                                                  ? StrL("GLOBAL SESSION (all PDF tabs of this window)")
-                                                  : StrL("current document"));
+    logf("[fc] Filter - Session study switch -> %s\n",
+         win->flashcard.crossDocSession ? StrL("ON (all session docs)") : StrL("OFF (checked docs only)"));
+    // When ON, write all paths so the selection is never stale; when OFF, the
+    // currently-checked docs (toggled via FilterToggleSessionDoc) stay in effect.
+    if (win->flashcard.crossDocSession) {
+        win->flashcard.sessionDocSelection.Reset();
+        for (Str& path : d->sessionDocPaths) {
+            win->flashcard.sessionDocSelection.Append(path);
+        }
+    }
     FlashcardApplyStudyOrder(win);    // rebuild queue per new scope when studying
     FlashcardToolbarUpdateCount(win); // count label is scope-aware
     InvalidateRect(d->hwnd, nullptr, TRUE);
 }
 
-// Clear (2s hold confirmed): empty expression, re-enable, uncheck all
+// Toggle one session-document checkbox: add/remove that document from the
+// study selection, write it to win->flashcard.sessionDocSelection, and apply
+// immediately (checkbox = one-click filter, like the bookmark mirror).
+// The last checked document cannot be unchecked: an empty selection would
+// silently fall back to "current document" scope (BuildFilteredStudyOrder
+// honours sessionDocSelection only when it is non-empty).
+static void RebuildSessionDocSelection(FilterOptionsDialog* d);
+static void FilterToggleSessionDoc(FilterOptionsDialog* d, int idx) {
+    if (idx < 0 || idx >= len(d->sessionDocChecked)) {
+        return;
+    }
+    int checked = 0;
+    for (int i = 0; i < len(d->sessionDocChecked); i++) {
+        if (d->sessionDocChecked[i]) {
+            checked++;
+        }
+    }
+    if (d->sessionDocChecked[idx]) {
+        // turning OFF: refuse if this is the only checked doc (invariant: >=1 checked)
+        if (checked <= 1) {
+            logf("[fc] Filter - session doc %d ('%s'): refusing to uncheck the last checked doc\n", idx,
+                 d->sessionDocNames[idx]);
+            return;
+        }
+        d->sessionDocChecked[idx] = false;
+        RebuildSessionDocSelection(d);
+        logf("[fc] Filter - session doc %d ('%s') -> OFF (selected=%d)\n", idx, d->sessionDocNames[idx],
+             len(d->win->flashcard.sessionDocSelection));
+    } else {
+        // turning ON: always allowed (even if it becomes the sole checked doc)
+        d->sessionDocChecked[idx] = true;
+        RebuildSessionDocSelection(d);
+        logf("[fc] Filter - session doc %d ('%s') -> ON (selected=%d)\n", idx, d->sessionDocNames[idx],
+             len(d->win->flashcard.sessionDocSelection));
+    }
+    FlashcardApplyStudyOrder(d->win);
+    FlashcardToolbarUpdateState(d->win);
+    InvalidateRect(d->hwndListSession, nullptr, FALSE); // redraw the checkbox state
+}
+
+// Rebuild win->flashcard.sessionDocSelection from the checked session docs.
+// Called whenever the selection changes (checkbox toggle or switch -> ON).
+static void RebuildSessionDocSelection(FilterOptionsDialog* d) {
+    d->win->flashcard.sessionDocSelection.Reset();
+    for (int i = 0; i < len(d->sessionDocChecked); i++) {
+        if (d->sessionDocChecked[i]) {
+            d->win->flashcard.sessionDocSelection.Append(d->sessionDocPaths[i]);
+        }
+    }
+}
+
+// Clear (2s hold confirmed): empty expression, re-enable, uncheck all bookmarks.
+// The session document selection is left untouched (it is orthogonal to the
+// page filter; the "at least one doc checked" invariant is kept by
+// FilterToggleSessionDoc).
 static void FilterClearAll(FilterOptionsDialog* d) {
     str::ReplaceWithCopy(&d->tab->flashcard.filterExpr, Str());
     d->tab->flashcard.filterEnabled = true;
@@ -3060,6 +3198,14 @@ static void FilterOptionsLayout(FilterOptionsDialog* d) {
     int y = pad;
     d->rcCrossDoc = {pad, y, w - pad, y + DpiScale(d->hwnd, 28)};
     y = d->rcCrossDoc.bottom + DpiScale(d->hwnd, 8);
+    // session document selector: caption + owner-drawn checkbox list
+    d->rcSessionCaption = {pad, y, w - pad, y + capDy};
+    y += capDy + DpiScale(d->hwnd, 4);
+    int listSessionH = DpiScale(d->hwnd, 6 * 24); // 6 doc rows
+    if (d->hwndListSession) {
+        MoveWindow(d->hwndListSession, pad, y, w - 2 * pad, listSessionH, TRUE);
+    }
+    y += listSessionH + DpiScale(d->hwnd, 10);
     d->rcEditCaption = {pad, y, w - pad, y + capDy};
     y += capDy + DpiScale(d->hwnd, 4);
     if (d->hwndEdit) {
@@ -3072,13 +3218,10 @@ static void FilterOptionsLayout(FilterOptionsDialog* d) {
     if (d->hwndList) {
         MoveWindow(d->hwndList, pad, y, w - 2 * pad, yBtn - gap - y, TRUE);
     }
-    // bottom button row: Apply | Filters ON/OFF | Clear Filters (hold 2s)
-    int applyW = DpiScale(d->hwnd, 110);
+    // bottom button row: Filters ON/OFF | Clear Filters (hold 2s) — Apply removed (auto-applies on every change)
     int toggleW = DpiScale(d->hwnd, 130);
     int clearW = DpiScale(d->hwnd, 170);
     int x = pad;
-    d->rcApply = {x, yBtn, x + applyW, yBtn + btnH};
-    x += applyW + gap;
     d->rcToggle = {x, yBtn, x + toggleW, yBtn + btnH};
     x += toggleW + gap;
     d->rcClear = {x, yBtn, x + clearW, yBtn + btnH};
@@ -3118,15 +3261,19 @@ static void FilterOptionsPaint(FilterOptionsDialog* d) {
     HFONT oldFont = (HFONT)SelectObject(hdc, font);
     SetBkMode(hdc, TRANSPARENT);
 
-    // cross-doc session checkbox row
+    // Session study switch row
     FilterDrawCheckbox(d->hwnd, hdc, d->rcCrossDoc.left + DpiScale(d->hwnd, 2), d->rcCrossDoc.top + 2,
                        d->win->flashcard.crossDocSession);
     SetTextColor(hdc, ThemeWindowTextColor());
     RECT rcCrossText = d->rcCrossDoc;
     rcCrossText.left += DpiScale(d->hwnd, 24);
-    DrawTextW(hdc, L"Study all open PDFs (session)", -1, &rcCrossText, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(hdc, L"Session study", -1, &rcCrossText, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
+    // session document selector caption + list (all docs checked by default;
+    // uncheck to exclude from study when Session study is OFF)
     SetTextColor(hdc, ThemeWindowDarkerTextColor());
+    DrawTextW(hdc, L"Documents in session — uncheck to exclude from study (ignored when Session study is ON)", -1,
+              &d->rcSessionCaption, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     DrawTextW(hdc, L"Page filter (e.g. 1-15;20-25;-22-23;)", -1, &d->rcEditCaption,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     DrawTextW(hdc, L"Chapters (bookmarks) — checking injects the range into the filter", -1, &d->rcListCaption,
@@ -3134,7 +3281,6 @@ static void FilterOptionsPaint(FilterOptionsDialog* d) {
 
     // bottom buttons
     bool filterOn = d->tab->flashcard.filterEnabled;
-    FlashcardDrawButton(hdc, d->rcApply, L"Apply", false);
     TempStr toggleLabel = filterOn ? StrL("Filters: ON") : StrL("Filters: OFF");
     FlashcardDrawButton(hdc, d->rcToggle, (WCHAR*)CWStrTemp(ToWStrTemp(Str(toggleLabel))), false);
     FlashcardDrawHoldButton(d->hwnd, hdc, d->rcClear, L"Clear Filters", d->holdingClear == 1,
@@ -3168,6 +3314,45 @@ static void FilterDrawListItem(FilterOptionsDialog* d, const DRAWITEMSTRUCT* dis
     rcText.left += DpiScale(d->hwnd, 6) + indent + boxSide + DpiScale(d->hwnd, 8);
     rcText.right -= DpiScale(d->hwnd, 8);
     DrawTextW(hdc, CWStrTemp(ToWStrTemp(Str(label))), -1, &rcText, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    SelectObject(hdc, oldFont);
+}
+
+// Owner-draw one session-document row: checkbox + document base name (left-
+// aligned) + card count "(Cards:NN)" (right-aligned within the row).
+static void FilterDrawSessionDocItem(FilterOptionsDialog* d, const DRAWITEMSTRUCT* dis) {
+    int idx = (int)dis->itemID;
+    if (idx < 0 || idx >= len(d->sessionDocPaths)) {
+        return;
+    }
+    HDC hdc = dis->hDC;
+    RECT rc = dis->rcItem;
+    FlashcardFillBg(hdc, rc, ThemeWindowBackgroundColor());
+    HFONT font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    HFONT oldFont = (HFONT)SelectObject(hdc, font);
+    int boxSide = DpiScale(d->hwnd, 14);
+    FilterDrawCheckbox(d->hwnd, hdc, rc.left + DpiScale(d->hwnd, 6), rc.top + (rc.bottom - rc.top - boxSide) / 2,
+                       d->sessionDocChecked[idx]);
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, ThemeWindowTextColor());
+    // left-aligned base file name
+    RECT rcName = rc;
+    rcName.left += DpiScale(d->hwnd, 6) + boxSide + DpiScale(d->hwnd, 8);
+    rcName.right -= DpiScale(d->hwnd, 8);
+    TempStr name = d->sessionDocNames[idx];
+    // right-aligned card count "(Cards:NN)"
+    TempStr countLabel = fmt("(Cards:%d)", d->sessionDocCardCounts[idx]);
+    RECT rcCount = rc;
+    rcCount.right -= DpiScale(d->hwnd, 8);
+    // measure count width so the name does not overlap it
+    RECT rcCountMeasure = rcCount;
+    DrawTextW(hdc, CWStrTemp(ToWStrTemp(countLabel)), -1, &rcCountMeasure,
+              DT_CALCRECT | DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    int countW = rcCountMeasure.right - rcCountMeasure.left;
+    rcName.right -= countW + DpiScale(d->hwnd, 8);
+    DrawTextW(hdc, CWStrTemp(ToWStrTemp(name)), -1, &rcName,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+    DrawTextW(hdc, CWStrTemp(ToWStrTemp(countLabel)), -1, &rcCount,
+              DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     SelectObject(hdc, oldFont);
 }
 
@@ -3216,7 +3401,7 @@ static LRESULT CALLBACK FilterOptionsWndProc(HWND hwnd, UINT msg, WPARAM wp, LPA
             return 0;
         case WM_MEASUREITEM: {
             MEASUREITEMSTRUCT* mis = (MEASUREITEMSTRUCT*)lp;
-            if (mis->CtlID == IDC_FC_FILTER_LIST) {
+            if (mis->CtlID == IDC_FC_FILTER_LIST || mis->CtlID == IDC_FC_FILTER_SESSION_DOCS) {
                 mis->itemHeight = DpiScale(hwnd, 24);
                 return TRUE;
             }
@@ -3226,6 +3411,10 @@ static LRESULT CALLBACK FilterOptionsWndProc(HWND hwnd, UINT msg, WPARAM wp, LPA
             const DRAWITEMSTRUCT* dis = (const DRAWITEMSTRUCT*)lp;
             if (dis->CtlID == IDC_FC_FILTER_LIST) {
                 FilterDrawListItem(d, dis);
+                return TRUE;
+            }
+            if (dis->CtlID == IDC_FC_FILTER_SESSION_DOCS) {
+                FilterDrawSessionDocItem(d, dis);
                 return TRUE;
             }
             break;
@@ -3243,14 +3432,20 @@ static LRESULT CALLBACK FilterOptionsWndProc(HWND hwnd, UINT msg, WPARAM wp, LPA
                 SendMessageW(d->hwndList, LB_SETCURSEL, (WPARAM)-1, 0);
                 return 0;
             }
+            if (id == IDC_FC_FILTER_SESSION_DOCS && code == LBN_SELCHANGE) {
+                int sel = (int)SendMessageW(d->hwndListSession, LB_GETCURSEL, 0, 0);
+                if (sel >= 0 && sel < len(d->sessionDocPaths)) {
+                    FilterToggleSessionDoc(d, sel);
+                }
+                SendMessageW(d->hwndListSession, LB_SETCURSEL, (WPARAM)-1, 0);
+                return 0;
+            }
             break;
         }
         case WM_LBUTTONDOWN: {
             POINT pt{(short)LOWORD(lp), (short)HIWORD(lp)};
             if (PtInRect(&d->rcCrossDoc, pt)) {
                 FilterToggleCrossDoc(d);
-            } else if (PtInRect(&d->rcApply, pt)) {
-                FilterApplyText(d);
             } else if (PtInRect(&d->rcToggle, pt)) {
                 FilterToggleEnabled(d);
             } else if (PtInRect(&d->rcClear, pt)) {
@@ -3338,7 +3533,7 @@ void FlashcardFilterOptionsDialog(MainWindow* win) {
     }
     logf("[fc] Filter - dialog opened\n");
 
-    // child controls: expression EDIT + bookmark LISTBOX
+    // child controls: expression EDIT + bookmark LISTBOX + session-doc LISTBOX
     HINSTANCE hinst = GetModuleHandle(nullptr);
     HFONT font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
     dlg.hwndEdit =
@@ -3348,12 +3543,21 @@ void FlashcardFilterOptionsDialog(MainWindow* win) {
                                    WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_BORDER | LBS_NOTIFY | LBS_OWNERDRAWFIXED |
                                        LBS_NOINTEGRALHEIGHT | WS_TABSTOP,
                                    0, 0, 0, 0, hwnd, (HMENU)IDC_FC_FILTER_LIST, hinst, nullptr);
+    dlg.hwndListSession = CreateWindowExW(0, L"LISTBOX", nullptr,
+                                          WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_BORDER | LBS_NOTIFY |
+                                              LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT | WS_TABSTOP,
+                                          0, 0, 0, 0, hwnd, (HMENU)IDC_FC_FILTER_SESSION_DOCS, hinst, nullptr);
     SendMessageW(dlg.hwndEdit, WM_SETFONT, (WPARAM)font, TRUE);
     SendMessageW(dlg.hwndList, WM_SETFONT, (WPARAM)font, TRUE);
+    SendMessageW(dlg.hwndListSession, WM_SETFONT, (WPARAM)font, TRUE);
 
     FilterBuildBookmarkItems(&dlg);
     for (int i = 0; i < len(dlg.bmItems); i++) {
         SendMessageW(dlg.hwndList, LB_ADDSTRING, 0, (LPARAM)L"");
+    }
+    FilterBuildSessionDocItems(&dlg);
+    for (int i = 0; i < len(dlg.sessionDocPaths); i++) {
+        SendMessageW(dlg.hwndListSession, LB_ADDSTRING, 0, (LPARAM)L"");
     }
     // preset the expression with the tab's current filter
     FilterSetEditText(dlg.hwndEdit, tab->flashcard.filterExpr);
@@ -3368,4 +3572,65 @@ void FlashcardFilterOptionsDialog(MainWindow* win) {
     InvalidateRect(hwnd, nullptr, TRUE);
     FlashcardRunModalDialog(hwnd, hwndParent, dlg.hwndEdit);
     gFilterOptionsDialog = nullptr;
+}
+
+// ---- test surface (G6) ----
+
+// Dump dialog state as key=value lines appended to out:
+//   scope=crossDoc|current
+//   docCount=<n>
+//   selectedCount=<n>
+//   hasApplyButton=<0|1>  (always 0: Apply button removed)
+//   switch=<0|1>          (1 = Session study ON)
+//   selected=<path1;path2>
+void FlashcardFilterDialogGetState(Vec<Str>& out) {
+    FilterOptionsDialog* d = gFilterOptionsDialog;
+    if (!d) {
+        return;
+    }
+    out.Append(fmt("scope=%s", d->win->flashcard.crossDocSession ? StrL("crossDoc") : StrL("current")));
+    out.Append(fmt("docCount=%d", len(d->sessionDocPaths)));
+    int selectedCount = 0;
+    str::Builder sb;
+    for (int i = 0; i < len(d->sessionDocChecked); i++) {
+        if (d->sessionDocChecked[i]) {
+            selectedCount++;
+            if (len(sb) > 0) {
+                sb.AppendChar(';');
+            }
+            sb.Append(d->sessionDocPaths[i]);
+        }
+    }
+    out.Append(fmt("selectedCount=%d", selectedCount));
+    out.Append(StrL("hasApplyButton=0"));
+    out.Append(fmt("switch=%d", d->win->flashcard.crossDocSession ? 1 : 0));
+    out.Append(fmt("selected=%s", sb.TakeStr()));
+    logf("[fc] Filter - dialog state dumped\n");
+}
+
+// Toggle the idx-th document checkbox in the session document selector.
+// Applies immediately (rebuilds study order). Returns false if no dialog or invalid idx.
+bool FlashcardFilterDialogToggleDoc(int idx) {
+    FilterOptionsDialog* d = gFilterOptionsDialog;
+    if (!d) {
+        return false;
+    }
+    if (idx < 0 || idx >= len(d->sessionDocChecked)) {
+        return false;
+    }
+    FilterToggleSessionDoc(d, idx);
+    return true;
+}
+
+// Set the Session study switch (crossDocSession). Applies immediately.
+// Returns false if no dialog.
+bool FlashcardFilterDialogSetSessionStudy(bool on) {
+    FilterOptionsDialog* d = gFilterOptionsDialog;
+    if (!d) {
+        return false;
+    }
+    if (d->win->flashcard.crossDocSession != on) {
+        FilterToggleCrossDoc(d);
+    }
+    return true;
 }

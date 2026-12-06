@@ -1,4 +1,5 @@
-// dot-sync: verified=2026-11-25 refs=4aff7b0f3b31
+// dot-sync: verified=2026-12-06 refs=22fbe458da58
+﻿// dot-sync: verified=2026-12-06 refs=fd852745c611
 digraph WebViewMarkdown {
     rankdir=TB;
     node [shape=box, style=rounded, fontname="Consolas", fontsize=9];
@@ -12,9 +13,9 @@ digraph WebViewMarkdown {
         style=filled;
         fillcolor="#e3f2fd";
 
-        file_type [label="FileType::Markdown\nGuessFileType.cpp\n• Extension: .md / .markdown\n• Content sniff: not used", fillcolor="#bbdefb", style=filled];
-        engine_choice [label="Engine Selection\nEngineCreate.cpp\n• markdownUI.useFixedPageUI flag\n• true → WebView2 (BrowserDocView)\n• false → EngineMupdf (MuPDF fallback)\n• Default: WebView2 (modern)\n• CreateControllerForMarkdown()", fillcolor="#c8e6c9", style=filled];
-        should_use [label="ShouldUseBrowserView()\nSumatraPDF.cpp\n• Checks markdownUI.useFixedPageUI\n• Returns true for WebView2 path\n• False → EngineMupdf fallback", fillcolor="#e3f2fd", style=filled];
+        file_type [label="FileType::Markdown\nGuessFileType.cpp\nÔÇó Extension: .md / .markdown\nÔÇó Content sniff: not used", fillcolor="#bbdefb", style=filled];
+        engine_choice [label="Engine Selection\nEngineCreate.cpp\nÔÇó markdownUI.useFixedPageUI flag\nÔÇó true ÔåÆ WebView2 (BrowserDocView)\nÔÇó false ÔåÆ EngineMupdf (MuPDF fallback)\nÔÇó Default: WebView2 (modern)\nÔÇó CreateControllerForMarkdown()", fillcolor="#c8e6c9", style=filled];
+        should_use [label="ShouldUseBrowserView()\nSumatraPDF.cpp\nÔÇó Checks markdownUI.useFixedPageUI\nÔÇó Returns true for WebView2 path\nÔÇó False ÔåÆ EngineMupdf fallback", fillcolor="#e3f2fd", style=filled];
     }
 
     // ===================== WEBVIEW2 RENDERING =====================
@@ -24,27 +25,27 @@ digraph WebViewMarkdown {
         style=filled;
         fillcolor="#fce4ec";
 
-        browser_doc_view [label="BrowserDocView : DocView\n• hwndWebView (WebView2 controller)\n• HtmlWindowCallback interface\n• NavigateToString(html) or file://\n• Script injection for features\n• OnJsNotifyCb(json) → MarkdownModel\n• OnDocumentComplete()\n• OnNavigationStarting()\n• OnWebResourceRequested()\n• OnPermissionRequested()", fillcolor="#c8e6c9", style=filled];
-        markdown_model [label="MarkdownModel\n• BrowserDocView* view\n• HtmlWindowCallback* callback\n• MarkdownCacheEntry (cached HTML)\n• cmark-gfm → HTML pipeline\n• ext/cmark-gfm vendored\n• GetEBookUI() → BrowserDocView", fillcolor="#bbdefb", style=filled];
-        html_gen [label="HTML Generation\n• cmark-gfm (GitHub Flavored MD)\n• Extensions: table, strikethrough, tasklist\n• Custom CSS injected\n• Syntax highlight: custom JS\n• MarkdownHtmlWindowHandler (adapter)\n• MarkdownContrastJs() (R2 fix)\n• kBlockSpaceScrollJs / kForwardAppKeysJs", fillcolor="#bbdefb", style=filled];
-        js_bridge [label="JS Bridge (HtmlWindowCallback)\n• OnJsNotifyCb(json) → MarkdownModel\n• notify(type, payload)\n• Types: appKey / autoscrollProgress\n  autoscrollBottom / scrollPos\n  linkClick / imageClick\n• BrowserDocView::OnJsNotifyCb → adapter", fillcolor="#fff9c4", style=filled];
-        webview_init [label="WebView2 Initialization\n• CreateCoreWebView2EnvironmentWithOptions\n• UserDataFolder persistence\n• DevTools disabled in release\n• Settings: IsScriptEnabled = true\n• AddScriptToExecuteOnDocumentCreated", fillcolor="#e3f2fd", style=filled];
+        browser_doc_view [label="BrowserDocView : DocView\nÔÇó hwndWebView (WebView2 controller)\nÔÇó HtmlWindowCallback interface\nÔÇó NavigateToString(html) or file://\nÔÇó Script injection for features\nÔÇó OnJsNotifyCb(json) ÔåÆ MarkdownModel\nÔÇó OnDocumentComplete()\nÔÇó OnNavigationStarting()\nÔÇó OnWebResourceRequested()\nÔÇó OnPermissionRequested()", fillcolor="#c8e6c9", style=filled];
+        markdown_model [label="MarkdownModel\nÔÇó BrowserDocView* view\nÔÇó HtmlWindowCallback* callback\nÔÇó MarkdownCacheEntry (cached HTML)\nÔÇó cmark-gfm ÔåÆ HTML pipeline\nÔÇó ext/cmark-gfm vendored\nÔÇó GetEBookUI() ÔåÆ BrowserDocView", fillcolor="#bbdefb", style=filled];
+        html_gen [label="HTML Generation\nÔÇó cmark-gfm (GitHub Flavored MD)\nÔÇó Extensions: table, strikethrough, tasklist\nÔÇó Custom CSS injected\nÔÇó Syntax highlight: custom JS\nÔÇó MarkdownHtmlWindowHandler (adapter)\nÔÇó MarkdownContrastJs() (R2 fix)\nÔÇó kBlockSpaceScrollJs / kForwardAppKeysJs", fillcolor="#bbdefb", style=filled];
+        js_bridge [label="JS Bridge (HtmlWindowCallback)\nÔÇó OnJsNotifyCb(json) ÔåÆ MarkdownModel\nÔÇó notify(type, payload)\nÔÇó Types: appKey / autoscrollProgress\n  autoscrollBottom / scrollPos\n  linkClick / imageClick\nÔÇó BrowserDocView::OnJsNotifyCb ÔåÆ adapter", fillcolor="#fff9c4", style=filled];
+        webview_init [label="WebView2 Initialization\nÔÇó CreateCoreWebView2EnvironmentWithOptions\nÔÇó UserDataFolder persistence\nÔÇó DevTools disabled in release\nÔÇó Settings: IsScriptEnabled = true\nÔÇó AddScriptToExecuteOnDocumentCreated", fillcolor="#e3f2fd", style=filled];
     }
 
     // ===================== FEATURE ADAPTERS =====================
     subgraph cluster_adapters {
-        label="Feature Adapters (Critical — Adapter Trap)";
+        label="Feature Adapters (Critical ÔÇö Adapter Trap)";
         color="#f44336";
         style=filled;
         fillcolor="#ffebee";
 
-        adapter_trap [label="⚠ ADAPTER TRAP (2026-09-23 fix):\nJS notify → BrowserDocView::OnJsNotifyCb\n→ MarkdownHtmlWindowHandler (adapter, MarkdownModel.cpp)\n→ MarkdownModel → ControllerCallbackHandler\nadapter MUST forward every new HtmlWindowCallback method\n(no-op default = feature silently dead)", fillcolor="#ffcdd2", style=filled, penwidth=2.0, shape=note];
-        autoscroll_adapter [label="Autoscroll Adapter\n• rAF loop __tumatraAS (60fps, px/sec)\n• scroll steps quantized to device pixels\n• step = floor(accum*dpr)/dpr\n• 1-CSS-px steps at 125/150% = fractional device px = shimmer\n• throttled autoscrollProgress notify ~10s → OnAutoScrollProgress\n• autoscrollBottom → hide label + stop\n• Ctrl pause: webviewCtrlDown state machine → SetWebviewAutoScroll(0)", fillcolor="#c8e6c9", style=filled];
-        contrast_adapter [label="Contrast Adapter (R2 fix)\n• MarkdownContrastJs(enabled, opacity, invert)\n• Single source in MarkdownModel (3 copies killed)\n• MD visual INTENTIONALLY different from PDF veil:\n  body bg #FAFAFA/#050505 + gray text\n  (opacity scales text gray; invert swaps)\n• CreateContrastOverlay no-op for MD\n• RestoreContrastOverlay on OnDocumentComplete", fillcolor="#c8e6c9", style=filled];
-        keys_adapter [label="WebView2 Keys (2026-09-23)\n• kBlockSpaceScrollJs: Chromium-native Space=page-down\n  lives INSIDE webview → preventDefault via init script\n• kForwardAppKeysJs: plain letters A-Z\n  → notify('appKey') → resolveAccelCmd → WM_COMMAND\n• WebView2 only raises AcceleratorKeyPressed for F-keys/arrows/Home/End\n• Ctrl pause: webviewCtrlDown state machine", fillcolor="#c8e6c9", style=filled];
-        scroll_pos [label=".md Reading Position\n• fs->scrollPos → ScrollTo on LoadDoc\n• Seeds htmlScrollPos\n• Applied at OnDocumentComplete (like CHM)\n• Restores scroll position on reopen", fillcolor="#e1bee7", style=filled];
-        link_adapter [label="Link Click Adapter\n• notify('linkClick', {url, target})\n• MarkdownModel → ControllerCallbackHandler\n• HandleLinkMupdf() / NewLinkDestination()\n• Internal: ScrollTo() / External: ShellExecuteEx", fillcolor="#e3f2fd", style=filled];
-        image_adapter [label="Image Click Adapter\n• notify('imageClick', {src, rect})\n• Context menu: Replace/Edit With Paint\n• EngineMupdf::ReplaceImageWithFile()\n• EngineMupdf::GetImageElementCoords()", fillcolor="#e3f2fd", style=filled];
+        adapter_trap [label="ÔÜá ADAPTER TRAP (2026-09-23 fix):\nJS notify ÔåÆ BrowserDocView::OnJsNotifyCb\nÔåÆ MarkdownHtmlWindowHandler (adapter, MarkdownModel.cpp)\nÔåÆ MarkdownModel ÔåÆ ControllerCallbackHandler\nadapter MUST forward every new HtmlWindowCallback method\n(no-op default = feature silently dead)", fillcolor="#ffcdd2", style=filled, penwidth=2.0, shape=note];
+        autoscroll_adapter [label="Autoscroll Adapter\nÔÇó rAF loop __tumatraAS (60fps, px/sec)\nÔÇó scroll steps quantized to device pixels\nÔÇó step = floor(accum*dpr)/dpr\nÔÇó 1-CSS-px steps at 125/150% = fractional device px = shimmer\nÔÇó throttled autoscrollProgress notify ~10s ÔåÆ OnAutoScrollProgress\nÔÇó autoscrollBottom ÔåÆ hide label + stop\nÔÇó Ctrl pause: webviewCtrlDown state machine ÔåÆ SetWebviewAutoScroll(0)", fillcolor="#c8e6c9", style=filled];
+        contrast_adapter [label="Contrast Adapter (R2 fix)\nÔÇó MarkdownContrastJs(enabled, opacity, invert)\nÔÇó Single source in MarkdownModel (3 copies killed)\nÔÇó MD visual INTENTIONALLY different from PDF veil:\n  body bg #FAFAFA/#050505 + gray text\n  (opacity scales text gray; invert swaps)\nÔÇó CreateContrastOverlay no-op for MD\nÔÇó RestoreContrastOverlay on OnDocumentComplete", fillcolor="#c8e6c9", style=filled];
+        keys_adapter [label="WebView2 Keys (2026-09-23)\nÔÇó kBlockSpaceScrollJs: Chromium-native Space=page-down\n  lives INSIDE webview ÔåÆ preventDefault via init script\nÔÇó kForwardAppKeysJs: plain letters A-Z\n  ÔåÆ notify('appKey') ÔåÆ resolveAccelCmd ÔåÆ WM_COMMAND\nÔÇó WebView2 only raises AcceleratorKeyPressed for F-keys/arrows/Home/End\nÔÇó Ctrl pause: webviewCtrlDown state machine", fillcolor="#c8e6c9", style=filled];
+        scroll_pos [label=".md Reading Position\nÔÇó fs->scrollPos ÔåÆ ScrollTo on LoadDoc\nÔÇó Seeds htmlScrollPos\nÔÇó Applied at OnDocumentComplete (like CHM)\nÔÇó Restores scroll position on reopen", fillcolor="#e1bee7", style=filled];
+        link_adapter [label="Link Click Adapter\nÔÇó notify('linkClick', {url, target})\nÔÇó MarkdownModel ÔåÆ ControllerCallbackHandler\nÔÇó HandleLinkMupdf() / NewLinkDestination()\nÔÇó Internal: ScrollTo() / External: ShellExecuteEx", fillcolor="#e3f2fd", style=filled];
+        image_adapter [label="Image Click Adapter\nÔÇó notify('imageClick', {src, rect})\nÔÇó Context menu: Replace/Edit With Paint\nÔÇó EngineMupdf::ReplaceImageWithFile()\nÔÇó EngineMupdf::GetImageElementCoords()", fillcolor="#e3f2fd", style=filled];
     }
 
     // ===================== AUTO-SCROLL WEBVIEW BRANCH =====================
@@ -54,9 +55,9 @@ digraph WebViewMarkdown {
         style=filled;
         fillcolor="#e3f2fd";
 
-        as_webview [label="Markdown (.md) webview branch\n• wv->Eval(\"window.scrollBy(0,dy)\")\n• rAF loop __tumatraAS (60fps)\n• JS autoscrollBottom → OnAutoScrollBottom → stop timer\n• ETA: floor 1min, throttled progress notify", fillcolor="#c8e6c9", style=filled];
-        as_pdf [label="PDF Branch (MuPDF)\n• Timer tick → AutoScrollContinuousTick\n• MoveDocBy → ScrollYBy → WM_PAINT\n• RenderCache blit (~1ms)\n• ETA: page-based math", fillcolor="#bbdefb", style=filled];
-        set_webview_as [label="SetWebviewAutoScroll()\nAutoScroll.cpp\n• Enables/disables webview autoscroll\n• Called by autoscroll toggle\n• webviewCtrlDown state machine", fillcolor="#e3f2fd", style=filled];
+        as_webview [label="Markdown (.md) webview branch\nÔÇó wv->Eval(\"window.scrollBy(0,dy)\")\nÔÇó rAF loop __tumatraAS (60fps)\nÔÇó JS autoscrollBottom ÔåÆ OnAutoScrollBottom ÔåÆ stop timer\nÔÇó ETA: floor 1min, throttled progress notify", fillcolor="#c8e6c9", style=filled];
+        as_pdf [label="PDF Branch (MuPDF)\nÔÇó Timer tick ÔåÆ AutoScrollContinuousTick\nÔÇó MoveDocBy ÔåÆ ScrollYBy ÔåÆ WM_PAINT\nÔÇó RenderCache blit (~1ms)\nÔÇó ETA: page-based math", fillcolor="#bbdefb", style=filled];
+        set_webview_as [label="SetWebviewAutoScroll()\nAutoScroll.cpp\nÔÇó Enables/disables webview autoscroll\nÔÇó Called by autoscroll toggle\nÔÇó webviewCtrlDown state machine", fillcolor="#e3f2fd", style=filled];
     }
 
     // ===================== CACHING =====================
@@ -66,8 +67,8 @@ digraph WebViewMarkdown {
         style=filled;
         fillcolor="#fff3e0";
 
-        md_cache [label="MarkdownCacheEntry\n• path → HTML string\n• Invalidate on file mtime change\n• cmark-gfm render cached\n• Memory: Vec<MarkdownCacheEntry>", fillcolor="#bbdefb", style=filled];
-        webview_cache [label="WebView2 Cache\n• UserDataFolder persistence\n• Cookies / localStorage\n• DevTools disabled in release", fillcolor="#c8e6c9", style=filled];
+        md_cache [label="MarkdownCacheEntry\nÔÇó path ÔåÆ HTML string\nÔÇó Invalidate on file mtime change\nÔÇó cmark-gfm render cached\nÔÇó Memory: Vec<MarkdownCacheEntry>", fillcolor="#bbdefb", style=filled];
+        webview_cache [label="WebView2 Cache\nÔÇó UserDataFolder persistence\nÔÇó Cookies / localStorage\nÔÇó DevTools disabled in release", fillcolor="#c8e6c9", style=filled];
     }
 
     // ===================== PRINT / EXPORT =====================
@@ -77,8 +78,8 @@ digraph WebViewMarkdown {
         style=filled;
         fillcolor="#efebe9";
 
-        print_md [label="Print Markdown\n• WebView2: PrintToPdf()\n• CSS @media print injected\n• EngineMupdf fallback: render HTML", fillcolor="#bbdefb", style=filled];
-        extract_text [label="Extract Text\n• -extract-text flag\n• cmark-gfm → plain text\n• Or WebView2: DOM textContent", fillcolor="#c8e6c9", style=filled];
+        print_md [label="Print Markdown\nÔÇó WebView2: PrintToPdf()\nÔÇó CSS @media print injected\nÔÇó EngineMupdf fallback: render HTML", fillcolor="#bbdefb", style=filled];
+        extract_text [label="Extract Text\nÔÇó -extract-text flag\nÔÇó cmark-gfm ÔåÆ plain text\nÔÇó Or WebView2: DOM textContent", fillcolor="#c8e6c9", style=filled];
     }
 
     // ===================== MARKDOWN MODEL METHODS =====================
@@ -88,7 +89,7 @@ digraph WebViewMarkdown {
         style=filled;
         fillcolor="#eceff1";
 
-        md_methods [label="MarkdownModel Methods\n• OnJsNotifyCb() → adapter\n• MarkdownContrastJs() (R2 fix)\n• kBlockSpaceScrollJs / kForwardAppKeysJs\n• GetEBookUI() → BrowserDocView\n• MarkdownCacheEntry management\n• htmlScrollPos seeding", fillcolor="#c8e6c9", style=filled];
+        md_methods [label="MarkdownModel Methods\nÔÇó OnJsNotifyCb() ÔåÆ adapter\nÔÇó MarkdownContrastJs() (R2 fix)\nÔÇó kBlockSpaceScrollJs / kForwardAppKeysJs\nÔÇó GetEBookUI() ÔåÆ BrowserDocView\nÔÇó MarkdownCacheEntry management\nÔÇó htmlScrollPos seeding", fillcolor="#c8e6c9", style=filled];
     }
 
     // ===================== BROWSER DOC VIEW METHODS =====================
@@ -98,7 +99,7 @@ digraph WebViewMarkdown {
         style=filled;
         fillcolor="#eceff1";
 
-        browser_methods [label="BrowserDocView Methods\n• OnJsNotifyCb() → MarkdownModel\n• OnDocumentComplete() → restore scroll/contrast\n• OnNavigationStarting() / OnWebResourceRequested()\n• OnPermissionRequested()\n• NavigateToString(html)\n• Script injection for features\n• WebView2 controller lifecycle", fillcolor="#c8e6c9", style=filled];
+        browser_methods [label="BrowserDocView Methods\nÔÇó OnJsNotifyCb() ÔåÆ MarkdownModel\nÔÇó OnDocumentComplete() ÔåÆ restore scroll/contrast\nÔÇó OnNavigationStarting() / OnWebResourceRequested()\nÔÇó OnPermissionRequested()\nÔÇó NavigateToString(html)\nÔÇó Script injection for features\nÔÇó WebView2 controller lifecycle", fillcolor="#c8e6c9", style=filled];
     }
 
     // ===================== EDGES =====================
@@ -159,6 +160,6 @@ digraph WebViewMarkdown {
         autoscroll_n [label="AutoScroll", fillcolor="#e3f2fd", style=filled];
         cache [label="Caching", fillcolor="#fff3e0", style=filled];
         print [label="Print/Export", fillcolor="#efebe9", style=filled];
-        trap [label="⚠ Adapter Trap", fillcolor="#ffcdd2", style="filled,shape=note"];
+        trap [label="ÔÜá Adapter Trap", fillcolor="#ffcdd2", style="filled,shape=note"];
     }
 }

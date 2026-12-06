@@ -6,9 +6,7 @@ A PDF reader for long sessions and built-in flashcards motors (in development).
 
 ## 📹 See it in action
 
-[![TumatraPDF presentation](https://img.youtube.com/vi/1lx40vES_sk/maxresdefault.jpg)](https://youtu.be/1lx40vES_sk)
-
-**▶ Watch the presentation:** [Tumatra PDF v120 with Flashcards](https://youtu.be/1lx40vES_sk) — a walkthrough of the app for long reading sessions and built-in flashcards.
+<a href="https://youtu.be/1lx40vES_sk" target="_blank" rel="noopener"><img src="https://img.youtube.com/vi/1lx40vES_sk/maxresdefault.jpg" alt="TumatraPDF presentation"></a>
 
 ## Credits
 

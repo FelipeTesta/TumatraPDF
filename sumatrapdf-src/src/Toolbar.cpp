@@ -30,6 +30,7 @@ extern "C" {
 #include "SumatraPDF.h"
 #include "MainWindow.h"
 #include "WindowTab.h"
+#include "FlashcardChapterPath.h"
 #include "resource.h"
 #include "Commands.h"
 #include "AppTools.h"
@@ -1834,6 +1835,10 @@ void SetInRelayoutFrame(bool inRelayout) {
     gInRelayoutFrame = inRelayout;
 }
 
+bool IsInRelayoutFrame() {
+    return gInRelayoutFrame;
+}
+
 static int FindRewrapStateIndex(HWND hwndToolbar) {
     for (int i = 0; i < 4; i++) {
         if (sToolbarRewrapStates[i].hwnd == hwndToolbar) {
@@ -2375,7 +2380,8 @@ static LRESULT CALLBACK WndProcEtaOverlay(HWND hwnd, UINT msg, WPARAM wp, LPARAM
 }
 
 // Creates the ETA label for autoscroll as a bottom-right canvas overlay.
-static void CreateEtaLabel(MainWindow* win) {
+// Also reused by the flashcard chapter label (H7: ETA overlay window reuse).
+void CreateEtaLabel(MainWindow* win) {
     if (win->autoScroll.hwndEtaLabel != nullptr) {
         return; // already created
     }
@@ -3201,6 +3207,7 @@ void ReCreateToolbar(MainWindow* win) {
         HwndDestroyWindowSafe(&win->autoScroll.hwndTimerCheck);
         HwndDestroyWindowSafe(&win->autoScroll.hwndTimerLabel);
         HwndDestroyWindowSafe(&win->autoScroll.hwndTimerEdit);
+        ClearChapterOverlayState();
         HwndDestroyWindowSafe(&win->hwndToolbar);
         HwndDestroyWindowSafe(&win->hwndReBar);
     }

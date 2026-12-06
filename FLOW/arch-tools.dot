@@ -1,4 +1,5 @@
-// dot-sync: verified=2026-11-25 refs=39ae43485eeb
+// dot-sync: verified=2026-12-06 refs=25941653414d
+﻿// dot-sync: verified=2026-12-06 refs=b1d72fb2de38
 digraph ArchTools {
     rankdir=TB;
     node [shape=box, style=rounded];

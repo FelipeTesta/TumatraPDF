@@ -1,4 +1,5 @@
-// dot-sync: verified=2026-11-25 refs=8195941cce8e
+// dot-sync: verified=2026-12-06 refs=18e935d1d125
+﻿// dot-sync: verified=2026-12-06 refs=d0ea18662f04
 digraph DocumentLoadFlow {
     rankdir=TB;
     node [shape=box, style=rounded, fontname="Consolas", fontsize=9];
@@ -7,13 +8,13 @@ digraph DocumentLoadFlow {
 
     // ===================== ENTRY POINTS (30+ call sites per tree-sitter) =====================
     subgraph cluster_entry {
-        label="Entry Points → StartLoadDocument / LoadDocument";
+        label="Entry Points ÔåÆ StartLoadDocument / LoadDocument";
         color="#4285f4";
 
         cmdline [label="Command Line\nSumatraStartup.cpp\nLoadDocument(&args)", fillcolor="#bbdefb", style=filled];
-        dde [label="DDE / COPYDATA\nSearchAndDDE.cpp\nHandleOpenCmd → LoadDocument", fillcolor="#bbdefb", style=filled];
+        dde [label="DDE / COPYDATA\nSearchAndDDE.cpp\nHandleOpenCmd ÔåÆ LoadDocument", fillcolor="#bbdefb", style=filled];
         dragdrop [label="Drag & Drop\nCanvas.cpp\nStartLoadDocuments(files, win)", fillcolor="#bbdefb", style=filled];
-        menu [label="File → Open\nMenu.cpp\nLoadDocument(&args)", fillcolor="#bbdefb", style=filled];
+        menu [label="File ÔåÆ Open\nMenu.cpp\nLoadDocument(&args)", fillcolor="#bbdefb", style=filled];
         home [label="Home Page\nHomePage.cpp\nStartLoadDocument(&args)", fillcolor="#bbdefb", style=filled];
         fav [label="Favorites\nFavorites.cpp\nLoadDocument(&args)", fillcolor="#bbdefb", style=filled];
         palette [label="Command Palette\nCommandPalette.cpp\nStartLoadDocument(&args)", fillcolor="#bbdefb", style=filled];
@@ -27,7 +28,7 @@ digraph DocumentLoadFlow {
         auto_reload [label="Auto-reload (timer)\nCanvas.cpp\nReloadDocument(win, true, false)", fillcolor="#fff9c4", style=filled];
 
         startup_lazy [label="Startup Lazy Load\nSumatraStartup.cpp/446\nStartLoadDocument / LoadDocument", fillcolor="#e1bee7", style=filled];
-        thumbnail [label="Thumbnail Generation\nCreateThumbnailFromFileAsync()\nSumatraPDF.cpp\n• Engine renders page 1\n• Scale to 256x256 PNG\n• Background thread\n• %LOCALAPPDATA%\\SumatraPDF\\<hash>\\thumbs", fillcolor="#e3f2fd", style=filled];
+        thumbnail [label="Thumbnail Generation\nCreateThumbnailFromFileAsync()\nSumatraPDF.cpp\nÔÇó Engine renders page 1\nÔÇó Scale to 256x256 PNG\nÔÇó Background thread\nÔÇó %LOCALAPPDATA%\\SumatraPDF\\<hash>\\thumbs", fillcolor="#e3f2fd", style=filled];
     }
 
     // ===================== LOAD ARGS PREPARATION =====================
@@ -37,7 +38,7 @@ digraph DocumentLoadFlow {
         style=filled;
         fillcolor="#e8f5e9";
 
-        load_args [label="LoadArgs struct\nSumatraPDF.cpp\n• filePath\n• win (target window, nullable)\n• activateExisting\n• activateExistingInWindow\n• forceReuse\n• noPlaceWindow\n• lazyLoad\n• tabState (restore session)", fillcolor="#c8e6c9", style=filled];
+        load_args [label="LoadArgs struct\nSumatraPDF.cpp\nÔÇó filePath\nÔÇó win (target window, nullable)\nÔÇó activateExisting\nÔÇó activateExistingInWindow\nÔÇó forceReuse\nÔÇó noPlaceWindow\nÔÇó lazyLoad\nÔÇó tabState (restore session)", fillcolor="#c8e6c9", style=filled];
         password [label="PasswordUI callback\nEngineBase.h\ncanAskForPassword flag\nSearchAndDDE.cpp", fillcolor="#fff9c9", style=filled];
     }
 
@@ -48,25 +49,25 @@ digraph DocumentLoadFlow {
         style=filled;
         fillcolor="#fff3e0";
 
-        start_load [label="StartLoadDocument(args)\nSumatraPDF.cpp\n• Validates path\n• Handles gIsStartup queue\n• Creates LoadDocumentThreadData\n• Posts WM_APP_LOAD_DOCUMENT", fillcolor="#c8e6c9", style=filled];
+        start_load [label="StartLoadDocument(args)\nSumatraPDF.cpp\nÔÇó Validates path\nÔÇó Handles gIsStartup queue\nÔÇó Creates LoadDocumentThreadData\nÔÇó Posts WM_APP_LOAD_DOCUMENT", fillcolor="#c8e6c9", style=filled];
         startup_queue [label="gIsStartup queue\nSearchAndDDE.cpp\nPrevents race on same path\n(cmdline + DDE during password)", fillcolor="#fff9c4", style=filled];
-        thread_data [label="LoadDocumentThreadData\n• path + LoadArgs\n• posted to UI thread\n• freed in LoadDocumentFinish", fillcolor="#bbdefb", style=filled];
-        async_load [label="StartLoadDocumentThread()\nSumatraPDF.cpp\n• Thread proc: LoadDocumentAsync()\n• Creates Engine in background\n• Posts LoadDocumentAsyncFinish\n• OnLoadDocumentThreadFinished()", fillcolor="#e3f2fd", style=filled];
-        dispatch_queued [label="DispatchQueuedDocumentLoads()\nSumatraPDF.cpp\n• Processes gLoadQueue\n• gLoadQueueDispatchPosted flag\n• IsLoadStillWanted() check\n• DiscardFailedAsyncLoad()", fillcolor="#e3f2fd", style=filled];
+        thread_data [label="LoadDocumentThreadData\nÔÇó path + LoadArgs\nÔÇó posted to UI thread\nÔÇó freed in LoadDocumentFinish", fillcolor="#bbdefb", style=filled];
+        async_load [label="StartLoadDocumentThread()\nSumatraPDF.cpp\nÔÇó Thread proc: LoadDocumentAsync()\nÔÇó Creates Engine in background\nÔÇó Posts LoadDocumentAsyncFinish\nÔÇó OnLoadDocumentThreadFinished()", fillcolor="#e3f2fd", style=filled];
+        dispatch_queued [label="DispatchQueuedDocumentLoads()\nSumatraPDF.cpp\nÔÇó Processes gLoadQueue\nÔÇó gLoadQueueDispatchPosted flag\nÔÇó IsLoadStillWanted() check\nÔÇó DiscardFailedAsyncLoad()", fillcolor="#e3f2fd", style=filled];
     }
 
     // ===================== LOAD DOCUMENT (UI THREAD) =====================
     subgraph cluster_load {
-        label="LoadDocument (UI Thread) — SumatraPDF.cpp";
+        label="LoadDocument (UI Thread) ÔÇö SumatraPDF.cpp";
         color="#e91e63";
         style=filled;
         fillcolor="#fce4ec";
 
-        load_doc [label="LoadDocument(args)\n• Find existing window/tab\n  (activateExisting / forceReuse)\n• Create MainWindow if needed\n• Determine FileType\n• Create Engine via EngineCreate()\n• Return MainWindow* (may be null)", fillcolor="#c8e6c9", style=filled];
-        find_existing [label="FindMainWindowByFile()\nSumatraPDF.cpp\n• Path match (case-insensitive)\n• Per-window tab search\n• Returns win or null", fillcolor="#bbdefb", style=filled];
-        create_engine [label="EngineCreate(FileType)\nEngineCreate.cpp\n• GuessFileType → FileType enum\n• EngineMupdf (PDF/XPS/CBZ)\n• EngineEbook (EPUB/MOBI/FB2)\n• EngineImages (IMG)\n• EngineDjvuDec (DJVU)\n• EngineChm (CHM)\n• WebView2 for MD fallback", fillcolor="#bbdefb", style=filled];
-        engine_init [label="EngineBase::Init()\n• Open file → fz_open_document\n• Password if needed\n• Build TOC\n• Count pages\n• Set kind", fillcolor="#bbdefb", style=filled];
-        maybe_create_win [label="MaybeCreateWindowForFileLoad()\nSumatraPDF.cpp\n• CreateAndShowMainWindow()\n• CreateControllerForMarkdown/Chm/Engine\n• SetFrameTitleForTab()\n• UpdateUiForCurrentTab()", fillcolor="#e3f2fd", style=filled];
+        load_doc [label="LoadDocument(args)\nÔÇó Find existing window/tab\n  (activateExisting / forceReuse)\nÔÇó Create MainWindow if needed\nÔÇó Determine FileType\nÔÇó Create Engine via EngineCreate()\nÔÇó Return MainWindow* (may be null)", fillcolor="#c8e6c9", style=filled];
+        find_existing [label="FindMainWindowByFile()\nSumatraPDF.cpp\nÔÇó Path match (case-insensitive)\nÔÇó Per-window tab search\nÔÇó Returns win or null", fillcolor="#bbdefb", style=filled];
+        create_engine [label="EngineCreate(FileType)\nEngineCreate.cpp\nÔÇó GuessFileType ÔåÆ FileType enum\nÔÇó EngineMupdf (PDF/XPS/CBZ)\nÔÇó EngineEbook (EPUB/MOBI/FB2)\nÔÇó EngineImages (IMG)\nÔÇó EngineDjvuDec (DJVU)\nÔÇó EngineChm (CHM)\nÔÇó WebView2 for MD fallback", fillcolor="#bbdefb", style=filled];
+        engine_init [label="EngineBase::Init()\nÔÇó Open file ÔåÆ fz_open_document\nÔÇó Password if needed\nÔÇó Build TOC\nÔÇó Count pages\nÔÇó Set kind", fillcolor="#bbdefb", style=filled];
+        maybe_create_win [label="MaybeCreateWindowForFileLoad()\nSumatraPDF.cpp\nÔÇó CreateAndShowMainWindow()\nÔÇó CreateControllerForMarkdown/Chm/Engine\nÔÇó SetFrameTitleForTab()\nÔÇó UpdateUiForCurrentTab()", fillcolor="#e3f2fd", style=filled];
     }
 
     // ===================== LOAD DOCUMENT FINISH =====================
@@ -76,12 +77,12 @@ digraph DocumentLoadFlow {
         style=filled;
         fillcolor="#f3e5f5";
 
-        finish [label="LoadDocumentFinish(threadData)\n• Called on UI thread\n• Creates WindowTab\n• LoadModelIntoTab(win, tab, ctrl)\n• SetInitialViewSettings\n• Restore per-doc state\n• Update UI (toolbar, tabs, title)", fillcolor="#c8e6c9", style=filled];
-        load_model [label="LoadModelIntoTab(win, tab, ctrl)\nMainWindow.cpp\n• tab->ctrl = ctrl\n• tab->displayModel = new DisplayModel(ctrl)\n• DisplayModel ctor:\n  – BuildPagesInfo()\n  – ApplyViewportCropV2 pref\n  – Apply Trim prefs\n• RelayoutFrame()\n• FlashcardOnTabChanged hook", fillcolor="#bbdefb", style=filled];
-        restore_state [label="Restore Per-Doc State\nSumatraPDF.cpp\n• FileState from gFileHistory\n• InvertColors / ContrastEnabled / Opacity\n• AutoScrollSpeedMultiplier\n• MarginTrim / TrimTop / TrimBottom\n• viewportCropV2Enabled\n• UpdateDocumentColors()", fillcolor="#bbdefb", style=filled];
-        initial_view [label="SetInitialViewSettings()\nDisplayModel.cpp\n• Fit page / Fit width\n• Continuous / Single page\n• PageNo from history / cmdline\n• ScrollTo if needed", fillcolor="#e1bee7", style=filled];
-        ui_update [label="UI Updates\n• CreateToolbar() if first window\n• UpdateToolbarPageText()\n• TabsCtrl add tab\n• RelayoutFrame()\n• ScheduleRepaint()\n• UpdateOverlayScrollbarPositions()", fillcolor="#e1bee7", style=filled];
-        sidebar [label="CreateSidebar()\nSumatraPDF.cpp\n• AI Chat / Flashcard Lista\n• TocBox / FavBox\n• UpdateToolbarSidebarText()", fillcolor="#e3f2fd", style=filled];
+        finish [label="LoadDocumentFinish(threadData)\nÔÇó Called on UI thread\nÔÇó Creates WindowTab\nÔÇó LoadModelIntoTab(win, tab, ctrl)\nÔÇó SetInitialViewSettings\nÔÇó Restore per-doc state\nÔÇó Update UI (toolbar, tabs, title)", fillcolor="#c8e6c9", style=filled];
+        load_model [label="LoadModelIntoTab(win, tab, ctrl)\nMainWindow.cpp\nÔÇó tab->ctrl = ctrl\nÔÇó tab->displayModel = new DisplayModel(ctrl)\nÔÇó DisplayModel ctor:\n  ÔÇô BuildPagesInfo()\n  ÔÇô ApplyViewportCropV2 pref\n  ÔÇô Apply Trim prefs\nÔÇó RelayoutFrame()\nÔÇó FlashcardOnTabChanged hook", fillcolor="#bbdefb", style=filled];
+        restore_state [label="Restore Per-Doc State\nSumatraPDF.cpp\nÔÇó FileState from gFileHistory\nÔÇó InvertColors / ContrastEnabled / Opacity\nÔÇó AutoScrollSpeedMultiplier\nÔÇó MarginTrim / TrimTop / TrimBottom\nÔÇó viewportCropV2Enabled\nÔÇó UpdateDocumentColors()", fillcolor="#bbdefb", style=filled];
+        initial_view [label="SetInitialViewSettings()\nDisplayModel.cpp\nÔÇó Fit page / Fit width\nÔÇó Continuous / Single page\nÔÇó PageNo from history / cmdline\nÔÇó ScrollTo if needed", fillcolor="#e1bee7", style=filled];
+        ui_update [label="UI Updates\nÔÇó CreateToolbar() if first window\nÔÇó UpdateToolbarPageText()\nÔÇó TabsCtrl add tab\nÔÇó RelayoutFrame()\nÔÇó ScheduleRepaint()\nÔÇó UpdateOverlayScrollbarPositions()", fillcolor="#e1bee7", style=filled];
+        sidebar [label="CreateSidebar()\nSumatraPDF.cpp\nÔÇó AI Chat / Flashcard Lista\nÔÇó TocBox / FavBox\nÔÇó UpdateToolbarSidebarText()", fillcolor="#e3f2fd", style=filled];
     }
 
     // ===================== PER-DOC STATE PERSISTENCE =====================
@@ -91,11 +92,11 @@ digraph DocumentLoadFlow {
         style=filled;
         fillcolor="#efebe9";
 
-        file_state [label="FileState (per document)\nSumatraPDF.cpp\n• filePath (key)\n• pageNo\n• zoom / displayMode\n• invertColors / contrastEnabled / contrastOpacity\n• autoScrollSpeedMultiplier\n• marginTrimEnabled / trimTop / trimBottom\n• viewportCropV2Enabled\n• scrollPos (x,y)\n• flashcardStudyTimeSec\n• flashcardCardsDone", fillcolor="#c8e6c9", style=filled];
-        global_prefs [label="GlobalPrefs (gGlobalPrefs)\nSettings.cpp\n• viewportCrop (v3.7)\n• trim (v3.7)\n• autoScrollShowEta\n• filePicker\n• UI preferences\n• theme (system/light/dark)\n• language", fillcolor="#bbdefb", style=filled];
-        history [label="gFileHistory (FileHistory.cpp)\n• Vec<FileState> by path\n• SaveSettings() → registry/AppData\n• LoadSettings() on startup\n• UpdateTabFileDisplayStateForTab()\n• FillFileStateExtrasFromWindow()", fillcolor="#bbdefb", style=filled];
-        reload_preserve [label="ReloadDocument Preservation\nSumatraPDF.cpp / 870\n• Preserves: invert, contrast, trim, crop\n• FileState saved BEFORE reload\n• Restored AFTER LoadDocumentFinish\n• FillFileStateExtrasFromWindow()", fillcolor="#e1bee7", style=filled];
-        migration [label="Settings Migration (ver3.7)\nSettings.cpp\n• MigrateGlobalPrefs() / MigrateFileState()\n• gFileStateInfo names blob\n• MISSING FlashcardStudyTimeSec (s36-at)\n• Fields ≥24 serialize under NEXT name\n• Upgrade path corrupted for pre-s36-at\n• Rule: append at END of BOTH blobs", fillcolor="#ffcdd2", style=filled, shape=note];
+        file_state [label="FileState (per document)\nSumatraPDF.cpp\nÔÇó filePath (key)\nÔÇó pageNo\nÔÇó zoom / displayMode\nÔÇó invertColors / contrastEnabled / contrastOpacity\nÔÇó autoScrollSpeedMultiplier\nÔÇó marginTrimEnabled / trimTop / trimBottom\nÔÇó viewportCropV2Enabled\nÔÇó scrollPos (x,y)\nÔÇó flashcardStudyTimeSec\nÔÇó flashcardCardsDone", fillcolor="#c8e6c9", style=filled];
+        global_prefs [label="GlobalPrefs (gGlobalPrefs)\nSettings.cpp\nÔÇó viewportCrop (v3.7)\nÔÇó trim (v3.7)\nÔÇó autoScrollShowEta\nÔÇó filePicker\nÔÇó UI preferences\nÔÇó theme (system/light/dark)\nÔÇó language", fillcolor="#bbdefb", style=filled];
+        history [label="gFileHistory (FileHistory.cpp)\nÔÇó Vec<FileState> by path\nÔÇó SaveSettings() ÔåÆ registry/AppData\nÔÇó LoadSettings() on startup\nÔÇó UpdateTabFileDisplayStateForTab()\nÔÇó FillFileStateExtrasFromWindow()", fillcolor="#bbdefb", style=filled];
+        reload_preserve [label="ReloadDocument Preservation\nSumatraPDF.cpp / 870\nÔÇó Preserves: invert, contrast, trim, crop\nÔÇó FileState saved BEFORE reload\nÔÇó Restored AFTER LoadDocumentFinish\nÔÇó FillFileStateExtrasFromWindow()", fillcolor="#e1bee7", style=filled];
+        migration [label="Settings Migration (ver3.7)\nSettings.cpp\nÔÇó MigrateGlobalPrefs() / MigrateFileState()\nÔÇó gFileStateInfo names blob\nÔÇó MISSING FlashcardStudyTimeSec (s36-at)\nÔÇó Fields ÔëÑ24 serialize under NEXT name\nÔÇó Upgrade path corrupted for pre-s36-at\nÔÇó Rule: append at END of BOTH blobs", fillcolor="#ffcdd2", style=filled, shape=note];
     }
 
     // ===================== RELOAD DOCUMENT =====================
@@ -105,10 +106,10 @@ digraph DocumentLoadFlow {
         style=filled;
         fillcolor="#ffebee";
 
-        reload [label="ReloadDocument(win, autoRefresh, canAskForPassword)\n• Saves current FileState (incl. fork fields)\n• Destroys old Engine + DisplayModel\n• Calls LoadDocument() with same path\n• Restores FileState after LoadDocumentFinish\n• Updates UI", fillcolor="#c8e6c9", style=filled];
-        save_state [label="UpdateFileStateForTab()\nSumatraPDF.cpp\n• Captures ALL per-doc fields\n• Including TumatraPDF-specific\n• FillFileStateExtrasFromWindow()", fillcolor="#bbdefb", style=filled];
-        destroy_engine [label="Destroy Engine + DisplayModel\n• ctrl->Release()\n• delete tab->displayModel\n• gRenderCache->FreeForDisplayModel()\n• WaitForPendingControllerDeletes()", fillcolor="#bbdefb", style=filled];
-        reload_tab [label="ReloadTab() / ScheduleReloadTab()\nSumatraPDF.cpp\n• AutoReloadResetFileState()\n• AutoReloadFileStillChanging()\n• AdjustPathForMaybeMovedFile()", fillcolor="#e3f2fd", style=filled];
+        reload [label="ReloadDocument(win, autoRefresh, canAskForPassword)\nÔÇó Saves current FileState (incl. fork fields)\nÔÇó Destroys old Engine + DisplayModel\nÔÇó Calls LoadDocument() with same path\nÔÇó Restores FileState after LoadDocumentFinish\nÔÇó Updates UI", fillcolor="#c8e6c9", style=filled];
+        save_state [label="UpdateFileStateForTab()\nSumatraPDF.cpp\nÔÇó Captures ALL per-doc fields\nÔÇó Including TumatraPDF-specific\nÔÇó FillFileStateExtrasFromWindow()", fillcolor="#bbdefb", style=filled];
+        destroy_engine [label="Destroy Engine + DisplayModel\nÔÇó ctrl->Release()\nÔÇó delete tab->displayModel\nÔÇó gRenderCache->FreeForDisplayModel()\nÔÇó WaitForPendingControllerDeletes()", fillcolor="#bbdefb", style=filled];
+        reload_tab [label="ReloadTab() / ScheduleReloadTab()\nSumatraPDF.cpp\nÔÇó AutoReloadResetFileState()\nÔÇó AutoReloadFileStillChanging()\nÔÇó AdjustPathForMaybeMovedFile()", fillcolor="#e3f2fd", style=filled];
     }
 
     // ===================== ENGINE SELECTION =====================
@@ -118,13 +119,13 @@ digraph DocumentLoadFlow {
         style=filled;
         fillcolor="#eceff1";
 
-        guess_type [label="GuessFileType(path)\nGuessFileType.cpp\n• Extension mapping\n• Content sniff (PDF %PDF-)\n• Returns FileType enum", fillcolor="#bbdefb", style=filled];
-        engine_pdf [label="FileType::PDF → EngineMupdf\nMuPDF backend\n• fz_open_document\n• fz_count_pages\n• fz_load_page", fillcolor="#c8e6c9", style=filled];
-        engine_md [label="FileType::Markdown\n• WebView2 (default) → BrowserDocView\n• MuPDF fallback → EngineMupdf\n• markdownUI.useFixedPageUI flag\n• CreateControllerForMarkdown()", fillcolor="#fff9c4", style=filled];
-        engine_ebook [label="FileType::Epub/Mobi/Fb2\nEngineEbook\n• Gumbo HTML parser\n• cmark-gfm for MD", fillcolor="#bbdefb", style=filled];
-        engine_img [label="FileType::Image\nEngineImages\n• GDI+ / libjpeg / libpng\n• Multi-page TIFF support", fillcolor="#bbdefb", style=filled];
-        engine_chm [label="FileType::CHM\nEngineChm\n• chm_ctx\n• BrowserDocView", fillcolor="#bbdefb", style=filled];
-        create_ctrl [label="CreateControllerForEngineOrFile()\nSumatraPDF.cpp\n• Switch(FileType) → specific Create\n• ShouldUseBrowserView() for MD\n• CreateControllerForMarkdown/Chm", fillcolor="#e3f2fd", style=filled];
+        guess_type [label="GuessFileType(path)\nGuessFileType.cpp\nÔÇó Extension mapping\nÔÇó Content sniff (PDF %PDF-)\nÔÇó Returns FileType enum", fillcolor="#bbdefb", style=filled];
+        engine_pdf [label="FileType::PDF ÔåÆ EngineMupdf\nMuPDF backend\nÔÇó fz_open_document\nÔÇó fz_count_pages\nÔÇó fz_load_page", fillcolor="#c8e6c9", style=filled];
+        engine_md [label="FileType::Markdown\nÔÇó WebView2 (default) ÔåÆ BrowserDocView\nÔÇó MuPDF fallback ÔåÆ EngineMupdf\nÔÇó markdownUI.useFixedPageUI flag\nÔÇó CreateControllerForMarkdown()", fillcolor="#fff9c4", style=filled];
+        engine_ebook [label="FileType::Epub/Mobi/Fb2\nEngineEbook\nÔÇó Gumbo HTML parser\nÔÇó cmark-gfm for MD", fillcolor="#bbdefb", style=filled];
+        engine_img [label="FileType::Image\nEngineImages\nÔÇó GDI+ / libjpeg / libpng\nÔÇó Multi-page TIFF support", fillcolor="#bbdefb", style=filled];
+        engine_chm [label="FileType::CHM\nEngineChm\nÔÇó chm_ctx\nÔÇó BrowserDocView", fillcolor="#bbdefb", style=filled];
+        create_ctrl [label="CreateControllerForEngineOrFile()\nSumatraPDF.cpp\nÔÇó Switch(FileType) ÔåÆ specific Create\nÔÇó ShouldUseBrowserView() for MD\nÔÇó CreateControllerForMarkdown/Chm", fillcolor="#e3f2fd", style=filled];
     }
 
     // ===================== ASYNC LOAD FLOW =====================
@@ -134,10 +135,10 @@ digraph DocumentLoadFlow {
         style=filled;
         fillcolor="#e3f2fd";
 
-        async_start [label="StartLoadDocument()\n→ StartLoadDocumentThread()\n→ LoadDocumentAsync()\n• Creates Engine in background\n• LoadDocumentAsyncFinish()\n• Posted to UI thread", fillcolor="#c8e6c9", style=filled];
-        async_finish [label="LoadDocumentAsyncFinish()\n• OnLoadDocumentThreadFinished()\n• IsLoadStillWanted() check\n• Creates WindowTab\n• LoadModelIntoTab()\n• RelayoutFrame()", fillcolor="#bbdefb", style=filled];
-        queue [label="gLoadQueue / gLoadQueueDispatchPosted\n• Queued during startup race\n• DispatchQueuedDocumentLoads()\n• Prevents duplicate loads", fillcolor="#fff9c4", style=filled];
-        cancel [label="DiscardFailedAsyncLoad()\n• MarkFileFailedToOpen()\n• DeleteOrphanedController()\n• LoadDocumentMarkNotExist()", fillcolor="#ffcdd2", style=filled];
+        async_start [label="StartLoadDocument()\nÔåÆ StartLoadDocumentThread()\nÔåÆ LoadDocumentAsync()\nÔÇó Creates Engine in background\nÔÇó LoadDocumentAsyncFinish()\nÔÇó Posted to UI thread", fillcolor="#c8e6c9", style=filled];
+        async_finish [label="LoadDocumentAsyncFinish()\nÔÇó OnLoadDocumentThreadFinished()\nÔÇó IsLoadStillWanted() check\nÔÇó Creates WindowTab\nÔÇó LoadModelIntoTab()\nÔÇó RelayoutFrame()", fillcolor="#bbdefb", style=filled];
+        queue [label="gLoadQueue / gLoadQueueDispatchPosted\nÔÇó Queued during startup race\nÔÇó DispatchQueuedDocumentLoads()\nÔÇó Prevents duplicate loads", fillcolor="#fff9c4", style=filled];
+        cancel [label="DiscardFailedAsyncLoad()\nÔÇó MarkFileFailedToOpen()\nÔÇó DeleteOrphanedController()\nÔÇó LoadDocumentMarkNotExist()", fillcolor="#ffcdd2", style=filled];
     }
 
     // ===================== CONTROLLER CALLBACK =====================
@@ -147,7 +148,7 @@ digraph DocumentLoadFlow {
         style=filled;
         fillcolor="#fff3e0";
 
-        cb_handler [label="ControllerCallbackHandler interface\nSumatraPDF.cpp\n• TocChanged()\n• OnAutoScrollBottom()\n• OnAutoScrollProgress()\n• RenderThumbnail()\n• RequestRendering()\n• RequestPredictiveRendering()\n• CleanUp()\n• FocusFrame()\n• SaveDownload()\n• UpdateScrollbars()\n• ZoomChanged()\n• PageNoChanged()", fillcolor="#c8e6c9", style=filled];
+        cb_handler [label="ControllerCallbackHandler interface\nSumatraPDF.cpp\nÔÇó TocChanged()\nÔÇó OnAutoScrollBottom()\nÔÇó OnAutoScrollProgress()\nÔÇó RenderThumbnail()\nÔÇó RequestRendering()\nÔÇó RequestPredictiveRendering()\nÔÇó CleanUp()\nÔÇó FocusFrame()\nÔÇó SaveDownload()\nÔÇó UpdateScrollbars()\nÔÇó ZoomChanged()\nÔÇó PageNoChanged()", fillcolor="#c8e6c9", style=filled];
     }
 
     // ===================== EDGES =====================
@@ -258,6 +259,6 @@ digraph DocumentLoadFlow {
         reload_n [label="Reload Path", fillcolor="#ffebee", style=filled];
         engine [label="Engine Selection", fillcolor="#eceff1", style=filled];
         callback [label="ControllerCallbackHandler", fillcolor="#fff3e0", style=filled];
-        warn [label="⚠ Migration Bug", fillcolor="#ffcdd2", style="filled,shape=note"];
+        warn [label="ÔÜá Migration Bug", fillcolor="#ffcdd2", style="filled,shape=note"];
     }
 }

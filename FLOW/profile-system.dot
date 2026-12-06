@@ -1,6 +1,7 @@
-// dot-sync: verified=2026-11-25 refs=a83967eafd65
+// dot-sync: verified=2026-12-06 refs=d8e981f5e158
+﻿// dot-sync: verified=2026-12-06 refs=177d7a0fb3b1
 digraph ProfileSystem {
-    // Snapshot: 2026-11-21 (s69) — Profile Sync: correct merge, complete migration, honest UI
+    // Snapshot: 2026-11-21 (s69) ÔÇö Profile Sync: correct merge, complete migration, honest UI
     rankdir=TB;
     node [shape=box, style=rounded, fontname="Consolas", fontsize=9];
     edge [fontname="Consolas", fontsize=8];
@@ -8,7 +9,7 @@ digraph ProfileSystem {
 
     // ===================== WHAT A "PROFILE" IS =====================
     subgraph cluster_what {
-        label="What a Profile IS (Profile Memory) — single-file user-data store, NOT UI prefs";
+        label="What a Profile IS (Profile Memory) ÔÇö single-file user-data store, NOT UI prefs";
         color="#4caf50";
         style=filled;
         fillcolor="#e8f5e9";
@@ -57,10 +58,10 @@ newest backup slot lastWriteTs > primary ts
  -> gCloudRevertPending (:80) = true (consumed at startup,\n SumatraStartup.cpp; skipped when gForTesting)", fillcolor="#fff9c4", style=filled];
         parse [label="ProfParseBooks (:419) / ProfParseDaySection (:1490)
 / ProfParseInfoSection (:1527) -> gProfile", fillcolor="#bbdefb", style=filled];
-        reconcile [label="ProfReconcileSidecars (:1007) — startup adopt
+        reconcile [label="ProfReconcileSidecars (:1007) ÔÇö startup adopt
 of reading-stats.txt / flashcard-stats.txt rows absent from profile sections
 (idempotent; books excluded)", fillcolor="#bbdefb", style=filled];
-        conflicted [label="ProfMergeConflictedCopies (:1130) — Drive
+        conflicted [label="ProfMergeConflictedCopies (:1130) ÔÇö Drive
 conflicted copies tumatraPDF-data_*.json:
 adopt absent book keys + (dateKey,machine) day rows;
 copies never deleted/renamed", fillcolor="#bbdefb", style=filled];
@@ -82,7 +83,7 @@ copies never deleted/renamed", fillcolor="#bbdefb", style=filled];
  gFileHistory snapshot -> perDoc rows (readingSec/fcSec/fcCards)", fillcolor="#e1bee7", style=filled];
         save [label="ProfileDataSaveNow (:2418)
  dirty-gate -> ProfPullHistory -> ProfSaveInner", fillcolor="#e1bee7", style=filled];
-        inner [label="ProfSaveInner (:2326) — ATOMIC: tmp file,
+        inner [label="ProfSaveInner (:2326) ÔÇö ATOMIC: tmp file,
  MD5(body w/ empty checksum) -> ProfSubstChecksumTemp
  -> MoveFileExW(MOVEFILE_REPLACE_EXISTING), fallback remove+rename
 no .tmp left; optional checksum token after machine", fillcolor="#e1bee7", style=filled];
@@ -91,7 +92,7 @@ no .tmp left; optional checksum token after machine", fillcolor="#e1bee7", style
  wall-clock derived, survives reboots;
  backup\\NN\\tumatraPDF-data_1.json copied if period stale", fillcolor="#e1bee7", style=filled];
         slots [label="ProfileDataBackupStampTemp / RecoverBackupSlot
-(:2499/:2514) — 5s hold restore in Backups UI;
+(:2499/:2514) ÔÇö 5s hold restore in Backups UI;
 drops gProfile in-memory state, re-EnsureLoaded, SaveNow", fillcolor="#e1bee7", style=filled];
 
         pull -> save -> inner -> maybe;
@@ -100,15 +101,15 @@ drops gProfile in-memory state, re-EnsureLoaded, SaveNow", fillcolor="#e1bee7", 
 
     // ===================== WRITER HOOKS =====================
     subgraph cluster_hooks {
-        label="Writer hooks (dual-write era) — profile updated on every write, sidecars too";
+        label="Writer hooks (dual-write era) ÔÇö profile updated on every write, sidecars too";
         color="#ff9800";
         style=filled;
         fillcolor="#fff3e0";
 
         fc_hook [label="Flashcard.cpp: FlashcardStudySave\n-> ProfileDataUpdateStudyDoc (:1936) FULL REPLACE\nFlashcardStudyLoad -> ProfileDataMergeStudyDoc (:1948)\nnewest-wins per state key (lastReviewedAt >=)\nfirst-contact adopt; FlashcardDeleteAllStudyFiles\n-> ProfileDataClearStudyDocs (:1999)", fillcolor="#fff3e0", style=filled];
         stats [label="ReadingStats.cpp / FlashcardStats.cpp,238\nProfileDataAddReadingSec / AddFlashcardSec / AddFlashcardCard\n live ticks (dirty-only; clamp [0,86400]; save cadence)", fillcolor="#fff3e0", style=filled];
-        dayflush [label="FlashcardStatsFlush / ReadingStats flush (dirtySec>=60)\n ProfileDataUpsertStudyDay / UpsertReadingDay — replaces THIS machine's row,\n other machines' rows untouched; SaveNow materializes", fillcolor="#fff3e0", style=filled];
-        dual [label="kProfDualWriteSidecars (ReadingStats.cpp / FlashcardStats.cpp / Flashcard.cpp)\n= true — sidecar flashcard-stats.txt / reading-stats.txt\n+ per-book *.json STILL written; profile upserts unconditional", fillcolor="#ffcdd2", style=filled];
+        dayflush [label="FlashcardStatsFlush / ReadingStats flush (dirtySec>=60)\n ProfileDataUpsertStudyDay / UpsertReadingDay ÔÇö replaces THIS machine's row,\n other machines' rows untouched; SaveNow materializes", fillcolor="#fff3e0", style=filled];
+        dual [label="kProfDualWriteSidecars (ReadingStats.cpp / FlashcardStats.cpp / Flashcard.cpp)\n= true ÔÇö sidecar flashcard-stats.txt / reading-stats.txt\n+ per-book *.json STILL written; profile upserts unconditional", fillcolor="#ffcdd2", style=filled];
         pullhook [label="ProfPullHistory reads gFileHistory FileState\n readingTimeSec / flashcardStudyTimeSec / flashcardCardsDone\n (perDoc snapshot; source of P1-migration corruption)", fillcolor="#fff3e0", style=filled];
 
         fc_hook -> dual [style=dotted];
@@ -124,7 +125,7 @@ drops gProfile in-memory state, re-EnsureLoaded, SaveNow", fillcolor="#e1bee7", 
         style=filled;
         fillcolor="#fce4ec";
 
-        homebtn [label="Home ⟳ Sync button (HomePage.cpp, HomeSyncBtnWnd)
+        homebtn [label="Home Ôƒ│ Sync button (HomePage.cpp, HomeSyncBtnWnd)
 next to 'Stats' header; click -> ShowProfileSyncDialog
 (bubble hit-test local->root bridge)", fillcolor="#bbdefb", style=filled];
         syncwnd [label="Profile Sync window (ProfileSyncWnd.cpp)
@@ -137,7 +138,7 @@ class TUMATRA_PROFILE_SYNC; read-only readout:
         export [label="Export (ProfileDataExportToDir :1206)
 copies PRIMARY + backup\\ + stats\\ + study\\ trees; dest-exists -> confirm overwrite;
 atomic replace via temp + MoveFileExW\nImport (ProfileDataImportFromJson :1280)
-prompt TUMATRA_PROFILE_IMPORT: REPLACE (.pre-import copy + atomic install) or\nMERGE — larger total per day, newer state per card; validates source checksum", fillcolor="#bbdefb", style=filled];
+prompt TUMATRA_PROFILE_IMPORT: REPLACE (.pre-import copy + atomic install) or\nMERGE ÔÇö larger total per day, newer state per card; validates source checksum", fillcolor="#bbdefb", style=filled];
         backupwnd [label="Profile Backups dialog (ProfileBackupWnd.cpp)
 class TUMATRA_PROFILE_BACKUP (420x520); 9 slots x8h;
  stamp per slot; 5s hold Restore (1s orange progress);
@@ -157,7 +158,7 @@ called from SumatraStartup.cpp (skipped if gForTesting)", fillcolor="#bbdefb", s
 
     // ===================== STORAGE PARALLELS / UNIFICATION =====================
     subgraph cluster_parallel {
-        label="Storage roots (SHIPPED s64-R9o / v1.0.17 — not a plan, current state)";
+        label="Storage roots (SHIPPED s64-R9o / v1.0.17 ÔÇö not a plan, current state)";
         color="#607d8b";
         style=filled;
         fillcolor="#eceff1";
@@ -165,7 +166,7 @@ called from SumatraStartup.cpp (skipped if gForTesting)", fillcolor="#bbdefb", s
         stores [label="(1) profileDataDir -> <root>\\tumatraPDF-data_1.json [UI: Set data folder button]
 (2) flashcardStudyDir -> per-book <md5>.json [legacy override; unset => <root>\\study\\]
 (3) reading-stats.txt + flashcard-stats.txt -> <root>\\stats\\ [UI: NONE]
-(4) settings file itself (SumatraPDF-settings.txt) [UI: n/a — never travels]", fillcolor="#c8e6c9", style=filled];
+(4) settings file itself (SumatraPDF-settings.txt) [UI: n/a ÔÇö never travels]", fillcolor="#c8e6c9", style=filled];
         shipped [label="SHIPPED state: one data root (profileDataDir wins, else per-exe app-data dir);
  sidecars in <root>\\stats\\; per-book study JSONs in <root>\\study\\;
  flashcardStudyDir kept only as legacy override", fillcolor="#fff9c4", style=filled];
@@ -180,18 +181,18 @@ called from SumatraStartup.cpp (skipped if gForTesting)", fillcolor="#bbdefb", s
         style=filled;
         fillcolor="#ffebee";
 
-        p1 [label="P1-migration — FIXED (s64-R9m / s68)
+        p1 [label="P1-migration ÔÇö FIXED (s64-R9m / s68)
 FileState blob: 44 fields + 44 names, FlashcardStudyTimeSec appended LAST\n(AppSettings.cpp kMigDst ends 'FlashcardStudyTimeSec'; L152 'names blob 44')\nReal migration: MigrateFileStateNames (AppSettings.cpp)\ngen3 has FlashcardStudyTimeSec key -> NO-OP skip;\ngen2 has FlashcardCardsDone but not FlashcardStudyTimeSec -> migrate;\ngen1 has neither -> migrate with same shift\n(AppSettings.cpp comment)", fillcolor="#c8e6c9", style=filled];
-        f8 [label="F8 — dual-write gate flip (TODO)
+        f8 [label="F8 ÔÇö dual-write gate flip (TODO)
 slices 1-2 shipped (s36-bs/bt): live stats -> profile;
 Config list merge; remaining: FlashcardStudyListDocs iterate
 profile books; deprecate sidecar writes when stable;
 keep per-machine day rows", fillcolor="#fff9c4", style=filled];
-        s36bf [label="Gap s36-bf — sidecar day-row reconciliation
-code HAS ProfReconcileSidecars (:1007, runs every load) —
+        s36bf [label="Gap s36-bf ÔÇö sidecar day-row reconciliation
+code HAS ProfReconcileSidecars (:1007, runs every load) ÔÇö
 but only adopts ABSENT (dateKey,machine) rows, never updates
-a drifted row. TODO stale vs code insufficient — open", fillcolor="#fff9c4", style=filled];
-        residual [label="s40 residual — profile actions scriptable via control pipe\n(TestProfileSetFolder/Export/Import/Status = 80-83),\nbut UI buttons stay disabled under -for-testing", shape=note, fillcolor="#ffcdd2", style=filled];
+a drifted row. TODO stale vs code insufficient ÔÇö open", fillcolor="#fff9c4", style=filled];
+        residual [label="s40 residual ÔÇö profile actions scriptable via control pipe\n(TestProfileSetFolder/Export/Import/Status = 80-83),\nbut UI buttons stay disabled under -for-testing", shape=note, fillcolor="#ffcdd2", style=filled];
 
         p1 -> residual [style=dotted];
     }

@@ -1,4 +1,5 @@
-// dot-sync: verified=2026-11-25 refs=a9f03ac660cc
+// dot-sync: verified=2026-12-06 refs=ab717e0689d6
+﻿// dot-sync: verified=2026-12-06 refs=4ff9dc84058d
 digraph TwoColumnsV2 {
     rankdir=TB;
     node [shape=box, style=rounded];

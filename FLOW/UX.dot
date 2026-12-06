@@ -1,13 +1,14 @@
-// dot-sync: verified=2026-11-25 refs=b96e51964c54
+// dot-sync: verified=2026-12-06 refs=b96e51964c54
+﻿// dot-sync: verified=2026-12-06 refs=b96e51964c54
 digraph TumatraPDF_UX {
-  // TumatraPDF UX Map — complete user-experience flow from first-run to every reachable action
+  // TumatraPDF UX Map ÔÇö complete user-experience flow from first-run to every reachable action
   // Date: 2026-11-16
   // Sources: tests/tmp/s64/ux-commands.md (537 Cmd* ids, MENU MAP 11 top menus, TOOLBAR MAP 35+ toggles+secondary, CONTEXT MENUS, SUSPECT/DEAD)
   //          tests/tmp/s64/ux-menumap-raw.md (raw menu paths with Cmd ids)
   //          tests/tmp/s64/ui-inventory.md (installer+uninstaller: windows, controls, buttons, flows, registry, flags)
   //          tests/tmp/s64/dialog-inventory.md (25+ dialogs/secondary windows, controls, invocation)
   //          tests/tmp/s64/home_side_inventory.md (Home page 18 elements; side panels 53 elements; CONDITIONAL 7)
-  // Legend: solid edges = hierarchy/parent-child; dashed blue edges = cross-links (menu→dialog, toolbar→panel, shortcut→cmd)
+  // Legend: solid edges = hierarchy/parent-child; dashed blue edges = cross-links (menuÔåÆdialog, toolbarÔåÆpanel, shortcutÔåÆcmd)
   //         red cluster = SUSPECT orphan commands; note nodes = registry/flags; dashed nodes = conditional/dev-only
   // Cluster node counts: install=42, main=18, menus=11 clusters/148 items, toolbars_extra=3 clusters/45 btns, dialogs=27, home=18, panels=53, suspect=80, shortcuts=15
 
@@ -41,7 +42,7 @@ digraph TumatraPDF_UX {
 
     // Pre-install controls
     n_edit_dir [label="Installation Dir Edit\n\"Install TumatraPDF in &folder:\"\neditable, pre-filled", tooltip="source:ui-inventory.md:7"];
-    n_btn_browse [label="Browse \"...\" Button\nbtnBrowseDir → folder browser", tooltip="source:ui-inventory.md:8,15"];
+    n_btn_browse [label="Browse \"...\" Button\nbtnBrowseDir ÔåÆ folder browser", tooltip="source:ui-inventory.md:8,15"];
     n_chk_preview [label="Checkbox: Let Windows show\n&previews of PDF documents\ncheckboxRegisterPreview", tooltip="source:ui-inventory.md:11,31"];
     n_chk_search [label="Checkbox: Let Windows Desktop Search\n&search PDF documents\ncheckboxRegisterSearchFilter", tooltip="source:ui-inventory.md:12,32"];
     n_chk_allusers [label="Checkbox: Install for all users\ncheckboxForAllUsers", tooltip="source:ui-inventory.md:13,33"];
@@ -596,7 +597,7 @@ digraph TumatraPDF_UX {
 
       n_ctx_main [label="Main Context Menu", shape=folder];
       n_ctx_main_copy [label="Copy To Clipboard\nCmdCopySelection", tooltip="source:ux-menumap-raw.md:175"];
-      n_ctx_main_sel_sub [label="Selection (submenu)\n→ translate/search items", tooltip="source:ux-menumap-raw.md:176", style="dashed"];
+      n_ctx_main_sel_sub [label="Selection (submenu)\nÔåÆ translate/search items", tooltip="source:ux-menumap-raw.md:176", style="dashed"];
       n_ctx_main_copylink [label="Copy Link Address\nCmdCopyLinkTarget", tooltip="source:ux-menumap-raw.md:177"];
       n_ctx_main_copycomment [label="Copy Comment\nCmdCopyComment", tooltip="source:ux-menumap-raw.md:178"];
       n_ctx_main_copyimg [label="Copy Image To Clipboard\nCmdCopyImage", tooltip="source:ux-menumap-raw.md:179"];
@@ -778,7 +779,7 @@ digraph TumatraPDF_UX {
 
     // Flashcard toolbar
     subgraph cluster_tb_flashcard {
-      label="Flashcard Toolbar\n(shows when win->flashcard.on=true) — STATEFUL"; style="filled,rounded"; fillcolor="#7C2D12"; color="#FB923C";
+      label="Flashcard Toolbar\n(shows when win->flashcard.on=true) ÔÇö STATEFUL"; style="filled,rounded"; fillcolor="#7C2D12"; color="#FB923C";
       node [fillcolor="#9A3412" fontcolor="#FED7AA" color="#FB923C"];
 
       n_tb_flashcard_tb [label="Flashcard Toolbar", shape=folder];
@@ -823,9 +824,9 @@ digraph TumatraPDF_UX {
     label="Dialogs / Secondary Windows (25+)"; style="filled,rounded"; fillcolor="#1E1B4B"; fontcolor="#E2E8F0"; color="#6366F1";
     node [fillcolor="#312E81" fontcolor="#E2E8F0" color="#6366F1"];
 
-    n_dlg_about [label="About Dialog\ninvoked by: CmdHelpAbout (Help→About, CmdPalette)", tooltip="source:dialog-inventory.md:9-35"];
-    n_dlg_options [label="Options / Settings Dialog (Ctrl+K)\ninvoked by: CmdOptions (Tools→Options, CmdPalette)", tooltip="source:dialog-inventory.md:41-79"];
-    n_dlg_docprops [label="Document Properties\ninvoked by: CmdProperties (File→Document Properties, Ctrl+D)", tooltip="source:dialog-inventory.md:81-102"];
+    n_dlg_about [label="About Dialog\ninvoked by: CmdHelpAbout (HelpÔåÆAbout, CmdPalette)", tooltip="source:dialog-inventory.md:9-35"];
+    n_dlg_options [label="Options / Settings Dialog (Ctrl+K)\ninvoked by: CmdOptions (ToolsÔåÆOptions, CmdPalette)", tooltip="source:dialog-inventory.md:41-79"];
+    n_dlg_docprops [label="Document Properties\ninvoked by: CmdProperties (FileÔåÆDocument Properties, Ctrl+D)", tooltip="source:dialog-inventory.md:81-102"];
     n_dlg_customzoom [label="Custom Zoom Dialog\ninvoked by: Zoom control UI", tooltip="source:dialog-inventory.md:104-123"];
     n_dlg_password [label="Enter Password Dialog\ninvoked by: Dialog_GetPassword() for encrypted files", tooltip="source:dialog-inventory.md:126-147"];
     n_dlg_gotopage [label="Go To Page Dialog\ninvoked by: Dialog_GoToPage()", tooltip="source:dialog-inventory.md:149-166"];
@@ -862,12 +863,12 @@ digraph TumatraPDF_UX {
     n_home_yearnav [label="Year Navigation Arrows\nPrev/Next year buttons", tooltip="source:home_side_inventory.md:7-8,18"];
     n_home_tabs [label="Read / Flashcards Tabs\nToggle flashcardMode", tooltip="source:home_side_inventory.md:8"];
     n_home_recents_header [label="Recently Opened / Frequently Read Header\nReflects gGlobalPrefs->homePageSortByFrequentlyRead", tooltip="source:home_side_inventory.md:9"];
-    n_home_thumbs [label="Thumbnail Cards (Grid View)\nPDF thumb + name + size + close(✕) + pin buttons", tooltip="source:home_side_inventory.md:10"];
-    n_home_list [label="List View Entries\nFile name + path + size + close(✕) + pin + keyboard nav", tooltip="source:home_side_inventory.md:11"];
-    n_home_search [label="Search Box (Ctrl+F)\nFilters by base name + clear(✕) + cue banner", tooltip="source:home_side_inventory.md:12"];
+    n_home_thumbs [label="Thumbnail Cards (Grid View)\nPDF thumb + name + size + close(Ô£ò) + pin buttons", tooltip="source:home_side_inventory.md:10"];
+    n_home_list [label="List View Entries\nFile name + path + size + close(Ô£ò) + pin + keyboard nav", tooltip="source:home_side_inventory.md:11"];
+    n_home_search [label="Search Box (Ctrl+F)\nFilters by base name + clear(Ô£ò) + cue banner", tooltip="source:home_side_inventory.md:12"];
     n_home_viewtoggle [label="View Mode Toggle (Grid/List icons)\nToggles HomePageIsListView", tooltip="source:home_side_inventory.md:13"];
     n_home_opendoc [label="\"Open a document...\" Link\nOpens file history picker", tooltip="source:home_side_inventory.md:14"];
-    n_home_syncbtn [label="Profile/Sync \"⟳ Sync\" Button\nOpens Profile Sync modal dialog", tooltip="source:home_side_inventory.md:15"];
+    n_home_syncbtn [label="Profile/Sync \"Ôƒ│ Sync\" Button\nOpens Profile Sync modal dialog", tooltip="source:home_side_inventory.md:15"];
     n_home_tipband [label="Tip Band at Bottom\nRandom tips/promos + clickable links", tooltip="source:home_side_inventory.md:16"];
     n_home_totals [label="Most Read Totals Line\nRead: Today Xm | Total Xm | Flashcards: Today N cards / Xm | Total N cards / Xm", tooltip="source:home_side_inventory.md:17"];
 
@@ -905,10 +906,10 @@ digraph TumatraPDF_UX {
       node [fillcolor="#86198F" fontcolor="#E2E8F0" color="#EC4899"];
 
       n_pnl_fc [label="Flashcard Sidebar", shape=folder];
-      n_pnl_fc_title [label="Title Strip \"Flashcards\" + Close(✕)\nIDC_FLASHCARD_LABEL_WITH_CLOSE", tooltip="source:home_side_inventory.md:24"];
+      n_pnl_fc_title [label="Title Strip \"Flashcards\" + Close(Ô£ò)\nIDC_FLASHCARD_LABEL_WITH_CLOSE", tooltip="source:home_side_inventory.md:24"];
       n_pnl_fc_headers [label="Column Headers: Flashcard | Page | Due | Status\nDouble-click row navigates", tooltip="source:home_side_inventory.md:25"];
-      n_pnl_fc_rows [label="List Rows (4 cols): label | Pág | Due | Status\nHover highlight + click navigates\nStatus colors: new=blue, due=orange, learn=purple, ok=green", tooltip="source:home_side_inventory.md:26"];
-      n_pnl_fc_splitter [label="Vertical Splitter\nDrag resize panel ↔ canvas\nAdjusts when AI chat also open", tooltip="source:home_side_inventory.md:27"];
+      n_pnl_fc_rows [label="List Rows (4 cols): label | P├íg | Due | Status\nHover highlight + click navigates\nStatus colors: new=blue, due=orange, learn=purple, ok=green", tooltip="source:home_side_inventory.md:26"];
+      n_pnl_fc_splitter [label="Vertical Splitter\nDrag resize panel Ôåö canvas\nAdjusts when AI chat also open", tooltip="source:home_side_inventory.md:27"];
       n_pnl_fc_timer [label="Study Timer Trio (inside Study button)\nCheckbox + \"Timer:\" label + minutes edit field", tooltip="source:home_side_inventory.md:28"];
       n_pnl_fc_toolbar [label="Flashcard Toolbar (11 buttons)", tooltip="source:home_side_inventory.md:29-38"];
 
@@ -1056,7 +1057,7 @@ digraph TumatraPDF_UX {
   // CLUSTER: SUSPECT ORPHAN COMMANDS (~80)
   // ============================================================
   subgraph cluster_suspect {
-    label="SUSPECT Orphan Commands (~80) — no handler, no menu, no toolbar, no shortcut"; style="filled,rounded"; fillcolor="#7F1D1D"; fontcolor="#F5F5F0"; color="#EF4444";
+    label="SUSPECT Orphan Commands (~80) ÔÇö no handler, no menu, no toolbar, no shortcut"; style="filled,rounded"; fillcolor="#7F1D1D"; fontcolor="#F5F5F0"; color="#EF4444";
     node [fillcolor="#991B1B" fontcolor="#F5F5F0" color="#EF4444" shape=box style="filled,rounded"];
 
     n_suspect [label="SUSPECT Commands", shape=folder];
@@ -1221,5 +1222,5 @@ digraph TumatraPDF_UX {
   // Shortcuts already linked above
 
   // Legend node (invisible, for documentation)
-  n_legend [label="Legend:\n● Solid edges = hierarchy (parent→child)\n● Dashed blue = cross-links (menu→dialog, toolbar→panel, shortcut→cmd)\n● Dashed orange = toolbar toggle → secondary toolbar\n● Dashed pink = toolbar/menu → side panel\n● Dashed green = installer → main window / home → main window\n● Red cluster = SUSPECT orphan commands (no handler/menu/toolbar/shortcut)\n● Dashed nodes = conditional / dev-only / commented out\n● Note nodes (folded corner) = registry keys, cmd-line flags, toggle states, special items\n● Fill colors: install=slate, main=blue, menus=green, toolbars=orange, dialogs=indigo, home=cyan, panels=pink, suspect=red, shortcuts=gray", shape=note, fillcolor="#0F172A", fontcolor="#64748B", fontsize=9, style="filled,rounded"];
+  n_legend [label="Legend:\nÔùÅ Solid edges = hierarchy (parentÔåÆchild)\nÔùÅ Dashed blue = cross-links (menuÔåÆdialog, toolbarÔåÆpanel, shortcutÔåÆcmd)\nÔùÅ Dashed orange = toolbar toggle ÔåÆ secondary toolbar\nÔùÅ Dashed pink = toolbar/menu ÔåÆ side panel\nÔùÅ Dashed green = installer ÔåÆ main window / home ÔåÆ main window\nÔùÅ Red cluster = SUSPECT orphan commands (no handler/menu/toolbar/shortcut)\nÔùÅ Dashed nodes = conditional / dev-only / commented out\nÔùÅ Note nodes (folded corner) = registry keys, cmd-line flags, toggle states, special items\nÔùÅ Fill colors: install=slate, main=blue, menus=green, toolbars=orange, dialogs=indigo, home=cyan, panels=pink, suspect=red, shortcuts=gray", shape=note, fillcolor="#0F172A", fontcolor="#64748B", fontsize=9, style="filled,rounded"];
 }

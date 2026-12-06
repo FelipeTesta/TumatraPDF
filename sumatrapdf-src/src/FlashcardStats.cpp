@@ -273,9 +273,10 @@ void FlashcardStatsAddCard(WindowTab* tab) {
     }
 
     {
-        Str group = GetWindowActiveTabGroup(tab ? tab->win : nullptr);
+        MainWindow* ownerWin = tab ? tab->win : nullptr;
+        Str group = GetWindowActiveTabGroup(ownerWin);
         if (group.s && *group.s) {
-            ProfileDataAddSessionCard(group);
+            ProfileDataAddSessionCard(group, ownerWin ? ownerWin->windowInstanceId : 0);
         }
     }
 }
@@ -301,7 +302,7 @@ void FlashcardStatsAddSeconds(MainWindow* win, WindowTab* tab, float sec) {
         MainWindow* ownerWin = tab ? tab->win : win;
         Str group = GetWindowActiveTabGroup(ownerWin);
         if (group.s && *group.s) {
-            ProfileDataAddSessionStudySec(group, whole);
+            ProfileDataAddSessionStudySec(group, whole, ownerWin->windowInstanceId);
         }
     }
 

@@ -1,0 +1,108 @@
+﻿// dot-sync: verified=2026-12-06 refs=ccb1c1408b57
+digraph TabSystem {
+    rankdir=TB;
+    node [shape=box, style=rounded, fontname="Consolas", fontsize=9];
+    edge [fontname="Consolas", fontsize=8];
+    compound=true;
+
+    // ===================== BOOT RESTORE =====================
+    subgraph cluster_boot {
+        label="Boot restore ÔÇö settings restore vs session restore (SumatraStartup.cpp)";
+        color="#607d8b";
+        style=filled;
+        fillcolor="#eceff1";
+
+        boot [label="WinMain ÔåÆ SumatraStartup\nÔÇó read settings (ActiveTabGroup, TabGroups, SessionData)\nÔÇó Precedence: activeTabGroup non-empty AND group exists with tabFiles > 0\n  ÔçÆ restoreSession = FALSE, load group files\nÔÇó Else: normal session restore (FileHistory)", fillcolor="#c8e6c9", style=filled];
+        suppress [label="SuppressGroupAutoSave around boot restore loop\nÔÇó true BEFORE LoadDocument/TabsSelect\nÔÇó cleared AFTER TabsSelect (TabGroupsManage.cpp)\nÔÇó prevents first auto-save hook clobbering active group\n(SuppressGroupAutoSave true/false)", fillcolor="#bbdefb", style=filled];
+        empty_group [label="Empty active group ÔåÆ suppress session restore\n(TabGroupsManage.cpp/267, SumatraStartup.cpp)\nActivateTabGroupInWindow no longer rejects empty tabFiles\nÔÇö activates empty group, loads nothing", fillcolor="#bbdefb", style=filled];
+    }
+
+    // ===================== DROPDOWN BUTTON =====================
+    subgraph cluster_button {
+        label="Tab Group dropdown button (owner-draw, SumatraPDF.cpp)";
+        color="#e91e63";
+        style=filled;
+        fillcolor="#fce4ec";
+
+        btn [label="hwndTabGroupBtn (BS_OWNERDRAW), kTabGroupBtnId=8000\nCreated left of tabs (dual-row + single-row branches)\nUpdateTabGroupButton() creates/destroys\nTabsX shifted right by kTabGroupBtnDxBase=28", fillcolor="#c8e6c9", style=filled];
+        draw [label="DrawTabGroupButton() ÔÇö 2-state glyph\nÔÇó SYNCED = filled green disc RGB(46,158,79)\nÔÇó UNSYNCED = outline ring, red RGB(224,58,58), width DpiScale(2)\nÔÇó circle diameter = min(dx,dy) ÔêÆ 2├ùDpiScale(5)\nÔÇó button-local coords (0,0), fills rcItem fully", fillcolor="#bbdefb", style=filled];
+        erase [label="WM_ERASEBKGND kill white flash\nÔÇó TabGroupBtnSubclassProc via SetWindowSubclass\n  (in UpdateTabGroupButton, after dmlib ÔåÆ LIFO first)\nÔÇó fill theme-dark + return 1 (suppress COLOR_BTNFACE erase)\nÔÇó frame WM_CTLCOLORBTN also returns theme-dark brControlBgColor", fillcolor="#bbdefb", style=filled];
+    }
+
+    // ===================== DROPDOWN MENU =====================
+    subgraph cluster_menu {
+        label="Dropdown menu + options popup (WH_MSGFILTER hook)";
+        color="#9c27b0";
+        style=filled;
+        fillcolor="#f3e5f5";
+
+        build [label="BuildTabGroupMenu() ÔÇö dynamic popup\nÔÇó Unsynced / Session N (M files)\nÔÇó Session item: plain MF_STRING, id kTabGroupMenuOpenHereBase+i (8501+)\nÔÇó Active group row: ÔùÅ prefix + MF_CHECKED\nÔÇó 'New sessionÔÇª' item", fillcolor="#c8e6c9", style=filled];
+        track [label="ShowTabGroupDropdown()\nÔÇó install SetWindowsHookExW(WH_MSGFILTER, TabGroupMenuFilterProc)\nÔÇó TrackPopupMenuEx (button screen rect anchor, captured once)\nÔÇó unhook ÔåÆ route cmdId ÔåÆ HandleTabGroupMenuCmd\nÔÇó single TrackPopupMenuEx call (no reopen loop)", fillcolor="#bbdefb", style=filled];
+        leftclick [label="Left-click session item = Open Here\nÔÇó id decodes: Delete (8801+) ÔåÆ Rename (8701+) ÔåÆ OpenNew (8601+) ÔåÆ OpenHere (8501+)\n  check HIGHEST base first (overlap by design)\nÔÇó OpenNewWindow: activeTabGroup set AFTER CreateAndShowMainWindow\n  + SuppressGroupAutoSave around creation", fillcolor="#bbdefb", style=filled];
+        rightclick [label="Right-click ÔåÆ options popup via TPM_RECURSE\nÔÇó TabGroupMenuFilterProc (WH_MSGFILTER) catches WM_RBUTTONUP\nÔÇó MenuItemFromPoint ÔåÆ GetMenuItemID(popup, pos) ÔåÆ cmdId\nÔÇó idx: OpenNew 8601+ / Rename 8701+ / Delete 8801+\nÔÇó WM_CANCELMODE swallow ÔåÆ TrackPopupMenuEx returns 0\nÔÇó options popup at cursor, nested TPM_RECURSE ÔåÆ dropdown stays open\nÔÇó gTabGroupDropdownWin/Frame store frame for hook", fillcolor="#e1bee7", style=filled];
+    }
+
+    // ===================== NEW SESSION =====================
+    subgraph cluster_newsession {
+        label="New session (TUMATRA_TAB_GROUP_NAME dialog)";
+        color="#4caf50";
+        style=filled;
+        fillcolor="#e8f5e9";
+
+        dialog [label="Dialog class TUMATRA_TAB_GROUP_NAME (RegisterClassW once)\nÔÇó dmlib::setDarkTitleBarEx + setChildCtrlsTheme after CreateWindowExW\nÔÇó WM_CTLCOLOREDIT/WM_CTLCOLORBTN (cached CreateSolidBrush, DeleteObject WM_DESTROY)\nÔÇó EM_SETLIMITTEXT 20, Enter/Escape ÔåÆ DestroyWindow\nÔÇó gForTesting auto-accept 'T1'", fillcolor="#c8e6c9", style=filled];
+        capture [label="Capture current open books: SyncGroupFromWindow(name, win)\nbefore SaveSettings\nÔÇó menu path + case 8950 (control-pipe TestTabGroupDialogOpen=54)\nÔÇó async dialog: handler posts WM_COMMAND kTabGroupDialogTestCmd=8950,\n  dialog opens on UI thread (pipe thread never modal)", fillcolor="#bbdefb", style=filled];
+    }
+
+    // ===================== RENAME/DELETE/UNSYNCED =====================
+    subgraph cluster_ops {
+        label="Rename / Delete / Unsynced routing";
+        color="#f57c00";
+        style=filled;
+        fillcolor="#fff3e0";
+
+        rename [label="Rename (8701+)\nÔÇó str::Dup(g->name) BEFORE dialog (avoid double-free/UAF)\nÔÇó str::Free(newName) after dialog\nÔÇó logf uses dup'd copy", fillcolor="#c8e6c9", style=filled];
+        delete [label="Delete (8801+)\nÔÇó str::Dup(g->name) before str::Free/free(g)\nÔÇó logf uses copy (avoid use-after-free)", fillcolor="#c8e6c9", style=filled];
+        unsynced [label="Unsynced windows\nÔÇó Ctrl+n (HandleCmdNewWindow): activeTabGroup = \"\"\nÔÇó drag-out to new window (MainWindowTabMigration): activeTabGroup = \"\"\nÔÇó SetActiveTabGroup syncs only when name non-empty AND has file tabs", fillcolor="#bbdefb", style=filled];
+    }
+
+    // ===================== AUTOSYNC HOOKS =====================
+    subgraph cluster_autosync {
+        label="Auto-sync hooks (TabGroupsManage.cpp)";
+        color="#1565c0";
+        style=filled;
+        fillcolor="#e3f2fd";
+
+        hooks [label="UpdateActiveGroupAutoSave(win) ÔÇö guard chain\nÔÇó (a) shutdown ÔåÆ skip\nÔÇó (b1) SuppressGroupAutoSave ÔåÆ skip\nÔÇó (b2) draggingTab ÔåÆ skip\nÔÇó (c) [DROPPED s36-ck] no document tabs ÔåÆ skip ÔÇö last-tab close syncs 0 files\nÔÇó else SyncGroupFromWindow + SaveSettings", fillcolor="#c8e6c9", style=filled];
+        call_sites [label="Call sites (Tabs.cpp)\nÔÇó MainWindowTabSelectionChanging (after SaveCurrentWindowTab)\nÔÇó MainWindowTabClosed (after CloseTab)\nÔÇó AddTabToWindow (after InsertTab)\nÔÇó SetActiveTabGroup: sync only when name non-empty AND has file tabs", fillcolor="#bbdefb", style=filled];
+        lazy [label="Lazy session switch\nÔÇó ActivateTabGroupInWindow / OpenNewWindow: args.lazyLoad = true\n  for all-but-first file (first sync ÔåÆ selected tab shows immediately)\nÔÇó skip tabs already in destination group (preserves scroll)\nÔÇó skip already-open files on load\nÔÇó timing logf (GetTickCount) at close/load loop bounds", fillcolor="#e1bee7", style=filled];
+    }
+
+    // ===================== EDGES =====================
+    boot -> suppress;
+    boot -> empty_group;
+    suppress -> btn [style=dotted];
+
+    btn -> draw -> erase;
+    btn -> build [style=dotted];
+    build -> track -> leftclick;
+    track -> rightclick;
+    leftclick -> newsession_dialog [style=dotted, label="session item ÔåÆ new session"];
+    rightclick -> rename;
+    rightclick -> delete;
+    rightclick -> unsynced [style=dotted];
+
+    dialog -> capture;
+    capture -> hooks [style=dotted];
+    hooks -> call_sites;
+    call_sites -> lazy [style=dotted];
+    lazy -> boot [style=dotted, label="loop closes on next boot"];
+
+    // Legend
+    subgraph cluster_legend {
+        label="Legend";
+        color="#ccc";
+        done [label="Done (LOG s36-buÔåÆs36-co)", fillcolor="#c8e6c9", style=filled];
+        plan [label="Open / future", fillcolor="#fff9c4", style=filled];
+        tumatraN [label="[TUMATRA] fork-exclusive", fillcolor="#c8e6c9", style="rounded,filled"];
+    }
+}

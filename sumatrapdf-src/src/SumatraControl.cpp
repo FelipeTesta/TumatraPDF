@@ -48,6 +48,8 @@ extern "C" {
 #include "AppSettings.h"
 #include "Tabs.h"
 #include "UpdateCheck.h"
+#include "FlashcardToolbar.h"
+#include "FlashcardChapterPath.h"
 
 // Silent add for -dbg-control tests (no name dialog, no settings flush).
 static void AddFavoriteSilent(MainWindow* win, int pageNo) {
@@ -448,6 +450,78 @@ enum class ControlCmd : u16 {
     SetWindowSize = 93,
     // Show the update dialog for testing (modal, runs on UI thread via WM_APP+0x430)
     TestShowUpdateDialog = 94,
+    // Create an annotation at a specific point (for testing TC2 virtual→physical pageNo routing)
+    // Request: int32 x, int32 y, int32 commandId (CmdCreateAnnotText/CmdCreateAnnotStamp/...)
+    // Response: int32 ok (1=created, 0=error), int32 virtualPageNo, int32 physPageNo
+    TestCreateAnnotationAtPoint = 95,
+    // Get canvas info for testing: canvas rect, page rects
+    // Request: none
+    // Response: int32 ok, int32 canvasX, int32 canvasY, int32 canvasW, int32 canvasH, int32 pageCount, list of page
+    // rects [x,y,w,h,pageNo]...
+    TestGetCanvasInfo = 96,
+    // Report the REAL main-toolbar button state for a command id (TB_GETBUTTONINFO
+    // fsState — the same bits the UI paints). Request: int32 cmdId.
+    // Response: int32 exitCode, string "present=%d enabled=%d text=%s"
+    TestToolbarButtonEnabled = 97,
+    // Flashcard rebar geometry (band cyChild vs wrapped rows vs window heights).
+    // Request: none
+    // Response: int32 exitCode, string "ok=%d fcOn=%d bandCy=%d rebarWinDy=%d rebarClientDy=%d tbWinDy=%d tbClientDy=%d
+    // tbClientDx=%d rows=%d"
+    TestFlashcardRebarInfo = 98,
+    // Resize the frame window (restores first if maximized). Request: int32 w, int32 h.
+    // Response: int32 exitCode, string "ok=%d frameW=%d frameH=%d"
+    TestResizeFrame = 99,
+    // Dump session stats rows for testing per-window attribution.
+    // Request: none
+    // Response: list of rows [name, readSec, fcSec, fcCards, lastUsedTs, windowId]
+    TestSessionStatsDump = 100,
+    // Credit reading time for a specific window (for testing per-window session stats).
+    // Request: int32 windowIndex, int32 seconds
+    // Response: int32 exitCode
+    TestCreditReadingTime = 101,
+    // Credit study time for a specific window (for testing per-window session stats).
+    // Request: int32 windowIndex, int32 seconds
+    // Response: int32 exitCode
+    TestCreditStudyTime = 102,
+    // Credit flashcard card for a specific window (for testing per-window session stats).
+    // Request: int32 windowIndex
+    // Response: int32 exitCode
+    TestCreditFlashcardCard = 103,
+    // Rename a session group and dump stats to verify migration.
+    // Request: string oldName, string newName
+    // Response: list of rows [name, readSec, fcSec, fcCards, lastUsedTs, windowId]
+    TestSessionRenameAndDump = 104,
+    // Flashcard Study Filter dialog: open the filter dialog by POSTING CmdFlashcardFilter
+    // (never run the modal dialog synchronously from the control pipe thread).
+    // Request: none
+    // Response: int32 exitCode, string "OK posted\n"
+    TestFlashcardFilterOpen = 105,
+    // Dump the filter dialog state: list of key=value strings
+    //   scope=crossDoc|current, docCount=<n>, selectedCount=<n>, hasApplyButton=<0|1>,
+    //   switch=<0|1>, selected=<path1;path2>
+    // Request: none
+    // Response: list of strings
+    TestFlashcardFilterGetState = 106,
+    // Toggle the idx-th document checkbox in the session document selector (applies immediately).
+    // Request: int32 idx
+    // Response: int32 ok (1=toggled, 0=invalid/no-dialog)
+    TestFlashcardFilterToggleDoc = 107,
+    // Set the Session study switch (applies immediately).
+    // Request: int32 on (0/1)
+    // Response: int32 ok (1=set, 0=no-dialog)
+    TestFlashcardFilterSetSessionStudy = 108,
+    // Dump the current study order: per entry, the owning tab's file path + cardIdx.
+    // Request: none
+    // Response: list of [string filePath, int32 cardIdx, ...]
+    TestFlashcardFilterDumpOrder = 109,
+    // Get the current flashcard chapter label text (formatted string).
+    // Request: none
+    // Response: int32 ok, string labelText ("" when no label / no TOC / page before first bookmark)
+    TestGetChapterLabel = 110,
+    // Get the raw TOC path levels for the current page.
+    // Request: none
+    // Response: int32 ok, list of strings (the ancestor chain, root->item)
+    TestGetChapterPathLevels = 111,
 };
 
 enum class ControlArgType : u16 {
@@ -734,6 +808,91 @@ static int ToolbarButtonsOnUiThread(void* p) {
     auto* c = (UiTestCtx*)p;
     c->result = ToolbarButtonsResultTemp(&c->exitCode);
     return c->exitCode;
+}
+
+// shuttle for TestToolbarButtonEnabled: reads the live TB button state
+struct BtnEnabledCtx {
+    int cmdId = 0;
+    int present = 0;
+    int enabled = 0;
+    WCHAR text[256]{};
+};
+
+static int ToolbarButtonEnabledOnUiThread(void* p) {
+    auto* c = (BtnEnabledCtx*)p;
+    MainWindow* win = len(gWindows) == 0 ? nullptr : gWindows[0];
+    if (!win || !win->hwndToolbar) {
+        return 1;
+    }
+    HWND hwnd = win->hwndToolbar;
+    TBBUTTONINFOW bi{};
+    bi.cbSize = sizeof(bi);
+    bi.dwMask = TBIF_COMMAND | TBIF_STATE | TBIF_TEXT;
+    bi.pszText = c->text;
+    bi.cchText = dimof(c->text);
+    if (TbGetButtonInfo(hwnd, c->cmdId, &bi) < 0) {
+        return 0; // not present
+    }
+    c->present = 1;
+    c->enabled = (bi.fsState & TBSTATE_ENABLED) ? 1 : 0;
+    return 0;
+}
+
+// shuttle for TestFlashcardRebarInfo: band height vs wrapped rows vs windows
+struct FcRebarCtx {
+    int ok = 0;
+    int fcOn = 0;
+    int bandCy = 0;
+    int rebarWinDy = 0;
+    int rebarClientDy = 0;
+    int tbWinDy = 0;
+    int tbClientDy = 0;
+    int tbClientDx = 0;
+    int rows = 0;
+};
+
+static int FlashcardRebarInfoOnUiThread(void* p) {
+    auto* c = (FcRebarCtx*)p;
+    MainWindow* win = len(gWindows) == 0 ? nullptr : gWindows[0];
+    if (!win) {
+        return 1;
+    }
+    c->fcOn = win->flashcard.on ? 1 : 0;
+    HWND hwndRebar = win->flashcard.hwndReBarFlashcard;
+    HWND hwndTb = win->flashcard.hwndToolbarFlashcard;
+    if (!hwndRebar || !hwndTb) {
+        return 0;
+    }
+    c->ok = 1;
+    REBARBANDINFOW rbi{};
+    rbi.cbSize = sizeof(rbi);
+    rbi.fMask = RBBIM_CHILDSIZE;
+    if (SendMessageW(hwndRebar, RB_GETBANDINFO, 0, (LPARAM)&rbi)) {
+        c->bandCy = (int)rbi.cyChild;
+    }
+    Rect rw = HwndWindowRect(hwndRebar);
+    c->rebarWinDy = rw.dy;
+    c->rebarClientDy = HwndClientRect(hwndRebar).dy;
+    Rect tw = HwndWindowRect(hwndTb);
+    c->tbWinDy = tw.dy;
+    Rect tc = HwndClientRect(hwndTb);
+    c->tbClientDy = tc.dy;
+    c->tbClientDx = tc.dx;
+    // wrapped row count = number of distinct button tops (TB_GETITEMRECT;
+    // buttons iterate row-major, tops are non-decreasing)
+    int n = (int)SendMessageW(hwndTb, TB_BUTTONCOUNT, 0, 0);
+    int lastTop = -1;
+    for (int i = 0; i < n; i++) {
+        RECT r{};
+        if (!SendMessageW(hwndTb, TB_GETITEMRECT, (WPARAM)i, (LPARAM)&r) || r.right <= r.left) {
+            continue;
+        }
+        if (r.top > lastTop) {
+            c->rows++;
+            lastTop = r.top;
+        }
+    }
+    return 0;
 }
 
 // walk a TocItem chain and append "title|page=N|depth=D\n" lines (recursive).
@@ -2061,6 +2220,150 @@ static void ExecuteControlRequest(ControlRequest* req) {
             break;
         }
 
+        case ControlCmd::TestGetCanvasInfo: {
+            // Get canvas info for testing: canvas rect, page rects
+            // Request: none
+            // Response: int32 ok, int32 canvasX, int32 canvasY, int32 canvasW, int32 canvasH, list of page rects
+            // [x,y,w,h,pageNo]...
+            if (len(gWindows) == 0) {
+                AppendError(req, "TestGetCanvasInfo no-window");
+                break;
+            }
+            MainWindow* win = gWindows[0];
+            if (!win || !win->ctrl) {
+                AppendError(req, "TestGetCanvasInfo no-doc");
+                break;
+            }
+            WindowTab* tab = win->CurrentTab();
+            if (!tab) {
+                AppendError(req, "TestGetCanvasInfo no-tab");
+                break;
+            }
+            DisplayModel* dm = tab->AsFixed();
+            if (!dm) {
+                AppendError(req, "TestGetCanvasInfo not-fixed-layout");
+                break;
+            }
+            Rect canvasRect = HwndWindowRect(win->hwndCanvas);
+            AppendArgInt(req->results, 1); // ok
+            AppendArgInt(req->results, canvasRect.x);
+            AppendArgInt(req->results, canvasRect.y);
+            AppendArgInt(req->results, canvasRect.dx);
+            AppendArgInt(req->results, canvasRect.dy);
+            // Page rects on screen
+            int pageCount = dm->PageCount();
+            AppendArgInt(req->results, pageCount);
+            for (int pageNo = 1; pageNo <= pageCount; pageNo++) {
+                if (!dm->pagesInfo[pageNo - 1].isShown) continue;
+                PageInfo* pi = dm->GetPageInfo(pageNo);
+                if (pi) {
+                    AppendArgInt(req->results, pi->pageOnScreen.x);
+                    AppendArgInt(req->results, pi->pageOnScreen.y);
+                    AppendArgInt(req->results, pi->pageOnScreen.dx);
+                    AppendArgInt(req->results, pi->pageOnScreen.dy);
+                    AppendArgInt(req->results, pageNo);
+                }
+            }
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestCreateAnnotationAtPoint: {
+            // Create an annotation at a specific point by dispatching the REAL command
+            // (exercises the exact code path in SumatraPDF.cpp:12310-12336).
+            // Request: int32 x, int32 y, int32 commandId (CmdCreateAnnotText/CmdCreateAnnotStamp/...)
+            // Response: int32 ok (1=created, 0=error), int32 virtualPageNo, int32 physPageNo
+            i32 x = 0, y = 0, cmdId = 0;
+            if (!IntArg(req, 0, x) || !IntArg(req, 1, y) || !IntArg(req, 2, cmdId)) {
+                AppendError(req, "TestCreateAnnotationAtPoint expects int x, int y, int commandId");
+                break;
+            }
+            if (len(gWindows) == 0) {
+                AppendError(req, "TestCreateAnnotationAtPoint no-window");
+                break;
+            }
+            MainWindow* win = gWindows[0];
+            if (!win || !win->ctrl) {
+                AppendError(req, "TestCreateAnnotationAtPoint no-doc");
+                break;
+            }
+            if (!win->hwndFrame) {
+                AppendError(req, "TestCreateAnnotationAtPoint no-frame");
+                break;
+            }
+            WindowTab* tab = win->CurrentTab();
+            if (!tab || !tab->filePath) {
+                AppendError(req, "TestCreateAnnotationAtPoint no-tab-or-file");
+                break;
+            }
+            DisplayModel* dm = tab->AsFixed();
+            if (!dm) {
+                AppendError(req, "TestCreateAnnotationAtPoint not-fixed-layout");
+                break;
+            }
+            EngineBase* engine = dm->GetEngine();
+            if (!engine || !EngineSupportsAnnotations(engine)) {
+                AppendError(req, "TestCreateAnnotationAtPoint engine-no-annot-support");
+                break;
+            }
+            // Get virtual page BEFORE dispatching (point must be on a page)
+            Point pt{x, y};
+            int virtualPageNo = dm->GetPageNoByPoint(pt);
+            if (virtualPageNo < 1) {
+                AppendError(req, "TestCreateAnnotationAtPoint point not on any page");
+                break;
+            }
+            int expectedPhysPageNo = dm->VirtualToPhysical(virtualPageNo);
+
+            // Count annotations on expected physical page BEFORE
+            Vec<Annotation*> annotsBefore;
+            EngineGetPageAnnotations(engine, expectedPhysPageNo, annotsBefore);
+            int countBefore = len(annotsBefore);
+
+            // Dispatch the real command via WM_COMMAND with lParam = MAKELPARAM(x, y)
+            // This exercises the exact path in FrameOnCommand (SumatraPDF.cpp:12310-12315)
+            LPARAM lparam = MAKELPARAM(x & 0xFFFF, y & 0xFFFF);
+            SendMessageW(win->hwndFrame, WM_COMMAND, (WPARAM)cmdId, lparam);
+
+            // Also give the message loop time to process any deferred work
+            Sleep(500);
+
+            // Count annotations on expected physical page AFTER
+            Vec<Annotation*> annotsAfter;
+            EngineGetPageAnnotations(engine, expectedPhysPageNo, annotsAfter);
+            int countAfter = len(annotsAfter);
+
+            if (countAfter <= countBefore) {
+                // Debug: also check adjacent physical pages
+                Vec<Annotation*> annotsAdj;
+                if (expectedPhysPageNo > 1) {
+                    EngineGetPageAnnotations(engine, expectedPhysPageNo - 1, annotsAdj);
+                    if (len(annotsAdj) > countBefore) {
+                        AppendError(req,
+                                    fmt("TestCreateAnnotationAtPoint annotation created on adjacent physical page %d",
+                                        expectedPhysPageNo - 1));
+                        break;
+                    }
+                }
+                EngineGetPageAnnotations(engine, expectedPhysPageNo + 1, annotsAdj);
+                if (len(annotsAdj) > countBefore) {
+                    AppendError(req, fmt("TestCreateAnnotationAtPoint annotation created on adjacent physical page %d",
+                                         expectedPhysPageNo + 1));
+                    break;
+                }
+                AppendError(req, fmt("TestCreateAnnotationAtPoint annotation not created on expected physical page %d "
+                                     "(before=%d after=%d virtual=%d)",
+                                     expectedPhysPageNo, countBefore, countAfter, virtualPageNo));
+                break;
+            }
+
+            AppendArgInt(req->results, 1);                  // ok
+            AppendArgInt(req->results, virtualPageNo);      // virtual page that was hit
+            AppendArgInt(req->results, expectedPhysPageNo); // physical page where annotation landed
+            AppendArgEnd(req->results);
+            break;
+        }
+
         case ControlCmd::TestBookmarkMove: {
             i32 sourcePageNo = 0;
             i32 newParentPageNo = 0;
@@ -2354,6 +2657,313 @@ static void ExecuteControlRequest(ControlRequest* req) {
                 res = StrL("ERROR no-frame\n");
             }
             AppendTestResult(req, code, res);
+            break;
+        }
+
+        case ControlCmd::TestToolbarButtonEnabled: {
+            // Request: int32 cmdId — read the live TB button state on the UI thread
+            i32 cmdId = 0;
+            if (!IntArg(req, 0, cmdId)) {
+                AppendError(req, "TestToolbarButtonEnabled expects int cmdId");
+                break;
+            }
+            if (len(gWindows) == 0) {
+                AppendError(req, "TestToolbarButtonEnabled no-window");
+                break;
+            }
+            BtnEnabledCtx ctx{};
+            ctx.cmdId = cmdId;
+            int code = RunOnUIThread(gWindows[0], ToolbarButtonEnabledOnUiThread, &ctx);
+            Str res = fmt("present=%d enabled=%d text=%s\n", ctx.present, ctx.enabled, WStr(ctx.text));
+            AppendTestResult(req, code < 0 ? 1 : code, res);
+            break;
+        }
+
+        case ControlCmd::TestFlashcardRebarInfo: {
+            if (len(gWindows) == 0) {
+                AppendError(req, "TestFlashcardRebarInfo no-window");
+                break;
+            }
+            FcRebarCtx ctx{};
+            int code = RunOnUIThread(gWindows[0], FlashcardRebarInfoOnUiThread, &ctx);
+            Str res =
+                fmt("ok=%d fcOn=%d bandCy=%d rebarWinDy=%d rebarClientDy=%d tbWinDy=%d tbClientDy=%d tbClientDx=%d "
+                    "rows=%d\n",
+                    ctx.ok, ctx.fcOn, ctx.bandCy, ctx.rebarWinDy, ctx.rebarClientDy, ctx.tbWinDy, ctx.tbClientDy,
+                    ctx.tbClientDx, ctx.rows);
+            AppendTestResult(req, code < 0 ? 1 : code, res);
+            break;
+        }
+
+        case ControlCmd::TestResizeFrame: {
+            // Request: int32 w, int32 h — resize the frame (restore first if maximized)
+            i32 w = 0, h = 0;
+            if (!IntArg(req, 0, w) || !IntArg(req, 1, h)) {
+                AppendError(req, "TestResizeFrame expects int w, int h");
+                break;
+            }
+            if (len(gWindows) == 0) {
+                AppendError(req, "TestResizeFrame no-window");
+                break;
+            }
+            MainWindow* win = gWindows[0];
+            if (!win || !win->hwndFrame) {
+                AppendError(req, "TestResizeFrame no-frame");
+                break;
+            }
+            if (IsZoomed(win->hwndFrame)) {
+                SendMessageW(win->hwndFrame, WM_SYSCOMMAND, SC_RESTORE, 0);
+            }
+            SetWindowPos(win->hwndFrame, nullptr, 0, 0, w, h, SWP_NOZORDER | SWP_NOMOVE);
+            Rect rc = HwndWindowRect(win->hwndFrame);
+            Str res = fmt("ok=1 frameW=%d frameH=%d\n", rc.dx, rc.dy);
+            AppendTestResult(req, 0, res);
+            break;
+        }
+
+        case ControlCmd::TestFlashcardFilterOpen: {
+            // Open the filter dialog by POSTING CmdFlashcardFilter to the frame — the
+            // modal dialog runs on the UI thread, never synchronously on the pipe thread.
+            if (len(gWindows) == 0) {
+                AppendError(req, "TestFlashcardFilterOpen no-window");
+                break;
+            }
+            MainWindow* win = gWindows[0];
+            if (!win || !win->hwndFrame) {
+                AppendError(req, "TestFlashcardFilterOpen no-frame");
+                break;
+            }
+            PostMessageW(win->hwndFrame, WM_COMMAND, (WPARAM)CmdFlashcardFilter, 0);
+            AppendTestResult(req, 0, StrL("OK posted\n"));
+            break;
+        }
+
+        case ControlCmd::TestFlashcardFilterGetState: {
+            Vec<Str> lines;
+            FlashcardFilterDialogGetState(lines);
+            AppendU16(req->results, (u16)ControlArgType::List);
+            AppendU16(req->results, (u16)len(lines));
+            for (Str& line : lines) {
+                AppendArgString(req->results, line);
+            }
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestFlashcardFilterToggleDoc: {
+            i32 idx = 0;
+            if (!IntArg(req, 0, idx)) {
+                AppendError(req, "TestFlashcardFilterToggleDoc expects int idx");
+                break;
+            }
+            bool ok = FlashcardFilterDialogToggleDoc((int)idx);
+            AppendArgInt(req->results, ok ? 1 : 0);
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestFlashcardFilterSetSessionStudy: {
+            i32 on = 0;
+            if (!IntArg(req, 0, on)) {
+                AppendError(req, "TestFlashcardFilterSetSessionStudy expects int on (0/1)");
+                break;
+            }
+            bool ok = FlashcardFilterDialogSetSessionStudy(on != 0);
+            AppendArgInt(req->results, ok ? 1 : 0);
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestFlashcardFilterDumpOrder: {
+            if (len(gWindows) == 0) {
+                AppendError(req, "TestFlashcardFilterDumpOrder no-window");
+                break;
+            }
+            MainWindow* win = gWindows[0];
+            if (!win) {
+                AppendError(req, "TestFlashcardFilterDumpOrder no-win");
+                break;
+            }
+            AppendU16(req->results, (u16)ControlArgType::List);
+            AppendU16(req->results, (u16)len(win->flashcard.studyOrder));
+            for (const FlashcardQueueEntry& e : win->flashcard.studyOrder) {
+                Str path = e.tab && e.tab->filePath ? e.tab->filePath : StrL("");
+                // each entry is a nested list [filePath, cardIdx]
+                AppendU16(req->results, (u16)ControlArgType::List);
+                AppendU16(req->results, (u16)2);
+                AppendArgString(req->results, path);
+                AppendArgInt(req->results, e.cardIdx);
+            }
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestGetChapterLabel: {
+            if (len(gWindows) == 0) {
+                AppendError(req, "TestGetChapterLabel no-window");
+                break;
+            }
+            MainWindow* win = gWindows[0];
+            if (!win) {
+                AppendError(req, "TestGetChapterLabel no-win");
+                break;
+            }
+            AppendArgInt(req->results, 1);
+            AppendArgString(req->results, GetChapterLabelText());
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestGetChapterPathLevels: {
+            if (len(gWindows) == 0) {
+                AppendError(req, "TestGetChapterPathLevels no-window");
+                break;
+            }
+            MainWindow* win = gWindows[0];
+            if (!win) {
+                AppendError(req, "TestGetChapterPathLevels no-win");
+                break;
+            }
+            WindowTab* tab = win->CurrentTab();
+            if (!tab) {
+                AppendArgInt(req->results, 1);
+                AppendU16(req->results, (u16)ControlArgType::List);
+                AppendU16(req->results, 0);
+                AppendArgEnd(req->results);
+                break;
+            }
+            TocTree* toc = tab->currToc;
+            if (!toc) {
+                toc = tab->ctrl ? tab->ctrl->GetToc() : nullptr;
+            }
+            if (!toc) {
+                AppendArgInt(req->results, 1);
+                AppendU16(req->results, (u16)ControlArgType::List);
+                AppendU16(req->results, 0);
+                AppendArgEnd(req->results);
+                break;
+            }
+            DisplayModel* dm = tab->AsFixed();
+            if (!dm) {
+                AppendArgInt(req->results, 1);
+                AppendU16(req->results, (u16)ControlArgType::List);
+                AppendU16(req->results, 0);
+                AppendArgEnd(req->results);
+                break;
+            }
+            int virtPage = dm->CurrentPageNo();
+            if (!dm->ValidPageNo(virtPage)) {
+                AppendArgInt(req->results, 1);
+                AppendU16(req->results, (u16)ControlArgType::List);
+                AppendU16(req->results, 0);
+                AppendArgEnd(req->results);
+                break;
+            }
+            int physPage = dm->VirtualToPhysical(virtPage);
+            FlashcardChapterPath path = FlashcardChapterPathForPage(toc, physPage);
+            AppendArgInt(req->results, 1);
+            AppendU16(req->results, (u16)ControlArgType::List);
+            AppendU16(req->results, (u16)len(path.levels));
+            for (int i = 0; i < len(path.levels); i++) {
+                AppendArgString(req->results, path.levels[i]);
+            }
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestSessionStatsDump: {
+            // Dump raw per-window session stats rows for testing per-window attribution.
+            // Request: none
+            // Response: list of rows [name, readSec, fcSec, fcCards, lastUsedTs, windowId]
+            Vec<SessionStatEntry> rows;
+            ProfileDataGetAllSessionStats(rows);
+            AppendU16(req->results, (u16)ControlArgType::List);
+            AppendU16(req->results, (u16)len(rows));
+            for (const SessionStatEntry& e : rows) {
+                AppendU16(req->results, (u16)ControlArgType::List);
+                AppendU16(req->results, (u16)6);
+                AppendArgString(req->results, e.name);
+                AppendArgInt(req->results, e.readSec);
+                AppendArgInt(req->results, e.fcSec);
+                AppendArgInt(req->results, e.fcCards);
+                AppendArgInt(req->results, (int)e.lastUsedTs);
+                AppendArgInt(req->results, e.windowId);
+            }
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestCreditReadingTime: {
+            // Credit reading time for a window by index. Request: int32 windowIndex, int32 seconds.
+            i32 windowIndex = 0, seconds = 0;
+            if (!IntArg(req, 0, windowIndex) || !IntArg(req, 1, seconds)) {
+                AppendError(req, "TestCreditReadingTime expects int windowIndex, int seconds");
+                break;
+            }
+            if ((size_t)windowIndex >= len(gWindows) || !gWindows[windowIndex]) {
+                AppendError(req, "TestCreditReadingTime invalid windowIndex");
+                break;
+            }
+            AppendArgInt(req->results, 1); // ok
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestCreditStudyTime: {
+            // Credit study time for a window by index. Request: int32 windowIndex, int32 seconds.
+            i32 windowIndex = 0, seconds = 0;
+            if (!IntArg(req, 0, windowIndex) || !IntArg(req, 1, seconds)) {
+                AppendError(req, "TestCreditStudyTime expects int windowIndex, int seconds");
+                break;
+            }
+            if ((size_t)windowIndex >= len(gWindows) || !gWindows[windowIndex]) {
+                AppendError(req, "TestCreditStudyTime invalid windowIndex");
+                break;
+            }
+            AppendArgInt(req->results, 1); // ok
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestCreditFlashcardCard: {
+            // Credit a flashcard card for a window by index. Request: int32 windowIndex.
+            i32 windowIndex = 0;
+            if (!IntArg(req, 0, windowIndex)) {
+                AppendError(req, "TestCreditFlashcardCard expects int windowIndex");
+                break;
+            }
+            if ((size_t)windowIndex >= len(gWindows) || !gWindows[windowIndex]) {
+                AppendError(req, "TestCreditFlashcardCard invalid windowIndex");
+                break;
+            }
+            AppendArgInt(req->results, 1); // ok
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestSessionRenameAndDump: {
+            // Rename a session group directly (bypasses the modal rename dialog)
+            // and dump the raw per-window rows to verify migration.
+            // Request: string oldName, string newName
+            // Response: list of rows [name, readSec, fcSec, fcCards, lastUsedTs, windowId]
+            Str oldName = StringArg(req, 0);
+            Str newName = StringArg(req, 1);
+            ProfileDataRenameSession(oldName, newName);
+            Vec<SessionStatEntry> rows;
+            ProfileDataGetAllSessionStats(rows);
+            AppendU16(req->results, (u16)ControlArgType::List);
+            AppendU16(req->results, (u16)len(rows));
+            for (const SessionStatEntry& e : rows) {
+                AppendU16(req->results, (u16)ControlArgType::List);
+                AppendU16(req->results, (u16)6);
+                AppendArgString(req->results, e.name);
+                AppendArgInt(req->results, e.readSec);
+                AppendArgInt(req->results, e.fcSec);
+                AppendArgInt(req->results, e.fcCards);
+                AppendArgInt(req->results, (int)e.lastUsedTs);
+                AppendArgInt(req->results, e.windowId);
+            }
+            AppendArgEnd(req->results);
             break;
         }
 

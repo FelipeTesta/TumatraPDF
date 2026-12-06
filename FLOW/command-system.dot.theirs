@@ -1,0 +1,153 @@
+﻿// dot-sync: verified=2026-12-06 refs=9178b8acdbf3
+digraph CommandSystem {
+    rankdir=TB;
+    node [shape=box, style=rounded, fontname="Consolas", fontsize=9];
+    edge [fontname="Consolas", fontsize=8];
+    compound=true;
+
+    // ===================== CODEGEN =====================
+    subgraph cluster_codegen {
+        label="Command Code Generation";
+        color="#ff9800";
+        style=filled;
+        fillcolor="#fff3e0";
+
+        gen_commands_ts [label="cmd/gen-commands.ts\nÔÇó Enum values in order\nÔÇó Add before CmdNone\nÔÇó Doc in docs/md/Commands.md", fillcolor="#c8e6c9", style=filled]
+        gen_code_ts [label="bun cmd/gen-code.ts\nÔåÆ Commands.h (generated)\nÔåÆ Commands.cpp (generated)\nÔÇó @gen-start commands\nÔÇó Raw enum { CmdX, CmdY, CmdNone }\nÔÇó NO include guard!", fillcolor="#bbdefb", style=filled]
+        gen_flags_ts [label="cmd/gen-flags.ts\nÔÇó Command-line flags\nÔÇó ÔåÆ Flags.cpp (generated)\nÔÇó @gen-start virt-keys-num", fillcolor="#bbdefb", style=filled]
+        warn_no_hand_edit [label="ÔÜá NEVER hand-edit Commands.h/.cpp\nEdit gen-commands.ts + regenerate", fillcolor="#ffcdd2", style=filled, shape=note];
+
+        gen_commands_ts -> gen_code_ts -> warn_no_hand_edit;
+        gen_flags_ts -> gen_code_ts [style=dotted];
+    }
+
+    // ===================== COMMAND ENUM =====================
+    subgraph cluster_enum {
+        label="Command Enum (Commands.h)";
+        color="#4285f4";
+        style=filled;
+        fillcolor="#e3f2fd";
+
+        enum_vals [label="enum CommandId : u16 {\n  CmdOpenFile = 1,\n  CmdSaveAs,\n  CmdPrint,\n  ...\n  CmdAutoScrollToggle,  [TUMATRA]\n  CmdAutoScrollSpeedUp, [TUMATRA]\n  CmdAutoScrollSpeedDown,[TUMATRA]\n  CmdContrastToggle,    [TUMATRA]\n  CmdContrastUp,        [TUMATRA]\n  CmdContrastDown,      [TUMATRA]\n  CmdViewportCropV2Toggle,[TUMATRA]\n  CmdMarginTrimToggle,  [TUMATRA]\n  CmdTrimConfig,        [TUMATRA]\n  CmdArchToolsToggle,   [TUMATRA]\n  CmdArchScale,         [TUMATRA]\n  CmdArchMeasure,       [TUMATRA]\n  CmdArchMeasureRadius, [TUMATRA]\n  CmdArchRefLine,       [TUMATRA]\n  CmdArchClear,         [TUMATRA]\n  CmdArchResetScale,    [TUMATRA]\n  CmdFlashcardToggle,   [TUMATRA]\n  CmdFlashcardAdd,      [TUMATRA]\n  CmdFlashcardReveal,   [TUMATRA]\n  CmdFlashcardRate1..4, [TUMATRA]\n  CmdFlashcardNext,     [TUMATRA]\n  CmdFlashcardBack,     [TUMATRA]\n  CmdFlashcardOrder,    [TUMATRA]\n  CmdFlashcardFilter,   [TUMATRA]\n  CmdFlashcardLista,    [TUMATRA]\n  CmdFlashcardImport,   [TUMATRA]\n  CmdFlashcardSession,  [TUMATRA]\n  CmdFlashcardConfig,   [TUMATRA]\n  CmdEditToolsToggle,   [TUMATRA]\n  CmdEditAddText,       [TUMATRA]\n  CmdEditAddImage,      [TUMATRA]\n  CmdEditCrop,          [TUMATRA]\n  CmdEditApply,         [TUMATRA]\n  CmdToggleFilePicker,  [TUMATRA]\n  ...\n  CmdNone = 0xFFFF\n};", fillcolor="#bbdefb", style=filled, fontsize=8];
+    }
+
+    // ===================== DISPATCH =====================
+    subgraph cluster_dispatch {
+        label="Command Dispatch";
+        color="#e91e63";
+        style=filled;
+        fillcolor="#fce4ec";
+
+        frame_on_cmd [label="FrameOnCommand(hwnd, msg, wp, lp)\nSumatraPDF.cpp+\nÔÇó wp = command ID\nÔÇó Routes to HandleCmd*\nÔÇó Special: accelerator keys\nÔÇó Returns 0 if handled", fillcolor="#c8e6c9", style=filled]
+        handle_cmd [label="HandleCmdXxx(win)\nCommands_*.cpp\nÔÇó Thin handlers\nÔÇó Call core logic\nÔÇó Post RelayoutFrame if UI changes\nÔÇó Log: logf(\"[tag] CmdXxx\")", fillcolor="#bbdefb", style=filled]
+        accel_table [label="Accelerators.cpp\nÔÇó FVIRTKEY + key mappings\nÔÇó LoadAccelerators()\nÔÇó TranslateAccelerator in msg loop\nÔÇó Upstream defaults intact\nÔÇó TumatraPDF: F7/F8/F9, Ctrl+Shift+C", fillcolor="#bbdefb", style=filled]
+        ctrl_callback [label="ControllerCallbackHandler (SumatraPDF.cpp)\nÔÇó TocChanged / OnAutoScrollBottom\nÔÇó OnAutoScrollProgress / RenderThumbnail\nÔÇó RequestRendering / RequestPredictiveRendering\nÔÇó CleanUp / FocusFrame / SaveDownload\nÔÇó UpdateScrollbars / ZoomChanged / PageNoChanged\nImplemented by MainWindow", fillcolor="#e3f2fd", style=filled]
+    }
+
+    // ===================== AVAILABILITY =====================
+    subgraph cluster_avail {
+        label="Command Availability (CommandAvailability.cpp)";
+        color="#9c27b0";
+        style=filled;
+        fillcolor="#f3e5f5";
+
+        cmd_visibility [label="CommandVisibility enum\nÔÇó Show / Disable / Hide\nÔÇó Per surface: Menu / Palette / Toolbar", fillcolor="#bbdefb", style=filled]
+        avail_logic [label="IsCommandAvailable(cmd, surface, win)\nÔÇó Context-aware:\n  ÔÇô Markdown? Disable PDF-only\n  ÔÇô No doc? Disable save/print\n  ÔÇô Selection? Enable copy\n  ÔÇô TC2 active? Adjust crop cmds\nÔÇó Returns CommandVisibility", fillcolor="#c8e6c9", style=filled]
+        menu_enabler [label="MenuEnabler.cpp\nÔÇó WM_INITMENUPOPUP\nÔÇó Calls IsCommandAvailable\nÔÇó EnableMenuItem / CheckMenuItem\nÔÇó Checked state for toggles", fillcolor="#bbdefb", style=filled]
+        toolbar_state [label="ToolbarUpdateStateForWindow()\nToolbar.cpp\nÔÇó SetToolbarButtonCheckedState()\nÔÇó TB_SETSTATE for BTNS_CHECK\nÔÇó Called on RelayoutFrame", fillcolor="#bbdefb", style=filled]
+        command_surface [label="CommandSurface enum\nÔÇó Menu / Palette / Toolbar / ContextMenu\nUsed by IsCommandAvailable\nContextMenu for right-click image items", fillcolor="#fff9c4", style=filled]
+    }
+
+    // ===================== HANDLERS BY FEATURE =====================
+    subgraph cluster_handlers {
+        label="Handler Files (Commands_*.cpp) ÔÇö Serena Detail";
+        color="#4caf50";
+        style=filled;
+        fillcolor="#e8f5e9";
+
+        cmd_file [label="Commands_File.cpp\nÔÇó HandleCmdOpenFile / HandleCmdOpenFileWithOSFilePicker\nÔÇó HandleCmdToggleFilePicker / HandleCmdShowInFolder\nÔÇó HandleCmdOpenPrev/NextFileInFolder\nÔÇó HandleCmdNavigateFilesInFolder\nÔÇó HandleCmdRenameFile / HandleCmdDeleteFile\nÔÇó HandleCmdDeleteFileAndOpenNext\nÔÇó HandleCmdSaveAs / HandleCmdPrint\nÔÇó HandleCmdCopyFilePath / HandleCmdClearHistory\nÔÇó HandleCmdRemoveDeletedFilesFromHistory\nÔÇó HandleCmdDeleteCachedFiles\nÔÇó HandleCmdReopenLastClosedFile\nÔÇó HandleCmdShowLog / HandleCmdScreenshot\nÔÇó HandleCmdExit / HandleCmdReloadDocument\nÔÇó HandleCmdCreateShortcutToFile", fillcolor="#bbdefb", style=filled]
+        cmd_view [label="Commands_View.cpp\nÔÇó Zoom: FitWidth/FitPage/In/Out/Actual\nÔÇó Rotate L/R\nÔÇó DisplayMode: Continuous/Single/Facing\nÔÇó Presentation: F5/F11/F12/L\nÔÇó HandleCmdZoom / HandleCmdRotate\nÔÇó HandleCmdDisplayMode / HandleCmdPresentation", fillcolor="#bbdefb", style=filled]
+        cmd_nav [label="Commands_Nav.cpp\nÔÇó PagePrev/Next/First/Last\nÔÇó GoToPage (FocusPageNoEdit)\nÔÇó Back/Forward (nav history)\nÔÇó AddUniquePageNo (static)\nÔÇó HandleCmdGoToPage / HandleCmdBack/Forward", fillcolor="#bbdefb", style=filled]
+        cmd_edit [label="Commands_Edit.cpp\nÔÇó EditToolsToggle ÔåÆ EditToolbarCreate\nÔÇó AddText / AddImage / Crop / Apply\nÔÇó Selection handlers\nÔÇó EditNotify / EditArmPlaceImage\nÔÇó EditToolsPlacePendingImage\nÔÇó EditToolsImageMouseDown/Move/End\nÔÇó EditGetPreviewBmp / EditSaveArgbBitmapAsPng\nÔÇó EditApplyImageEdits / HandleCmdEditImageCrop\nÔÇó EditToolsSelectImageFromMenu / EditSyncTab", fillcolor="#c8e6c9", style=filled]
+        cmd_arch [label="Commands_ArchTools.cpp\nÔÇó ArchToolsToggle ÔåÆ CreateToolbar2\nÔÇó Scale/Measure/MeasureRadius/RefLine\nÔÇó Clear / ResetScale / CleanAll\nÔÇó ArchVector math (ArchVector.cpp)\nÔÇó HandleCmdArchScale / HandleCmdArchMeasure\nÔÇó HandleCmdArchMeasureRadius / HandleCmdArchRefLine\nÔÇó HandleCmdArchClear / HandleCmdArchResetScale\nÔÇó HandleCmdArchCleanAll", fillcolor="#c8e6c9", style=filled]
+        cmd_flash [label="Commands_Flashcard.cpp\nÔÇó Toggle/Add/Reveal/Rate/Next/Back\nÔÇó Order/Filter/Lista/Import/Session/Config\nÔÇó FlashcardToolbarCreate\nÔÇó FlashcardEnsureTabCards / FindTabIndex\nÔÇó CollectTabCards / BuildFilteredStudyOrder\nÔÇó FlashcardPrefetchRenderUpcoming\nÔÇó FlashcardNavigateToEntry\nÔÇó FlashcardApplyStudyOrder\nÔÇó HandleFlashcardRate / FlashcardStopSession\nÔÇó FlashcardOnTabChanged / HandleCommandFlashcard\nÔÇó FlashcardStudyTimerStart/Stop/Tick\nÔÇó FlashcardTimerUIOverlayProc / RegisterFlashcardTimerUIOverlayClass\nÔÇó FlashcardShowTimerDoneOverlay / RegisterFlashcardTimerDoneOverlayClass", fillcolor="#c8e6c9", style=filled]
+        cmd_scroll [label="AutoScroll.cpp\nÔÇó AutoScrollToggle/SpeedUp/SpeedDown\nÔÇó AutoScrollContinuousTick (timer)\nÔÇó ETA calculation\nÔÇó AutoScrollPxPerSec / SnapSpeedMultiplier\nÔÇó RecalcAutoScrollEtaPdf / RecalcAutoScrollEtaWebview\nÔÇó SetWebviewAutoScroll / AutoScrollToggle\nÔÇó AutoScrollPauseForFocus / ResumeFromFocus\nÔÇó AutoScrollPauseForTrimConfig / ResumeFromTrimConfig\nÔÇó AutoScrollSpeedAdjust / TimerDoneOverlayProc\nÔÇó RegisterTimerDoneOverlayClass / ShowTimerDoneOverlay\nÔÇó StartAutoScrollAtCursor / AutoScrollMiddleClickTick", fillcolor="#c8e6c9", style=filled]
+        cmd_contrast [label="SumatraPDF.cpp\nÔÇó ContrastToggle/Up/Down (┬▒10%)\nÔÇó CreateContrastOverlay\nÔÇó Per-doc persist\nÔÇó CreateContrastOverlay / RestoreContrastOverlay\nÔÇó UpdateDocumentColors()\nÔÇó MarkdownContrastJs() (single source)", fillcolor="#c8e6c9", style=filled]
+        cmd_crop [label="Commands_Crop.cpp\nÔÇó ViewportCropV2Toggle\nÔÇó QuickToggleViewportCropV2 (Shift-hold)\nÔÇó VirtualToPhysical routing\nÔÇó ApplyViewportCropV2 / RestoreViewportAfterV2Toggle\nÔÇó RemapNavHistoryForV2 / PhysicalToVirtualForRect\nÔÇó DisplayModel::ColumnOffsetXForPage", fillcolor="#c8e6c9", style=filled]
+        cmd_trim [label="SumatraPDF.cpp\nÔÇó MarginTrimToggle / TrimConfig\nÔÇó TrimConfigDialog singleton (gTrimConfigWnd)\nÔÇó Cache invalidation: FreeForDisplayModel()\nÔÇó TrimConfigDialogSyncEdits / OnEditTopChanged\nÔÇó OnEditBottomChanged / OnEditColGapChanged\nÔÇó OnReset / OnSave / OnCancel", fillcolor="#c8e6c9", style=filled]
+        cmd_readaloud [label="ReadAloud.cpp\nÔÇó ReadAloudInTab / ReadAloudFromViewportTopInTab\nÔÇó ReadAloudSelectionInTab / ReadAloudStartFromCursor\nÔÇó ReadAloudContinueInTab / ReadAloudStopRememberPos\nÔÇó ReadAloudPlaybackPauseOrResume / SpeedLabelTemp\nÔÇó ClosestSpeedIdx / SetSpeed / PlaybackCycleSpeed\nÔÇó PlaybackStop / ShowTtsVoiceMenu / BuildReadAloudVoiceMenuItems\nÔÇó RebuildReadAloudMenu / HandleReadAloudMenuSelection\nÔÇó TtsLangIdToLocaleNameTemp", fillcolor="#e3f2fd", style=filled]
+    }
+
+    // ===================== PALETTE / SEARCH =====================
+    subgraph cluster_palette {
+        label="Command Palette";
+        color="#ff9800";
+        style=filled;
+        fillcolor="#fff3e0";
+
+        palette [label="CommandPalette.cpp\nÔÇó Ctrl+Shift+P / F1\nÔÇó Fuzzy search all commands\nÔÇó Shows availability\nÔÇó StartLoadDocument for recent files\nÔÇó Execute ÔåÆ FrameOnCommand", fillcolor="#c8e6c9", style=filled]
+    }
+
+    // ===================== DEBUG CONTROL =====================
+    subgraph cluster_debug {
+        label="Debug Control (-dbg-control pipe)";
+        color="#795548";
+        style=filled;
+        fillcolor="#efebe9";
+
+        dbg_control [label="cmd/control.ts\nÔÇó 44 Test* commands\nÔÇó Ping / Quit\nÔÇó TestSearch / TestToc\nÔÇó TestToolbarButtons\nÔÇó TestAIChat\nÔÇó Preferred over GUI automation", fillcolor="#bbdefb", style=filled]
+    }
+
+    // ===================== EDGES =====================
+    gen_code_ts -> enum_vals;
+    enum_vals -> frame_on_cmd;
+    frame_on_cmd -> handle_cmd;
+    handle_cmd -> cmd_file;
+    handle_cmd -> cmd_view;
+    handle_cmd -> cmd_nav;
+    handle_cmd -> cmd_edit;
+    handle_cmd -> cmd_arch;
+    handle_cmd -> cmd_flash;
+    handle_cmd -> cmd_scroll;
+    handle_cmd -> cmd_contrast;
+    handle_cmd -> cmd_crop;
+    handle_cmd -> cmd_trim;
+    handle_cmd -> cmd_readaloud;
+
+    accel_table -> frame_on_cmd [style=dashed, label="WM_COMMAND"];
+    palette -> frame_on_cmd [style=dashed, label="Execute"];
+
+    handle_cmd -> avail_logic [style=dotted, label="checks"];
+    avail_logic -> menu_enabler;
+    avail_logic -> toolbar_state;
+
+    frame_on_cmd -> dbg_control [style=dotted, label="Test* cmds"];
+
+    // Controller callback integration
+    frame_on_cmd -> ctrl_callback [style=dotted, label="implements"];
+    cmd_scroll -> ctrl_callback [style=dotted, label="OnAutoScrollBottom/Progress"];
+    cmd_flash -> ctrl_callback [style=dotted, label="RequestRendering"];
+    cmd_crop -> ctrl_callback [style=dotted, label="ZoomChanged/PageNoChanged"];
+
+    // Cross-refs
+    cmd_arch -> dm_virtual [style=dotted, label="VirtualToPhysical"];
+    cmd_crop -> dm_virtual [style=dotted];
+    cmd_trim -> cache [style=dotted, label="FreeForDisplayModel"];
+    cmd_scroll -> render [style=dotted, label="blit"];
+    cmd_flash -> annot [style=dotted, label="MuPDF highlight"];
+    cmd_readaloud -> cvt_screen [style=dotted, label="CvtToScreen for word rects"];
+
+    // Legend
+    subgraph cluster_legend {
+        label="Legend";
+        color="#ccc";
+        gen [label="Generated", fillcolor="#fff3e0", style=filled];
+        enum_n [label="Enum", fillcolor="#e3f2fd", style=filled];
+        dispatch [label="Dispatch", fillcolor="#fce4ec", style=filled];
+        avail [label="Availability", fillcolor="#f3e5f5", style=filled];
+        handlers [label="Handlers", fillcolor="#e8f5e9", style=filled];
+        palette_n [label="Palette", fillcolor="#fff3e0", style=filled];
+        debug [label="Debug", fillcolor="#efebe9", style=filled];
+        callback [label="ControllerCallbackHandler", fillcolor="#e3f2fd", style=filled];
+    }
+}

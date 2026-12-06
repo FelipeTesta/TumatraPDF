@@ -1,4 +1,5 @@
-// dot-sync: verified=2026-11-25 refs=0a20954d78ff
+// dot-sync: verified=2026-12-06 refs=a2b8376a2d96
+﻿// dot-sync: verified=2026-12-06 refs=484a6b622002
 digraph AutoScroll {
     rankdir=TB;
     node [shape=box, style=rounded];

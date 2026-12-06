@@ -1,0 +1,144 @@
+﻿// dot-sync: verified=2026-12-06 refs=5a8f8b357d24
+digraph PerformanceTooling {
+    rankdir=TB;
+    node [shape=box, style=rounded, fontname="Consolas", fontsize=9];
+    edge [fontname="Consolas", fontsize=8];
+    compound=true;
+
+    // ===================== BUILD TIME PROFILING =====================
+    subgraph cluster_build_perf {
+        label="Build Time Profiling";
+        color="#4285f4";
+        style=filled;
+        fillcolor="#e3f2fd";
+
+        build_times [label="cmd/build-times.ts\nÔÇó Parses CL.command.1.tlog\nÔÇó Re-runs each TU with /Bt+\nÔÇó Ranks slowest TUs\nÔÇó Output: out/build-times.txt\nÔÇó s36-v baseline: 36s / 238 TUs", fillcolor="#c8e6c9", style=filled]
+        slow_tus [label="Slowest TUs\nÔÇó RenderCache.cpp (~2.14s)\nÔÇó EngineMupdf.cpp (~1.8s)\nÔÇó SumatraPDF.cpp (~1.5s)\nÔÇó PCH effective (base/Base.h first)", fillcolor="#bbdefb", style=filled]
+        pch [label="Precompiled Headers\nÔÇó base/Base.h = PCH\nÔÇó Must be FIRST include\nÔÇó Wrong order = 300+ cascade errors\nÔÇó Delete stale .pch on premake regen", fillcolor="#e1bee7", style=filled]
+        incremental [label="Incremental Build\nÔÇó Edit ÔåÆ build ÔåÆ test ~10s\nÔÇó MSBuild /t:TumatraPDF /m\nÔÇó bun cmd/build-test.ts (quick)\nÔÇó Full release: 15-20min", fillcolor="#fff9c4", style=filled]
+    }
+
+    // ===================== STATIC ANALYSIS =====================
+    subgraph cluster_static {
+        label="Static Analysis (CI + Local)";
+        color="#e91e63";
+        style=filled;
+        fillcolor="#fce4ec";
+
+        clang_tidy [label="cmd/clang-tidy.ts\nÔÇó run-clang-tidy.py\nÔÇó Checks: modernize, performance,\n  readability, bugprone\nÔÇó Output: out/lint/\nÔÇó Local: bun cmd/clang-tidy.ts", fillcolor="#c8e6c9", style=filled]
+        cppcheck [label="cmd/cppcheck.ts\nÔÇó cppcheck --enable=all\nÔÇó Suppressions: missingInclude\nÔÇó Output: out/lint/\nÔÇó Local: bun cmd/cppcheck.ts", fillcolor="#bbdefb", style=filled]
+        msvc_analyze [label="MSVC /analyze (cmd/analyze.ts)\nÔÇó /analyze flag on all TUs\nÔÇó Output: out/analyze/\n  msvc-analyze.log\n  warnings-summary.txt\nÔÇó Weekly CI: static-analysis.yml", fillcolor="#bbdefb", style=filled]
+        codeql [label="CodeQL (GitHub Actions)\nÔÇó .github/workflows/codeql.yml\nÔÇó cpp language\nÔÇó Push/PR/Weekly\nÔÇó Security advisories\nÔÇó Never fails (advisory only)", fillcolor="#e1bee7", style=filled]
+    }
+
+    // ===================== RUNTIME PROFILING =====================
+    subgraph cluster_runtime {
+        label="Runtime Profiling";
+        color="#ff9800";
+        style=filled;
+        fillcolor="#fff3e0";
+
+        perf_etw [label="ETW / WPR / xperf\nÔÇó NOT DebugView\nÔÇó CPU sampling + stack walks\nÔÇó GPU/Render pipeline\nÔÇó UI thread responsiveness\nÔÇó File: .etl ÔåÆ WPA", fillcolor="#c8e6c9", style=filled]
+        debugview [label="DebugView (DbgViewCli)\nÔÇó Sysinternals DbgViewCli\nÔÇó OutputDebugString capture\nÔÇó Tags: [fc] [arch] [autoscroll] [md] [webview] [d6]\nÔÇó Filter by PID/process\nÔÇó Boot-time logging", fillcolor="#bbdefb", style=filled]
+        log_analysis [label="SumatraLog Analysis\nÔÇó %LOCALAPPDATA%\\SumatraPDF\\<hash>\\sumatra-log.txt\nÔÇó Rotation >5MB\nÔÇó PowerShell Select-String patterns\nÔÇó Relayout / toggle / ETA logs", fillcolor="#bbdefb", style=filled]
+        frame_time [label="Frame Time Measurement\nÔÇó Autoscroll: 60fps target\nÔÇó Cached render ~1ms\nÔÇó Non-cached ~23ms\nÔÇó WM_TIMER coalescing trap\nÔÇó DCP plugin: rtk tool", fillcolor="#e1bee7", style=filled]
+    }
+
+    // ===================== MEMORY PROFILING =====================
+    subgraph cluster_memory {
+        label="Memory Profiling";
+        color="#9c27b0";
+        style=filled;
+        fillcolor="#f3e5f5";
+
+        heap [label="Heap Analysis\nÔÇó WinDbg: !heap -s\nÔÇó gRenderCache tile count\nÔÇó Engine fz_context store\nÔÇó VirtualAlloc tracking\nÔÇó Leak: iteration growth", fillcolor="#c8e6c9", style=filled]
+        asan_runtime [label="ASan Runtime (BROKEN)\nÔÇó build-asan.ts references SumatraPDF.sln\nÔÇó Would detect: UAF, buffer overflow\nÔÇó Fix: update to TumatraPDF.sln\nÔÇó /DEPENDENTLOADFLAG:0xA00 in premake", fillcolor="#ffcdd2", style=filled, shape=note];
+        vmmap [label="VMMap (Sysinternals)\nÔÇó Private bytes / Working set\nÔÇó Heap fragmentation\nÔÇó Image (DLL) load addresses\nÔÇó RenderCache bitmap allocations", fillcolor="#bbdefb", style=filled]
+    }
+
+    // ===================== TEST INFRASTRUCTURE =====================
+    subgraph cluster_test_infra {
+        label="Test Infrastructure (tests/)";
+        color="#795548";
+        style=filled;
+        fillcolor="#efebe9";
+
+        unit_tests [label="Unit Tests\nÔÇó bun cmd/run-unit-tests.ts -dbg\nÔÇó base/test_util work\nÔÇó Tests: Str, Vec, Arena, Crypto\nÔÇó Targeted only - NEVER full suite", fillcolor="#c8e6c9", style=filled]
+        issue_tests [label="Issue Repro Tests\nÔÇó tests/issue-<n>.ts\nÔÇó Export async testit()\nÔÇó THROWS on failure\nÔÇó Standalone runner\nÔÇó Good test fails when fix reverted", fillcolor="#bbdefb", style=filled]
+        ad_hoc_tests [label="Ad-hoc Tests\nÔÇó tests/ad-hoc-<name>.ts\nÔÇó Register in before-release.ts\nÔÇó Manual run: bun tests/ad-hoc-<name>.ts\nÔÇó Scratch: tests/tmp/ (gitignored)", fillcolor="#bbdefb", style=filled]
+        win_auto [label="Win32 Automation\nÔÇó tests/win-automation.ts\nÔÇó PostMessage cross-process\nÔÇó captureWindowToPng (occluded)\nÔÇó Preferred: -dbg-control pipe", fillcolor="#e1bee7", style=filled]
+        dbg_pipe [label="-dbg-control Pipe\nÔÇó cmd/control.ts\nÔÇó 44 Test* commands\nÔÇó Ping/Quit/TestSearch/TestToc\nÔÇó TestToolbarButtons/TestAIChat\nÔÇó No GUI automation flakiness", fillcolor="#c8e6c9", style=filled]
+    }
+
+    // ===================== BENCHMARKING =====================
+    subgraph cluster_bench {
+        label="Benchmarking";
+        color="#607d8b";
+        style=filled;
+        fillcolor="#eceff1";
+
+        bench_flag [label="-bench Flag\nÔÇó Built-in microbenchmarks\nÔÇó Render throughput\nÔÇó Search speed\nÔÇó Startup time\nÔÇó Output: stdout + log", fillcolor="#c8e6c9", style=filled]
+        tier_bench [label="Model Benchmarking\nÔÇó tier_toggle benchmark-run\nÔÇó Arena ELO / avg_ms / vision\nÔÇó OpenRouter free models\nÔÇó NVIDIA Nemotron 3 Ultra: 1425 ELO\nÔÇó Updates: tier_toggle benchmark-update", fillcolor="#bbdefb", style=filled]
+        compare [label="Before/After Compare\nÔÇó git stash ÔåÆ bench ÔåÆ pop ÔåÆ bench\nÔÇó Metrics: time, memory, FPS\nÔÇó Cache hit rate (RenderCache)\nÔÇó RelayoutFrame frequency", fillcolor="#e1bee7", style=filled]
+    }
+
+    // ===================== DEBUG TOOLS =====================
+    subgraph cluster_debug_tools {
+        label="Debug Tools";
+        color="#f44336";
+        style=filled;
+        fillcolor="#ffebee";
+
+        windbg [label="WinDbg / WinDbgX\nÔÇó windbgx -Q -o -g out/dbg64/TumatraPDF.exe\nÔÇó .symfix; .reload\nÔÇó !analyze -v on crash\nÔÇó bp on ReportIf / TerminateProcess", fillcolor="#c8e6c9", style=filled]
+        gflags [label="GFlags\nÔÇó Page heap: gflags /p /enable TumatraPDF.exe /full\nÔÇó Stack traces on alloc/free\nÔÇó Detects: double-free, corruption", fillcolor="#bbdefb", style=filled]
+        procmon [label="Process Monitor\nÔÇó File/Registry/Network/Process\nÔÇó Filter: TumatraPDF.exe\nÔÇó Debug: settings load/save\nÔÇó DDE/COPYDATA tracing", fillcolor="#bbdefb", style=filled]
+        renderdoc [label="RenderDoc\nÔÇó GPU capture (if D3D/Vulkan)\nÔÇó Not primary (GDI+ only)\nÔÇó Useful for WebView2 debugging", fillcolor="#fff9c4", style=filled]
+    }
+
+    // ===================== EDGES =====================
+    build_times -> slow_tus;
+    build_times -> pch;
+    build_times -> incremental;
+
+    clang_tidy -> msvc_analyze [style=dotted];
+    cppcheck -> msvc_analyze [style=dotted];
+    msvc_analyze -> codeql [style=dotted];
+
+    perf_etw -> frame_time [style=dotted];
+    debugview -> log_analysis;
+    log_analysis -> frame_time [style=dotted];
+
+    heap -> asan_runtime [style=dashed];
+    heap -> vmmap;
+
+    unit_tests -> issue_tests [style=dotted];
+    issue_tests -> ad_hoc_tests;
+    ad_hoc_tests -> win_auto;
+    win_auto -> dbg_pipe [style=dashed, label="preferred over"];
+
+    bench_flag -> compare;
+    tier_bench -> compare [style=dotted];
+
+    windbg -> gflags [style=dotted];
+    gflags -> procmon [style=dotted];
+
+    // Cross-refs
+    build_times -> render_cache [style=dotted, label="RenderCache.cpp slowest"];
+    frame_time -> autoscroll [style=dotted, label="see autoscroll.dot"];
+    log_analysis -> toolbar_logs [style=dotted, label="see toolbar-debug-log-analysis.dot"];
+    heap -> resource_mgmt [style=dotted, label="see resource-management.dot"];
+
+    // Legend
+    subgraph cluster_legend {
+        label="Legend";
+        color="#ccc";
+        build [label="Build Perf", fillcolor="#e3f2fd", style=filled];
+        static [label="Static Analysis", fillcolor="#fce4ec", style=filled];
+        runtime [label="Runtime Profiling", fillcolor="#fff3e0", style=filled];
+        memory [label="Memory", fillcolor="#f3e5f5", style=filled];
+        test [label="Test Infra", fillcolor="#efebe9", style=filled];
+        bench [label="Benchmarking", fillcolor="#eceff1", style=filled];
+        debug [label="Debug Tools", fillcolor="#ffebee", style=filled];
+        broken [label="ÔÜá Broken", fillcolor="#ffcdd2", style="filled,shape=note"];
+    }
+}

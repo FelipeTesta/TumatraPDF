@@ -1,0 +1,148 @@
+﻿// dot-sync: verified=2026-12-06 refs=2c86eb0753a4
+digraph TabWindowManagement {
+    rankdir=TB;
+    node [shape=box, style=rounded, fontname="Consolas", fontsize=9];
+    edge [fontname="Consolas", fontsize=8];
+    compound=true;
+
+    // ===================== MAIN WINDOW =====================
+    subgraph cluster_mainwin {
+        label="MainWindow (MainWindow.h/cpp)";
+        color="#4285f4";
+        style=filled;
+        fillcolor="#e3f2fd";
+
+        win_struct [label="MainWindow struct\nÔÇó hwndFrame / hwndToolbar / hwndReBar\nÔÇó Vec<WindowTab*> tabs\nÔÇó int activeTabIdx\nÔÇó ArchToolsState archTools\nÔÇó FlashcardState flashcard\nÔÇó EditToolsState editTools\nÔÇó showHomeOverlay\nÔÇó uiState (layout cache)", fillcolor="#c8e6c9", style=filled]
+        create_win [label="CreateAndShowMainWindow()\nSumatraStartup.cpp\nÔÇó CreateWindowEx(FrameWndProc)\nÔÇó CreateToolbar()\nÔÇó LoadSettings()\nÔÇó RestoreTabsFromHistory()", fillcolor="#bbdefb", style=filled]
+        multi_win [label="Multiple MainWindows\nÔÇó gWindows (Vec<MainWindow*>)\nÔÇó Each has own tabs vector\nÔÇó Cross-window: favorites, tab groups\nÔÇó Flashcard session: opens NEW window", fillcolor="#bbdefb", style=filled]
+    }
+
+    // ===================== WINDOW TAB =====================
+    subgraph cluster_wintab {
+        label="WindowTab (WindowTab.h/cpp)";
+        color="#e91e63";
+        style=filled;
+        fillcolor="#fce4ec";
+
+        tab_struct [label="WindowTab struct\nÔÇó MainWindow* win\nÔÇó EngineBase* ctrl\nÔÇó DisplayModel* displayModel\nÔÇó FileState* fileState\nÔÇó FlashcardTabState flashcard\nÔÇó SelectionState selection\nÔÇó ReadAloudState readAloud\nÔÇó int tabGroupId", fillcolor="#c8e6c9", style=filled]
+        flashcard_tab [label="FlashcardTabState (per-tab)\nÔÇó Vec<Flashcard> cards\nÔÇó FlashcardStudyDoc* studyDoc\nÔÇó Str filterExpr\nÔÇó bool filterEnabled\nÔÇó bool cardsLoaded (lazy)", fillcolor="#fff9c4", style=filled]
+    }
+
+    // ===================== TABS CONTROL (VIRTWND) =====================
+    subgraph cluster_tabsctrl {
+        label="TabsCtrl (TabsCtrl.cpp) ÔÇö VirtWnd Tree";
+        color="#ff9800";
+        style=filled;
+        fillcolor="#fff3e0";
+
+        virtwnd [label="VirtWnd Tree Root\nTabsCtrl.cpp\nÔÇó hwndTabCtrl (SysTabControl32)\nÔÇó VirtWnd children = tab buttons\nÔÇó Paint: active underline 3px (L224-225)\nÔÇó Hit-test: TabCtrl_HitTest()", fillcolor="#c8e6c9", style=filled]
+        home_tab [label="Home Tab (pinned idx 0)\nTabs.cpp\nÔÇó Always exists when tabs enabled\nÔÇó nTabs ÔëÑ 2 with 1 doc\nÔÇó ToggleFavoritesTab() shows it", fillcolor="#e1bee7", style=filled]
+        tab_close [label="Close Tab Interactions\nÔÇó Alt+Click: L719-723 (closes tab)\nÔÇó Middle-click: L775-779 (closes/autoscroll)\nÔÇó Ctrl+Shift+T: reopen closed\nÔÇó Freeze mechanism REMOVED (2026-08-24)", fillcolor="#bbdefb", style=filled]
+        tab_layout [label="LayoutTabs()\nÔÇó dx = min(DpiScale(TabWidth), (clientW-5)/nTabs)\nÔÇó Recalc on RelayoutFrame\nÔÇó Scroll buttons if overflow", fillcolor="#bbdefb", style=filled]
+    }
+
+    // ===================== TAB GROUPS =====================
+    subgraph cluster_tabgroups {
+        label="Tab Groups (TabGroupsManage.cpp)";
+        color="#9c27b0";
+        style=filled;
+        fillcolor="#f3e5f5";
+
+        groups [label="Tab Groups\nÔÇó Vec<TabGroup> per window\nÔÇó Group = {name, Vec<tabIdx>}\nÔÇó Menu: Favorites ÔåÆ Tab Groups submenu (L558)\nÔÇó Save/Restore: TabGroupsSave/Load", fillcolor="#bbdefb", style=filled]
+        group_ops [label="Operations\nÔÇó CreateGroupFromSelection()\nÔÇó AddTabToGroup / RemoveTabFromGroup\nÔÇó MoveGroupTabs()\nÔÇó DeleteGroup()\nÔÇó Persist in FileState.tabGroupId", fillcolor="#c8e6c9", style=filled]
+    }
+
+    // ===================== TAB LIFECYCLE =====================
+    subgraph cluster_lifecycle {
+        label="Tab Lifecycle";
+        color="#4caf50";
+        style=filled;
+        fillcolor="#e8f5e9";
+
+        add_tab [label="AddTabToWindow(win, tab)\nTabs.cpp\nÔÇó push_back to win->tabs\nÔÇó TabsCtrl insert item\nÔÇó LoadModelIntoTab() if ctrl\nÔÇó RelayoutFrame()", fillcolor="#c8e6c9", style=filled]
+        select_tab [label="TabsSelect(win, idx)\nTabs.cpp\nÔÇó win->activeTabIdx = idx\nÔÇó TabCtrl_SetCurSel\nÔÇó LoadModelIntoTab() if lazy\nÔÇó UpdateUI (toolbar page text)\nÔÇó FlashcardOnTabChanged hook", fillcolor="#c8e6c9", style=filled]
+        close_tab [label="CloseTab(win, idx)\nTabs.cpp\nÔÇó Save FileState to history\nÔÇó Destroy DisplayModel + Engine\nÔÇó gRenderCache->FreeForDisplayModel()\nÔÇó TabsCtrl delete item\nÔÇó Select adjacent tab\nÔÇó RelayoutFrame()", fillcolor="#c8e6c9", style=filled]
+        reopen_tab [label="ReopenLastClosedFile()\nTabs.cpp\nÔÇó gFileHistory.RecentlyClosed*\nÔÇó LoadDocument() with saved state\nÔÇó Ctrl+Shift+T reopens whole window\ngClosedGroupSizes tracks groups", fillcolor="#e1bee7", style=filled]
+    }
+
+    // ===================== RELAYOUT =====================
+    subgraph cluster_relayout {
+        label="RelayoutFrame ÔÇö Tab/Toolbar Coordination";
+        color="#795548";
+        style=filled;
+        fillcolor="#efebe9";
+
+        relayout [label="RelayoutFrame(win, updateToolbars, sidebarDx)\nSumatraPDF.cpp\nÔÇó Main toolbar band height\nÔÇó Secondary toolbars (arch/fc/edit) Y stack\nÔÇó Sidebar (AI chat / Flashcard Lista) width\nÔÇó Canvas gets remaining rect\nÔÇó Updates TabCtrl position", fillcolor="#c8e6c9", style=filled]
+        tab_pos [label="TabCtrl Position\nÔÇó Below main toolbar\nÔÇó Above secondary toolbars\nÔÇó Height = TabCtrl_GetItemRect()\nÔÇó RelayoutFrame updates on toolbar show/hide", fillcolor="#bbdefb", style=filled]
+    }
+
+    // ===================== STARTUP RESTORE =====================
+    subgraph cluster_startup {
+        label="Startup Session Restore";
+        color="#607d8b";
+        style=filled;
+        fillcolor="#eceff1";
+
+        restore [label="RestoreTabsFromHistory()\nSumatraStartup.cpp\nÔÇó gFileHistory.RecentlyOpened\nÔÇó LoadDocument for each\nÔÇó lazyLoad = gGlobalPrefs->lazyLoading\nÔÇó RestoreMissingTabOnStartup()\nÔÇó TabGroupsLoad()", fillcolor="#c8e6c9", style=filled]
+        lazy_load [label="Lazy Loading\nSumatraStartup.cpp\nÔÇó Tab created, Engine NOT loaded\nÔÇó ReloadDocument on first select\nÔÇó gGlobalPrefs->lazyLoading flag", fillcolor="#bbdefb", style=filled]
+    }
+
+    // ===================== FLASHCARD PER-TAB =====================
+    subgraph cluster_fc_tab {
+        label="Flashcard Per-Tab State (s22 foundation)";
+        color="#1565c0";
+        style=filled;
+        fillcolor="#e3f2fd";
+
+        fc_tab_state [label="WindowTab::flashcard\n= FlashcardTabState{\n  cards, studyDoc,\n  filterExpr, filterEnabled,\n  cardsLoaded (lazy)\n}\nFlashcardOnTabChanged hook\nin LoadModelIntoTab", fillcolor="#c8e6c9", style=filled]
+        fc_cross_tab [label="Cross-tab isolation\nÔÇó Mask bleed FIXED (s22)\nÔÇó Each tab own cards/studyDoc\nÔÇó Global session = sum over tabs\nÔÇó Toolbar counter: scope-aware", fillcolor="#bbdefb", style=filled]
+    }
+
+    // ===================== EDGES =====================
+    create_win -> win_struct;
+    win_struct -> multi_win [style=dotted];
+    win_struct -> virtwnd;
+    win_struct -> tabs [style=dotted];
+
+    virtwnd -> home_tab;
+    virtwnd -> tab_close;
+    virtwnd -> tab_layout;
+    virtwnd -> tab_pos;
+
+    win_struct -> add_tab;
+    win_struct -> select_tab;
+    win_struct -> close_tab;
+    win_struct -> reopen_tab;
+
+    add_tab -> tab_struct;
+    select_tab -> flashcard_tab [style=dotted, label="FlashcardOnTabChanged"];
+    close_tab -> reopen_tab [style=dashed];
+
+    relayout -> tab_pos;
+    relayout -> virtwnd [style=dotted];
+
+    restore -> add_tab;
+    restore -> groups [style=dotted];
+    lazy_load -> select_tab [style=dotted];
+
+    fc_tab_state -> fc_cross_tab;
+
+    // Cross-refs to other systems
+    tab_struct -> dm [style=dotted, label="DisplayModel"];
+    tab_struct -> ctrl [style=dotted, label="EngineBase"];
+    close_tab -> cache [style=dotted, label="FreeForDisplayModel"];
+
+    // Legend
+    subgraph cluster_legend {
+        label="Legend";
+        color="#ccc";
+        win [label="MainWindow", fillcolor="#e3f2fd", style=filled];
+        tab [label="WindowTab", fillcolor="#fce4ec", style=filled];
+        virt [label="VirtWnd/TabCtrl", fillcolor="#fff3e0", style=filled];
+        groups [label="Tab Groups", fillcolor="#f3e5f5", style=filled];
+        lifecycle [label="Lifecycle", fillcolor="#e8f5e9", style=filled];
+        relayout_n [label="Relayout", fillcolor="#efebe9", style=filled];
+        startup [label="Startup", fillcolor="#eceff1", style=filled];
+        fc [label="Flashcard per-tab", fillcolor="#e3f2fd", style=filled];
+    }
+}

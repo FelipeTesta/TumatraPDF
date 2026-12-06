@@ -1,4 +1,5 @@
-// dot-sync: verified=2026-11-25 refs=2cbbbdf8cc36
+// dot-sync: verified=2026-12-06 refs=6c200bc8f776
+﻿// dot-sync: verified=2026-12-06 refs=a2039b8aa941
 digraph AnnotationEditFlow {
     rankdir=TB;
     node [shape=box, style=rounded, fontname="Consolas", fontsize=9];

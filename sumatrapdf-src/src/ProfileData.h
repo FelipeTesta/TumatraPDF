@@ -57,12 +57,18 @@ struct SessionStatEntry {
     int fcSec = 0;
     int fcCards = 0;
     u32 lastUsedTs = 0; // unix seconds of the last recorded activity; 0 = unknown (old sidecar)
+    int windowId = 0;   // per-window-instance ID (0 = legacy single-window row)
 };
-void ProfileDataAddSessionReadingSec(Str group, int sec);
-void ProfileDataAddSessionStudySec(Str group, int sec);
-void ProfileDataAddSessionCard(Str group);
+void ProfileDataAddSessionReadingSec(Str group, int sec, int windowId);
+void ProfileDataAddSessionStudySec(Str group, int sec, int windowId);
+void ProfileDataAddSessionCard(Str group, int windowId);
 void ProfileDataGetSessionStats(Vec<SessionStatEntry>& out); // appends one entry per recorded session
 void ProfileDataRenameSession(Str oldName, Str newName);     // rename the key; no-op if old absent/new empty/old==new
+// Adopt a legacy session row (windowId=0) for 'group' by 'windowInstanceId'.
+// Returns true if a legacy row was found and adopted.
+bool ProfileDataAdoptLegacySessionRow(Str group, int windowInstanceId);
+// Get all session stats rows (including zero-value rows) for control-pipe dump.
+void ProfileDataGetAllSessionStats(Vec<SessionStatEntry>& out);
 // day getters merged across machines: this machine's live numbers come from
 // the owning stats module (ReadingStats* / FlashcardStats*), other machines'
 // numbers from the profile

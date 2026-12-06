@@ -25,6 +25,7 @@
 #include "Darkmodelib.h"
 
 #include "TabGroupsManage.h"
+#include "ProfileData.h"
 
 constexpr int kPadding = 8;
 
@@ -650,9 +651,36 @@ Str GetWindowActiveTabGroup(MainWindow* win) {
 // gGlobalPrefs->activeTabGroup (persistence mirror only)
 void SetWindowActiveTabGroup(MainWindow* win, const char* name) {
     if (!win) return;
-    str::ReplaceWithCopy(&win->activeTabGroup, Str(name ? name : ""));
+    Str newName = Str(name ? name : "");
+    Str oldName = win->activeTabGroup;
+    if (str::EqI(oldName, newName)) {
+        return; // no change
+    }
+    str::ReplaceWithCopy(&win->activeTabGroup, newName);
     // Mirror to global as "last active group" for persistence only. Do NOT use global for per-window decisions.
-    str::ReplaceWithCopy(&gGlobalPrefs->activeTabGroup, Str(name ? name : ""));
+    str::ReplaceWithCopy(&gGlobalPrefs->activeTabGroup, newName);
+
+    // Adoption rule for session stats (R2, R9):
+    // If the new group name is non-empty, check if there's a legacy row (windowId=0)
+    // for this group that is not already adopted by another live window.
+    // If so, adopt it by updating the row's windowId to this window's windowInstanceId.
+    if (newName.s && *newName.s) {
+        // Check if any OTHER live window has this group active.
+        bool otherWindowHasGroup = false;
+        for (MainWindow* w : gWindows) {
+            if (w != win) {
+                Str wGroup = GetWindowActiveTabGroup(w);
+                if (wGroup.s && str::EqI(wGroup, newName)) {
+                    otherWindowHasGroup = true;
+                    break;
+                }
+            }
+        }
+        if (!otherWindowHasGroup) {
+            // No other live window has this group; try to adopt legacy row (windowId=0)
+            ProfileDataAdoptLegacySessionRow(newName, win->windowInstanceId);
+        }
+    }
 }
 
 void ActivateTabGroupInWindow(MainWindow* win, const char* name) {

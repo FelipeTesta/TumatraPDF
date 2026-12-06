@@ -1,4 +1,5 @@
-// dot-sync: verified=2026-11-25 refs=41a6e103ea89
+// dot-sync: verified=2026-12-06 refs=764aa56a4aa2
+﻿// dot-sync: verified=2026-12-06 refs=c22555972a01
 digraph ToolbarSystem {
     rankdir=TB;
     fontname="Consolas";
@@ -103,8 +104,8 @@ digraph ToolbarSystem {
 
         DmlibStrip [label="dmlib::setWindowNotifyCustomDrawSubclass()\nTheme.cpp\nIntercepts NM_CUSTOMDRAW\nat window-proc level"];
         DmlibOwns [label="dmlib owns ITEMPREPAINT/\nITEMPOSTPAINT on rebar\nLOG s36-bb"];
-        DmlibHooks [label="Hooked Window Classes\n• #32770 (Dialog)\n• ReBarWindow32\n• ToolbarWindow32\n• Edit / Static / Button\n• SysTabControl32"];
-        DmlibColors [label="Theme colors API\n• ThemeControlBackgroundColor()\n• ThemeWindowTextColor()\n• ThemeHighlightColor()\nUsed by WndProcToolbar WM_CTLCOLOR"];
+        DmlibHooks [label="Hooked Window Classes\nÔÇó #32770 (Dialog)\nÔÇó ReBarWindow32\nÔÇó ToolbarWindow32\nÔÇó Edit / Static / Button\nÔÇó SysTabControl32"];
+        DmlibColors [label="Theme colors API\nÔÇó ThemeControlBackgroundColor()\nÔÇó ThemeWindowTextColor()\nÔÇó ThemeHighlightColor()\nUsed by WndProcToolbar WM_CTLCOLOR"];
     }
 
     // === MAIN TOOLBAR ===
@@ -116,7 +117,7 @@ digraph ToolbarSystem {
 
         MainCreate [label="CreateToolbar()\nToolbar.cpp\nMain toolbar"];
         MainRebar [label="hwndReBar (MainWindow)\nRB_INSERTBAND + RB_SETBKCOLOR"];
-        MainButtons [label="gToolbarButtons[]\nToolbar.cpp\nOpen·Print·PageInfo·PagePrev·PageNext\nReadAloud▾\nFitWidth·FitSingle·RotateL·RotateR\nZoomOut·ZoomIn·Find\nAutoscroll·Vel−·Vel+\nContrast·Invert·Crop·Trim·TrimConfig"];
+        MainButtons [label="gToolbarButtons[]\nToolbar.cpp\nOpen┬ÀPrint┬ÀPageInfo┬ÀPagePrev┬ÀPageNext\nReadAloudÔû¥\nFitWidth┬ÀFitSingle┬ÀRotateL┬ÀRotateR\nZoomOut┬ÀZoomIn┬ÀFind\nAutoscroll┬ÀVelÔêÆ┬ÀVel+\nContrast┬ÀInvert┬ÀCrop┬ÀTrim┬ÀTrimConfig"];
         MainUpdateState [label="ToolbarUpdateStateForWindow()\nToolbar.cpp+\nSetToolbarButtonCheckedState()"];
         MainRewrap [label="ToolbarRewrapAfterSizing()\nToolbar.cpp\nWM_SIZE timer 200ms debounce"];
         MainBandHeight [label="SetToolbarBandToRowHeight()\nToolbar.cpp\nCollapsed-child recovery"];
@@ -142,7 +143,7 @@ digraph ToolbarSystem {
         color=lightblue;
         fillcolor=aliceblue;
 
-        MainWin [label="MainWindow::archTools / editTools\nMainWindow.h\n• hwndReBar2 / hwndToolbar2\n• hwndReBarEdit / hwndToolbarEdit\n• hwndReBarFlashcard / hwndToolbarFlashcard\n• on / showHomeOverlay flags"];
+        MainWin [label="MainWindow::archTools / editTools\nMainWindow.h\nÔÇó hwndReBar2 / hwndToolbar2\nÔÇó hwndReBarEdit / hwndToolbarEdit\nÔÇó hwndReBarFlashcard / hwndToolbarFlashcard\nÔÇó on / showHomeOverlay flags"];
         Theme [label="ThemeControlBackgroundColor()\nThemeWindowTextColor()\nThemeHighlightColor()"];
         TBStyles [label="TBSTYLE_LIST | TBSTYLE_WRAPABLE |\nTBSTYLE_EX_MIXEDBUTTONs (our fix)\nTBSetExtendedStyle()"];
         Comctl [label="comctl32 ToolbarWindow32\nDraws button faces + labels"];
@@ -187,7 +188,7 @@ digraph ToolbarSystem {
     Note1 [label="ROOT CAUSE: dmlib intercepts NM_CUSTOMDRAW\nbefore subclass chain sees it\n(LOG s36-bb: only CDDS_POSTPAINT reaches ReBarWndProc)", shape=note, color=red];
     Note2 [label="FLASHCARD WORKS: FlashcardReBarSubclassProc\ninstalled after dmlib (LIFO -> first)\nhandles NM_CUSTOMDRAW directly\n+ TBSTYLE_EX_MIXEDBUTTONs", shape=note, color=green];
     Note3 [label="OUR FIX: Replicate flashcard pattern for Arch/Edit:\n1. TBSTYLE_EX_MIXEDBUTTONs on both toolbars\n2. Dedicated rebar subclass (ID 42) handling NM_CUSTOMDRAW\n3. Paint subclass on toolbar HWND for WM_PAINT bypass\n4. Removed conflicting ReBarWndProc (ID 0) from Arch rebar", shape=note, color=blue];
-    Note4 [label="CRITICAL ORDERING (Serena):\nSetWindowTheme MUST run BEFORE TbAddButtons\nToolbarApplyThemeToRebar() REMOVED s68 (zero callers; only a comment remains: Toolbar.cpp 'see ToolbarApplyThemeToRebar (deleted, s68)')\n(the ordering rule is enforced by ToolbarSetupSecondaryRebar)\n→ TB_GETITEMRECT=0 → ReportIf → exitCode=105 → Band paints BLANK (white toolbar)\nFix: ToolbarSetupSecondaryRebar + ToolbarSubclassSecondaryToolbar", shape=note, color=orange];
+    Note4 [label="CRITICAL ORDERING (Serena):\nSetWindowTheme MUST run BEFORE TbAddButtons\nToolbarApplyThemeToRebar() REMOVED s68 (zero callers; only a comment remains: Toolbar.cpp 'see ToolbarApplyThemeToRebar (deleted, s68)')\n(the ordering rule is enforced by ToolbarSetupSecondaryRebar)\nÔåÆ TB_GETITEMRECT=0 ÔåÆ ReportIf ÔåÆ exitCode=105 ÔåÆ Band paints BLANK (white toolbar)\nFix: ToolbarSetupSecondaryRebar + ToolbarSubclassSecondaryToolbar", shape=note, color=orange];
 
     Note1 -> ArchCreate [style=dashed];
     Note1 -> EditCreate [style=dashed];
@@ -205,7 +206,7 @@ digraph ToolbarSystem {
     NoteLazyWidth -> MainButtons [style=dashed];
 
     // === PER-TOOLBAR PACK STATE (D10 fix) ===
-    PackState [label="Per-Toolbar Pack State (D10 fix)\nsToolbarPackStates[4]\nIndex 0=Main, 1=Arch, 2=FC, 3=Edit\nToolbarPackStateIndex(hwnd) → idx\nlastBuiltDx / lastPackedAvailDx\nToolbarRewrapAfterSizing uses this", fillcolor="#fff9c4", style=filled];
+    PackState [label="Per-Toolbar Pack State (D10 fix)\nsToolbarPackStates[4]\nIndex 0=Main, 1=Arch, 2=FC, 3=Edit\nToolbarPackStateIndex(hwnd) ÔåÆ idx\nlastBuiltDx / lastPackedAvailDx\nToolbarRewrapAfterSizing uses this", fillcolor="#fff9c4", style=filled];
     PackState -> MainRewrap [style=dotted];
     PackState -> ArchRebarSubclass [style=dotted];
     PackState -> FcRebarSubclass [style=dotted];

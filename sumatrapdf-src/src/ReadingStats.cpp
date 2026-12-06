@@ -230,7 +230,7 @@ void ReadingStatsAddSeconds(MainWindow* win, float sec) {
     {
         Str group = GetWindowActiveTabGroup(win);
         if (group.s && *group.s) {
-            ProfileDataAddSessionReadingSec(group, whole);
+            ProfileDataAddSessionReadingSec(group, whole, win->windowInstanceId);
         }
     }
 

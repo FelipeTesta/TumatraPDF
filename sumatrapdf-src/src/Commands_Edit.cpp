@@ -271,13 +271,14 @@ bool EditToolsPlacePendingImage(MainWindow* win, int x, int y) {
     PointF ptOnPage = dm->CvtFromScreen(pt, pageNo);
     Pixmap* image = win->editTools.pendingImage;
     win->editTools.pendingImage = nullptr;
+    int physPageNo = dm->VirtualToPhysical(pageNo);
     logf("[edit] placing clipboard image %dx%d fmt=%d stride=%d xres=%d on page %d at (%.1f, %.1f)\n", image->width,
-         image->height, (int)image->format, (int)image->stride, (int)image->xres, pageNo, ptOnPage.x, ptOnPage.y);
+         image->height, (int)image->format, (int)image->stride, (int)image->xres, physPageNo, ptOnPage.x, ptOnPage.y);
     AnnotCreateArgs args{AnnotationType::Stamp};
     args.stampImage = image;
     EngineMupdf* emDebug = AsEngineMupdf(engine);
     fz_set_error_callback(emDebug->Ctx(), EditMupdfErrorCb, nullptr);
-    Annotation* annot = EngineMupdfCreateAnnotation(engine, pageNo, ptOnPage, &args);
+    Annotation* annot = EngineMupdfCreateAnnotation(engine, physPageNo, ptOnPage, &args);
     fz_set_error_callback(emDebug->Ctx(), nullptr, nullptr);
     // EngineMupdfCreateAnnotation wraps (not copies) the pixmap data, so the
     // Pixmap wrapper must be freed on our side like the upstream caller does

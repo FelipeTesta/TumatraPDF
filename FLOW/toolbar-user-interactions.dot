@@ -1,4 +1,5 @@
-// dot-sync: verified=2026-11-25 refs=7559347f2e40
+// dot-sync: verified=2026-12-06 refs=60d2f1f72080
+﻿// dot-sync: verified=2026-12-06 refs=e3fcca563116
 digraph ToolbarUserInteractions {
     rankdir=TB;
     node [shape=box, style=rounded, fontname="Consolas", fontsize=10];
@@ -13,7 +14,7 @@ digraph ToolbarUserInteractions {
         color="#4caf50";
         
         u1_click [label="User clicks Arch Tools button\n(CmdArchToolsToggle)", fillcolor="#c8e6c9", style=filled];
-        u1_cmd [label="FrameOnCommand →\nHandleCmdArchToolsToggle(win)\nCommands_ArchTools.cpp", fillcolor="#bbdefb", style=filled];
+        u1_cmd [label="FrameOnCommand ÔåÆ\nHandleCmdArchToolsToggle(win)\nCommands_ArchTools.cpp", fillcolor="#bbdefb", style=filled];
         u1_check [label="if (!gGlobalPrefs->archToolsEnabled) return;\nif (IsCurrentDocMarkdown) return;", fillcolor="#fff9c4", style=filled];
         u1_toggle_on [label="win->archTools.on = true", fillcolor="#c8e6c9", style=filled];
         u1_create [label="if (!win->archTools.hwndReBar2)\n  CreateToolbar2(win)\nToolbar.cpp", fillcolor="#bbdefb", style=filled];
@@ -33,7 +34,7 @@ digraph ToolbarUserInteractions {
         color="#2196f3";
         
         u2_click [label="User clicks Arch Tools button\n(CmdArchToolsToggle)", fillcolor="#c8e6c9", style=filled];
-        u2_cmd [label="FrameOnCommand →\nHandleCmdArchToolsToggle(win)", fillcolor="#bbdefb", style=filled];
+        u2_cmd [label="FrameOnCommand ÔåÆ\nHandleCmdArchToolsToggle(win)", fillcolor="#bbdefb", style=filled];
         u2_toggle_on [label="win->archTools.on = true", fillcolor="#c8e6c9", style=filled];
         u2_show [label="ShowWindow(hwndReBar2, SW_SHOW)\n// Already exists, just show", fillcolor="#c8e6c9", style=filled];
         u2_update_state [label="UpdateToolbar2State(win)", fillcolor="#bbdefb", style=filled];
@@ -47,7 +48,7 @@ digraph ToolbarUserInteractions {
     // SCENARIO 3: User resizes window (WM_SIZE)
     // ============================================================
     subgraph cluster_scenario3 {
-        label="Scenario 3: User resizes window (WM_SIZE → Rewrap)";
+        label="Scenario 3: User resizes window (WM_SIZE ÔåÆ Rewrap)";
         color="#ff9800";
         
         u3_resize [label="User drags window edge\nWM_SIZE sent to hwndToolbar", fillcolor="#c8e6c9", style=filled];
@@ -59,8 +60,8 @@ digraph ToolbarUserInteractions {
         u3_timer [label="SetTimer(hwnd, kRewrapToolbarTimerId, 200)\n// Debounce continuous WM_SIZE", fillcolor="#ffcdd2", style=filled];
         u3_band_height [label="SetToolbarBandToRowHeight(hwndToolbar)\nToolbar.cpp", fillcolor="#bbdefb", style=filled];
         u3_band_changed [label="if (band height changed) {\n  win->uiState.layout = {}\n  ScheduleUiUpdate(kUiRelayout)\n}", fillcolor="#c8e6c9", style=filled];
-        u3_timer_fire [label="~200ms later: WM_TIMER\nKillTimer → ToolbarRewrapAfterSizing", fillcolor="#ffcdd2", style=filled];
-        u3_rewrap [label="ToolbarRewrapAfterSizing(win, hwnd, false)\nToolbar.cpp\nif (width same as last) return\nTbDeleteButton(all) → TbAddButtons(all)\n// Rebuild at CURRENT width", fillcolor="#bbdefb", style=filled];
+        u3_timer_fire [label="~200ms later: WM_TIMER\nKillTimer ÔåÆ ToolbarRewrapAfterSizing", fillcolor="#ffcdd2", style=filled];
+        u3_rewrap [label="ToolbarRewrapAfterSizing(win, hwnd, false)\nToolbar.cpp\nif (width same as last) return\nTbDeleteButton(all) ÔåÆ TbAddButtons(all)\n// Rebuild at CURRENT width", fillcolor="#bbdefb", style=filled];
         
         u3_resize -> u3_wndproc -> u3_defproc -> u3_main_only;
         u3_main_only -> u3_page_text -> u3_layout_child -> u3_timer;
@@ -75,7 +76,7 @@ digraph ToolbarUserInteractions {
         color="#e91e63";
         
         u4_click [label="User clicks Edit Tools button\n(CmdEditToolsToggle)", fillcolor="#c8e6c9", style=filled];
-        u4_cmd [label="FrameOnCommand →\nHandleCmdEditToolsToggle(win)\nCommands_Edit.cpp", fillcolor="#bbdefb", style=filled];
+        u4_cmd [label="FrameOnCommand ÔåÆ\nHandleCmdEditToolsToggle(win)\nCommands_Edit.cpp", fillcolor="#bbdefb", style=filled];
         u4_toggle_on [label="win->editTools.on = true", fillcolor="#c8e6c9", style=filled];
         u4_create [label="EditToolbarCreate(win)\nCommands_Edit.cpp", fillcolor="#e1bee7", style=filled];
         u4_setup_rebar [label="ToolbarSetupSecondaryRebar(hwndRebar)\n// subclass + RB_SETBARINFO + bkcolor", fillcolor="#e1bee7", style=filled];
@@ -120,7 +121,7 @@ digraph ToolbarUserInteractions {
         color="#795548";
         
         u6_click [label="User clicks 'Scale' button\nTBN_DROPDOWN / WM_COMMAND", fillcolor="#c8e6c9", style=filled];
-        u6_cmd [label="FrameOnCommand →\nHandleCmdArchScale(win)\nCommands_ArchTools.cpp", fillcolor="#bbdefb", style=filled]
+        u6_cmd [label="FrameOnCommand ÔåÆ\nHandleCmdArchScale(win)\nCommands_ArchTools.cpp", fillcolor="#bbdefb", style=filled]
         u6_mode [label="if (!ps.scaleLineDefined) {\n  toolMode = 1 (Scale mode)\n  SetCursor(IDC_CROSS)\n}\nShowArchScaleDialog(win)", fillcolor="#bbdefb", style=filled];
         u6_dialog [label="ArchScaleDialog opens\nUser enters scale, clicks OK", fillcolor="#fff9c4", style=filled];
         u6_save [label="Scale saved to win->archTools.scaleStates[pageNo]\nUpdateToolbar2State(win)\n// Refresh button checked states", fillcolor="#e1bee7", style=filled]

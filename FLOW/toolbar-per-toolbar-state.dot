@@ -1,4 +1,5 @@
-// dot-sync: verified=2026-11-25 refs=64e4492c456a
+// dot-sync: verified=2026-12-06 refs=82fd37b43c30
+﻿// dot-sync: verified=2026-12-06 refs=7ca901556e46
 digraph ToolbarPerToolbarState {
     rankdir=TB;
     node [shape=box, style=rounded, fontname="Consolas", fontsize=10];
@@ -14,7 +15,7 @@ digraph ToolbarPerToolbarState {
         style=bold;
         penwidth=2.0;
         
-        d10_before [label="BEFORE (SHARED STATE - BUGGY):\nstatic int sLastBuiltDx = 0;\nstatic int sLastPackedAvailDx = 0;\n\n// Single state shared by ALL toolbars:\n// Main, Arch, Flashcard, Edit\n// → Cross-toolbar interference\n// → Secondary toolbar sees main toolbar's width\n// → Skips rebuild when it shouldn't\n// → Buttons don't rewrap correctly", fillcolor="#ffcdd2", style=filled, shape=note, color="#ff0000", penwidth=2.0];
+        d10_before [label="BEFORE (SHARED STATE - BUGGY):\nstatic int sLastBuiltDx = 0;\nstatic int sLastPackedAvailDx = 0;\n\n// Single state shared by ALL toolbars:\n// Main, Arch, Flashcard, Edit\n// ÔåÆ Cross-toolbar interference\n// ÔåÆ Secondary toolbar sees main toolbar's width\n// ÔåÆ Skips rebuild when it shouldn't\n// ÔåÆ Buttons don't rewrap correctly", fillcolor="#ffcdd2", style=filled, shape=note, color="#ff0000", penwidth=2.0];
         
         d10_after [label="AFTER (PER-TOOLBAR STATE - FIXED):\nstruct ToolbarPackState {\n  int lastBuiltDx;\n  int lastPackedAvailDx;\n};\nstatic ToolbarPackState sToolbarPackStates[4];\n// Index 0 = Main toolbar (hwndToolbar)\n// Index 1 = Arch Tools (hwndToolbar2)\n// Index 2 = Flashcard (hwndToolbarFlashcard)\n// Index 3 = Edit (hwndToolbarEdit)\n\nint ToolbarPackStateIndex(HWND hwndToolbar) {\n  if (hwnd == win->hwndToolbar) return 0;\n  if (hwnd == win->archTools.hwndToolbar2) return 1;\n  if (hwnd == win->flashcard.hwndToolbarFlashcard) return 2;\n  if (hwnd == win->editTools.hwndToolbarEdit) return 3;\n  return -1;\n}", fillcolor="#c8e6c9", style=filled, penwidth=2.0, color="#2e7d32"];
         
@@ -33,7 +34,7 @@ digraph ToolbarPerToolbarState {
         style=bold;
         penwidth=2.0;
         
-        d10r_before [label="BEFORE (SHARED TIMER STATE):\nstatic UINT_PTR sRewrapTimerId = 0;\n// Single timer ID shared by all toolbars\n// → Timer fires for wrong toolbar\n// → Rewrap runs on main toolbar only anyway\n//   (WndProcToolbar checks hwnd == hwndToolbar)\n// → But state confusion possible", fillcolor="#ffcdd2", style=filled, shape=note, color="#ff0000", penwidth=2.0];
+        d10r_before [label="BEFORE (SHARED TIMER STATE):\nstatic UINT_PTR sRewrapTimerId = 0;\n// Single timer ID shared by all toolbars\n// ÔåÆ Timer fires for wrong toolbar\n// ÔåÆ Rewrap runs on main toolbar only anyway\n//   (WndProcToolbar checks hwnd == hwndToolbar)\n// ÔåÆ But state confusion possible", fillcolor="#ffcdd2", style=filled, shape=note, color="#ff0000", penwidth=2.0];
         
         d10r_after [label="AFTER (PER-TOOLBAR REWRAP STATE):\nstruct ToolbarRewrapState {\n  int lastWidth;\n  bool rewrapPending;\n};\nstatic ToolbarRewrapState sToolbarRewrapStates[4];\n// Same 4 indices as pack state\n\nWndProcToolbar WM_SIZE:\nint idx = ToolbarPackStateIndex(hwnd);\nif (idx == 0) {  // ONLY main toolbar\n  sToolbarRewrapStates[0].rewrapPending = true;\n  SetTimer(hwnd, kRewrapToolbarTimerId, 200);\n}\n\nWM_TIMER handler:\nif (idx == 0 && sToolbarRewrapStates[0].rewrapPending) {\n  ToolbarRewrapAfterSizing(win, hwnd);\n  sToolbarRewrapStates[0].rewrapPending = false;\n}", fillcolor="#c8e6c9", style=filled, penwidth=2.0, color="#2e7d32"];
         
@@ -49,20 +50,20 @@ digraph ToolbarPerToolbarState {
         style=bold;
         penwidth=2.0;
         
-        coord_screen [label="SCREEN COORDINATES\n• GetCursorPos, WindowFromPoint\n• WM_MOUSEMOVE lParam (if not DPI virtualized)\n• Absolute desktop coordinates", fillcolor="#bbdefb", style=filled];
+        coord_screen [label="SCREEN COORDINATES\nÔÇó GetCursorPos, WindowFromPoint\nÔÇó WM_MOUSEMOVE lParam (if not DPI virtualized)\nÔÇó Absolute desktop coordinates", fillcolor="#bbdefb", style=filled];
         
-        coord_client_root [label="ROOT CLIENT (Frame window client area)\n• GetClientRect(hwndFrame)\n• RelayoutFrame 'rc' variable\n• Rebar window rects (HwndWindowRect)\n• All SetWindowPos use this space", fillcolor="#c8e6c9", style=filled];
+        coord_client_root [label="ROOT CLIENT (Frame window client area)\nÔÇó GetClientRect(hwndFrame)\nÔÇó RelayoutFrame 'rc' variable\nÔÇó Rebar window rects (HwndWindowRect)\nÔÇó All SetWindowPos use this space", fillcolor="#c8e6c9", style=filled];
         
-        coord_client_toolbar [label="TOOLBAR CLIENT (Toolbar window client area)\n• GetClientRect(hwndToolbar)\n• TbGetItemRect returns THIS space\n• Button hit-test uses this space\n• rcToolbarClient.right = toolbar width", fillcolor="#fff9c4", style=filled];
+        coord_client_toolbar [label="TOOLBAR CLIENT (Toolbar window client area)\nÔÇó GetClientRect(hwndToolbar)\nÔÇó TbGetItemRect returns THIS space\nÔÇó Button hit-test uses this space\nÔÇó rcToolbarClient.right = toolbar width", fillcolor="#fff9c4", style=filled];
         
-        coord_client_rebar [label="REBAR CLIENT (ReBar window client area)\n• GetClientRect(hwndReBar)\n• Band child (toolbar) positioned here\n• rbBand.cxMinChild = toolbar width\n• chrome = rebarWindowDy - rebarClientDy", fillcolor="#e1bee7", style=filled];
+        coord_client_rebar [label="REBAR CLIENT (ReBar window client area)\nÔÇó GetClientRect(hwndReBar)\nÔÇó Band child (toolbar) positioned here\nÔÇó rbBand.cxMinChild = toolbar width\nÔÇó chrome = rebarWindowDy - rebarClientDy", fillcolor="#e1bee7", style=filled];
         
-        coord_page [label="PAGE COORDINATES (PDF page space)\n• DisplayModel::CvtToScreen/CvtFromScreen\n• Virtual page → canvas client\n• Includes scroll + zoom transform\n• Arch/Edit canvas drawing uses this", fillcolor="#e1bee7", style=filled];
+        coord_page [label="PAGE COORDINATES (PDF page space)\nÔÇó DisplayModel::CvtToScreen/CvtFromScreen\nÔÇó Virtual page ÔåÆ canvas client\nÔÇó Includes scroll + zoom transform\nÔÇó Arch/Edit canvas drawing uses this", fillcolor="#e1bee7", style=filled];
         
-        coord_virtual [label="VIRTUAL WND (VirtWnd tree)\n• ev.pt after BubbleMouse = LOCAL to target\n• ctx.bounds / VirtWnd::bounds = ROOT-relative\n• Paint rects from ctx.bounds = root-space\n• Hit-test: pt + bounds.{x,y} = root-space", fillcolor="#fff9c4", style=filled]
+        coord_virtual [label="VIRTUAL WND (VirtWnd tree)\nÔÇó ev.pt after BubbleMouse = LOCAL to target\nÔÇó ctx.bounds / VirtWnd::bounds = ROOT-relative\nÔÇó Paint rects from ctx.bounds = root-space\nÔÇó Hit-test: pt + bounds.{x,y} = root-space", fillcolor="#fff9c4", style=filled]
         
         // DPI virtualization note
-        dpi_note [label="⚠️ DPI VIRTUALIZATION TRAP:\nE2E posted coords may arrive DPI-virtualized (×1.25)\nNon-deterministic! Verify with page-top-border invariants.\nNEVER assume raw pixels = screen pixels.", fillcolor="#ffcdd2", style=filled, shape=note, color="#ff0000", penwidth=2.0];
+        dpi_note [label="ÔÜá´©Å DPI VIRTUALIZATION TRAP:\nE2E posted coords may arrive DPI-virtualized (├ù1.25)\nNon-deterministic! Verify with page-top-border invariants.\nNEVER assume raw pixels = screen pixels.", fillcolor="#ffcdd2", style=filled, shape=note, color="#ff0000", penwidth=2.0];
         
         coord_screen -> coord_client_root [label="ScreenToClient(hwndFrame)"];
         coord_client_root -> coord_client_toolbar [label="ScreenToClient(hwndToolbar)"];
@@ -84,7 +85,7 @@ digraph ToolbarPerToolbarState {
         ht_mouse [label="WM_LBUTTONDOWN on hwndToolbar\nlParam = client coords (toolbar client space)", fillcolor="#bbdefb", style=filled];
         ht_hittest [label="TbHitTest(hwndToolbar, pt)\npt = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}\n// pt in TOOLBAR CLIENT space", fillcolor="#bbdefb", style=filled]
         ht_child [label="ChildWindowFromPoint(hwndToolbar, pt)\n// Check if over child control (page box, find box)", fillcolor="#bbdefb", style=filled]
-        ht_result [label="if (idx >= 0) → button hit\nif (idx < 0 && !childAtPoint) → empty area → window drag", fillcolor="#c8e6c9", style=filled]
+        ht_result [label="if (idx >= 0) ÔåÆ button hit\nif (idx < 0 && !childAtPoint) ÔåÆ empty area ÔåÆ window drag", fillcolor="#c8e6c9", style=filled]
         ht_getrect [label="TB_GETITEMRECT for checked underline draw\nWndProcToolbar WM_PAINT:\nSendMessage(TB_GETITEMRECT, i, &rc)\n// rc in TOOLBAR CLIENT space", fillcolor="#fff9c4", style=filled]
         ht_draw [label="FillRect(hdc, &rcLine, brush)\n// hdc from GetDC(hwndToolbar)\n// Draws in TOOLBAR CLIENT space", fillcolor="#e1bee7", style=filled]
         
@@ -107,7 +108,7 @@ digraph ToolbarPerToolbarState {
         
         bc_chrome [label="Rect rcRebar = HwndWindowRect(hwndReBar)\nRect rcRebarClient = HwndClientRect(hwndReBar)\nchrome = rcRebar.dy - rcRebarClient.dy\n// Non-client area (borders, gripper)", fillcolor="#fff9c4", style=filled]
         
-        bc_set [label="rbBand.fMask = RBBIM_CHILDSIZE\nrbBand.cyChild = bandDy\nSendMessage(RB_SETBANDINFO)\n// This triggers RBN_HEIGHTCHANGE → relayout", fillcolor="#c8e6c9", style=filled]
+        bc_set [label="rbBand.fMask = RBBIM_CHILDSIZE\nrbBand.cyChild = bandDy\nSendMessage(RB_SETBANDINFO)\n// This triggers RBN_HEIGHTCHANGE ÔåÆ relayout", fillcolor="#c8e6c9", style=filled]
         
         bc_return [label="return (bandDy != oldCyChild)\n// True if band height changed", fillcolor="#c8e6c9", style=filled]
         

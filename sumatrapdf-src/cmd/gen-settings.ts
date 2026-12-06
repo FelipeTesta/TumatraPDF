@@ -873,6 +873,7 @@ const flashcard: Field[] = [
     "where new (never rated) cards go relative to due reviews in the study queue: 0 = new first, 1 = new last, 2 = mixed (interleaved proportionally)",
   ),
   field("FlashcardMarkerAlpha", Int, 10, "alpha (0-255) for the flashcard translucent gray marker. Lower values make the marker more subtle. Default 10 for very subtle highlighting."),
+  field("FlashcardChapterMaxChars", Int, 30, "max chars of the floating chapter/bookmark label shown during flashcard study (10-200). The label shows the TOC ancestor chain of the current page, truncated per-level to fit this budget."),
 ];
 
 const globalPrefs: Field[] = [

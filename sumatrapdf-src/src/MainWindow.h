@@ -170,6 +170,10 @@ struct MainWindow {
     MainWindow& operator=(const MainWindow&) = delete;
     ~MainWindow();
 
+    // Per-window-instance ID for session stats attribution (unique per window lifetime).
+    // Assigned in constructor from gNextWindowInstanceId.
+    int windowInstanceId = 0;
+
     // TODO: error windows currently have
     //       !IsAboutWindow() && !IsDocLoaded()
     //       which doesn't allow distinction between PDF, XPS, etc. errors
@@ -583,6 +587,23 @@ struct MainWindow {
         // of THIS window (the "global session" mode — tabs of other windows
         // never count)
         bool crossDocSession = false;
+        // Documents selected for session study (file paths, same form as
+        // tab->filePath). Empty = no restriction (crossDocSession decides
+        // scope). Non-empty + crossDocSession off = only these documents;
+        // crossDocSession on = all documents (selection ignored). Populated by
+        // the filter dialog; honoured in BuildFilteredStudyOrder.
+        Vec<Str> sessionDocSelection;
+        // Pending background-scroll target: the prewarmer computes it (tab +
+        // page + anchor + scrollY at queue time) and the UI thread applies it
+        // via FlashcardApplyPendingBgScroll (R2: never mutate dm from the worker
+        // thread). Non-null tab = a background scroll is pending. Invalidated by
+        // gFcWarmEpoch bumps (tab close, order rebuild, session end — R6).
+        WindowTab* bgScrollTab = nullptr;
+        LONG bgScrollEpoch = 0;
+        int bgScrollPageNo = -1;
+        RectF bgScrollAnchor{};      // card bounds in page coords
+        int bgScrollYAtQueue = 0;    // dm->yOffset() when the target was queued
+        bool bgScrollApplied = false;
         // s64-R9p adaptive prewarmer (see Commands_Flashcard.cpp): EWMA of
         // per-advance card-switch cost (ms), updated at the [fc][perf]
         // navigate point; drives the prefetch budget N.

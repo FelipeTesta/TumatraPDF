@@ -4861,6 +4861,28 @@ static SaveChoice ShouldSaveAnnotationsDialog(HWND hwndParent, Str filePath) {
     WCHAR* mainInstr = CWStrTemp(mainInstrA);
     auto content = _TRA("Save changes?");
 
+    // Test mode: auto-answer the prompt
+    if (gForTesting) {
+        // Check environment variable for override
+        SaveChoice testChoice = SaveChoice::Discard; // default: discard
+        WCHAR envBuf[32];
+        if (GetEnvironmentVariableW(L"TUMATRAPDF_TEST_SAVE_CHOICE", envBuf, dimof(envBuf))) {
+            Str envVal = ToUtf8Temp(WStr(envBuf));
+            if (str::EqI(envVal, StrL("save")) || str::EqI(envVal, StrL("saveExisting"))) {
+                testChoice = SaveChoice::SaveExisting;
+            } else if (str::EqI(envVal, StrL("saveNew"))) {
+                testChoice = SaveChoice::SaveNew;
+            } else if (str::EqI(envVal, StrL("cancel"))) {
+                testChoice = SaveChoice::Cancel;
+            } // else default: Discard
+        }
+        logf("[save] prompt auto-answered: %s (for-testing)\n",
+             testChoice == SaveChoice::Discard ? StrL("discard") :
+             testChoice == SaveChoice::SaveExisting ? StrL("saveExisting") :
+             testChoice == SaveChoice::SaveNew ? StrL("saveNew") : StrL("cancel"));
+        return testChoice;
+    }
+
     constexpr int kBtnIdDiscard = 100;
     constexpr int kBtnIdSaveToExisting = 101;
     constexpr int kBtnIdSaveToNew = 102;
@@ -10335,13 +10357,28 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
                 isGatedCmd = true;
                 featureOn = win->archTools.on;
                 break;
-            case CmdAutoScrollToggle:
-                isGatedCmd = true;
-                featureOn = win->autoScroll.active;
-                break;
             case CmdViewportCropToggle: // scan view
                 isGatedCmd = true;
                 featureOn = gGlobalPrefs->viewportCrop.enabled;
+                break;
+            default:
+                break;
+        }
+        if (isGatedCmd && !featureOn) {
+            logf("[fc] blocked cmd %d while flashcards are on\n", cmdId);
+            return 0;
+        }
+    }
+    if (win && win->flashcard.studyMode) {
+        // autoscroll is allowed while the flashcard toolbar is open; only an
+        // active STUDY session clashes with it (user request)
+        bool isGatedCmd = false;
+        bool featureOn = false;
+        switch (cmdId) {
+            case CmdAutoScrollToggle:
+                isGatedCmd = true;
+                // a running autoscroll can still be toggled off
+                featureOn = win->autoScroll.active;
                 break;
             case CmdStartAutoScroll:
                 // starting autoscroll during flashcard study never makes sense
@@ -10351,7 +10388,7 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
                 break;
         }
         if (isGatedCmd && !featureOn) {
-            logf("[fc] blocked cmd %d while flashcards are on\n", cmdId);
+            logf("[fc] blocked cmd %d while flashcard study is on\n", cmdId);
             return 0;
         }
     }
@@ -12334,7 +12371,8 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
             pt = HwndMapWindowPoint(win->hwndCanvas, HWND_DESKTOP, pt);
             AnnotCreateArgs args{annotType};
             SetAnnotCreateArgs(args, cmd);
-            lastCreatedAnnot = EngineMupdfCreateAnnotation(engine, pageNoUnderCursor, ptOnPage, &args);
+            int physPageNo = dm->VirtualToPhysical(pageNoUnderCursor);
+            lastCreatedAnnot = EngineMupdfCreateAnnotation(engine, physPageNo, ptOnPage, &args);
             openAnnotationEdit = GetCommandBoolArg(cmd, kCmdArgOpenEdit, false);
         } break;
 
@@ -12376,7 +12414,8 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
             PointF ptOnPage = dm->CvtFromScreen(pt, pageNoUnderCursor);
             AnnotCreateArgs args{AnnotationType::Stamp};
             args.stampImage = image;
-            lastCreatedAnnot = EngineMupdfCreateAnnotation(engine, pageNoUnderCursor, ptOnPage, &args);
+            int physPageNo = dm->VirtualToPhysical(pageNoUnderCursor);
+            lastCreatedAnnot = EngineMupdfCreateAnnotation(engine, physPageNo, ptOnPage, &args);
             FreePixmap(image);
         } break;
 

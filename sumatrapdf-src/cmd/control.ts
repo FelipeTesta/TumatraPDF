@@ -115,6 +115,60 @@ export enum ControlCommand {
   // Request: int installerExists (0/1)
   // Response: int exitCode, string result (dialog button pressed or error)
   TestShowUpdateDialog = 94,
+  // Create an annotation at a specific point (for testing TC2 virtual→physical pageNo routing)
+  // Request: int32 x, int32 y, int32 commandId (CmdCreateAnnotText/CmdCreateAnnotStamp/...)
+  // Response: int32 ok (1=created, 0=error), int32 virtualPageNo, int32 physPageNo
+  TestCreateAnnotationAtPoint = 95,
+  // Get canvas info for testing: canvas rect, page rects
+  // Request: none
+  // Response: int32 ok, int32 canvasX, int32 canvasY, int32 canvasW, int32 canvasH, int32 pageCount, list of page rects [x,y,w,h,pageNo]...
+  TestGetCanvasInfo = 96,
+  // Report the REAL main-toolbar button state for a command id (TB_GETBUTTONINFO
+  // fsState — the same bits the UI paints). Request: int32 cmdId.
+  // Response: int32 exitCode, string "present=%d enabled=%d text=%s"
+  TestToolbarButtonEnabled = 97,
+  // Flashcard rebar geometry (band cyChild vs wrapped rows vs window heights).
+  // Request: none
+  // Response: int32 exitCode, string "ok=%d fcOn=%d bandCy=%d rebarWinDy=%d rebarClientDy=%d tbWinDy=%d tbClientDy=%d tbClientDx=%d rows=%d"
+  TestFlashcardRebarInfo = 98,
+  // Resize the frame window (restores first if maximized). Request: int32 w, int32 h.
+  // Response: int32 exitCode, string "ok=%d frameW=%d frameH=%d"
+  TestResizeFrame = 99,
+  // Dump session stats rows for testing per-window attribution. Request: none.
+  // Response: list of rows [name, readSec, fcSec, fcCards, lastUsedTs, windowId]
+  TestSessionStatsDump = 100,
+  // Credit reading time for a specific window. Request: int32 windowIndex, int32 seconds.
+  // Response: int32 exitCode
+  TestCreditReadingTime = 101,
+  // Credit study time for a specific window. Request: int32 windowIndex, int32 seconds.
+  // Response: int32 exitCode
+  TestCreditStudyTime = 102,
+  // Credit flashcard card for a specific window. Request: int32 windowIndex.
+  // Response: int32 exitCode
+  TestCreditFlashcardCard = 103,
+  // Rename a session group and dump stats to verify migration. Request: string oldName, string newName.
+  // Response: list of rows [name, readSec, fcSec, fcCards, lastUsedTs, windowId]
+  TestSessionRenameAndDump = 104,
+  // Flashcard Study Filter dialog: open the filter dialog by POSTING CmdFlashcardFilter.
+  // Request: none. Response: int32 exitCode, string "OK posted\n"
+  TestFlashcardFilterOpen = 105,
+  // Dump the filter dialog state: list of key=value strings. Request: none.
+  // Response: list of strings
+  TestFlashcardFilterGetState = 106,
+  // Toggle the idx-th document checkbox in the session document selector.
+  // Request: int32 idx. Response: int32 ok
+  TestFlashcardFilterToggleDoc = 107,
+  // Set the Session study switch. Request: int32 on (0/1). Response: int32 ok
+  TestFlashcardFilterSetSessionStudy = 108,
+  // Dump the current study order: per entry, [string filePath, int32 cardIdx]. Request: none.
+  // Response: list
+  TestFlashcardFilterDumpOrder = 109,
+  // Get the current flashcard chapter label text (formatted string). Request: none.
+  // Response: int32 ok, string labelText ("" when no label / no TOC / page before first bookmark)
+  TestGetChapterLabel = 110,
+  // Get the raw TOC path levels for the current page. Request: none.
+  // Response: int32 ok, list of strings (the ancestor chain, root->item)
+  TestGetChapterPathLevels = 111,
 }
 
 export type ControlArg = number | string | Uint8Array | ControlArg[];
@@ -494,7 +548,7 @@ export async function runControlCommand(
 if (import.meta.main) {
   const [exe, cmdName, ...args] = process.argv.slice(2);
   if (!exe || !cmdName) {
-    console.log("Usage: bun cmd/control.ts <SumatraPDF.exe> <ping|test-search|test-command-enabled|test-home-pinned-book|test-flashcard-visible-card-indices|test-flashcard-flush|test-rate-flashcard|test-create-flashcard|test-flush-flashcard-bookkeeping|test-home-geometry|set-window-size> [args...]");
+    console.log("Usage: bun cmd/control.ts <SumatraPDF.exe> <ping|test-search|test-command-enabled|test-home-pinned-book|test-flashcard-visible-card-indices|test-flashcard-flush|test-rate-flashcard|test-create-flashcard|test-flush-flashcard-bookkeeping|test-home-geometry|set-window-size|test-create-annotation-at-point|test-get-canvas-info|test-toolbar-button-enabled|test-flashcard-rebar-info|test-resize-frame|test-session-stats-dump|test-credit-reading-time|test-credit-study-time|test-credit-flashcard-card|test-session-rename-and-dump|test-flashcard-filter-open|test-flashcard-filter-get-state|test-flashcard-filter-toggle-doc|test-flashcard-filter-set-session-study|test-flashcard-filter-dump-order|test-get-chapter-label|test-get-chapter-path-levels> [args...]");
     process.exit(1);
   }
   let cmd = 0;
@@ -520,6 +574,40 @@ if (import.meta.main) {
     cmd = ControlCommand.TestHomeGeometry;
   } else if (cmdName === "set-window-size") {
     cmd = ControlCommand.SetWindowSize;
+  } else if (cmdName === "test-create-annotation-at-point") {
+    cmd = ControlCommand.TestCreateAnnotationAtPoint;
+  } else if (cmdName === "test-get-canvas-info") {
+    cmd = ControlCommand.TestGetCanvasInfo;
+  } else if (cmdName === "test-toolbar-button-enabled") {
+    cmd = ControlCommand.TestToolbarButtonEnabled;
+  } else if (cmdName === "test-flashcard-rebar-info") {
+    cmd = ControlCommand.TestFlashcardRebarInfo;
+  } else if (cmdName === "test-resize-frame") {
+    cmd = ControlCommand.TestResizeFrame;
+  } else if (cmdName === "test-session-stats-dump") {
+    cmd = ControlCommand.TestSessionStatsDump;
+  } else if (cmdName === "test-credit-reading-time") {
+    cmd = ControlCommand.TestCreditReadingTime;
+  } else if (cmdName === "test-credit-study-time") {
+    cmd = ControlCommand.TestCreditStudyTime;
+  } else if (cmdName === "test-credit-flashcard-card") {
+    cmd = ControlCommand.TestCreditFlashcardCard;
+  } else if (cmdName === "test-session-rename-and-dump") {
+    cmd = ControlCommand.TestSessionRenameAndDump;
+  } else if (cmdName === "test-flashcard-filter-open") {
+    cmd = ControlCommand.TestFlashcardFilterOpen;
+  } else if (cmdName === "test-flashcard-filter-get-state") {
+    cmd = ControlCommand.TestFlashcardFilterGetState;
+  } else if (cmdName === "test-flashcard-filter-toggle-doc") {
+    cmd = ControlCommand.TestFlashcardFilterToggleDoc;
+  } else if (cmdName === "test-flashcard-filter-set-session-study") {
+    cmd = ControlCommand.TestFlashcardFilterSetSessionStudy;
+  } else if (cmdName === "test-flashcard-filter-dump-order") {
+    cmd = ControlCommand.TestFlashcardFilterDumpOrder;
+  } else if (cmdName === "test-get-chapter-label") {
+    cmd = ControlCommand.TestGetChapterLabel;
+  } else if (cmdName === "test-get-chapter-path-levels") {
+    cmd = ControlCommand.TestGetChapterPathLevels;
   }
   if (!cmd) {
     throw new Error(`unknown command: ${cmdName}`);

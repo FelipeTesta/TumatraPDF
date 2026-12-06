@@ -1619,6 +1619,10 @@ Annotation* EngineMupdfCreateAnnotation(EngineBase* engine, int pageNo, PointF p
     fz_context* ctx = epdf->Ctx();
 
     auto* pageInfo = epdf->GetFzPageInfo(pageNo, true);
+    if (!pageInfo) {
+        logf("[annot] create failed: invalid page %d\n", pageNo);
+        return nullptr;
+    }
     pdf_annot* annot = nullptr;
     pdf_page* page = nullptr;
     auto typ = args->annotType;

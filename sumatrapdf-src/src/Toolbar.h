@@ -12,6 +12,7 @@ void ToolbarRewrapAfterSizing(MainWindow* win, HWND hwndToolbar, bool force = fa
 // Set while RelayoutFrame resizes the rebar, to prevent WM_SIZE handler from
 // calling ScheduleUiUpdate(kUiRelayout) → infinite relayout loop.
 void SetInRelayoutFrame(bool inRelayout);
+bool IsInRelayoutFrame();
 void ToolbarUpdateStateForWindow(MainWindow*, bool setButtonsVisibility);
 bool IsCmdEnabled(MainWindow* win, int cmdId);
 void UpdateToolbarButtonsToolTipsForWindow(MainWindow*);
@@ -20,6 +21,7 @@ void UpdateToolbarPageText(MainWindow*, int pageCount, bool updateOnly = false);
 void UpdateToolbarEtaText(MainWindow* win, int minutes);
 void UpdateEtaOverlayText(MainWindow* win, int minutes);
 void PositionEtaOverlay(MainWindow* win);
+void CreateEtaLabel(MainWindow* win);
 
 void UpdateToolbarSpeedLabel(MainWindow* win);
 void UpdateFindbox(MainWindow*);
