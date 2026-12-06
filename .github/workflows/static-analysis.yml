@@ -41,7 +41,7 @@ jobs:
       # WebView2 SDK (nuget package referenced by vs2022/*.vcxproj, not tracked in git)
       - name: Restore WebView2 nuget
         working-directory: sumatrapdf-src
-        run: nuget install Microsoft.Web.WebView2 -Version 1.0.4022.49 -OutputDirectory packages -NonInteractive
+        run: nuget install Microsoft.Web.WebView2 -Version 1.0.4022.49 -OutputDirectory packages -NonInteractive -Force
 
       # The analysis pass rebuilds only the app project (BuildProjectReferences=false),
       # so dependencies must exist first — build the tree normally (no /analyze).

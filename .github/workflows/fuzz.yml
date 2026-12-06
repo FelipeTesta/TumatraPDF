@@ -34,7 +34,7 @@ jobs:
       - name: Install LLVM (clang-cl + sanitizer runtimes)
         run: choco install llvm -y --no-progress
       - name: Nuget WebView2
-        run: nuget install Microsoft.Web.WebView2 -Version 1.0.4022.49 -OutputDirectory packages -NonInteractive
+        run: nuget install Microsoft.Web.WebView2 -Version 1.0.4022.49 -OutputDirectory packages -NonInteractive -Force
 
       - name: Build Release x64 (mupdf.lib + deps for the harness link)
         run: msbuild vs2022\TumatraPDF.sln /t:TumatraPDF /p:Configuration=Release /p:Platform=x64 /m
