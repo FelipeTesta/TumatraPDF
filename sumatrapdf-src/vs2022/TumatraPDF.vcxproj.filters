@@ -246,16 +246,13 @@
     <ClInclude Include="..\src\Flashcard.h">
       <Filter>src</Filter>
     </ClInclude>
-    <ClInclude Include="..\src\FlashcardChapterPath.h">
-      <Filter>src</Filter>
-    </ClInclude>
     <ClInclude Include="..\src\FlashcardSidebar.h">
       <Filter>src</Filter>
     </ClInclude>
     <ClInclude Include="..\src\FlashcardStats.h">
       <Filter>src</Filter>
     </ClInclude>
-    <ClInclude Include="..\src\FlashcardToolbar.h">
+    <ClInclude Include="..\src\FlashcardChapterPath.h">
       <Filter>src</Filter>
     </ClInclude>
     <ClInclude Include="..\src\FormFields.h">
@@ -815,13 +812,13 @@
     <ClCompile Include="..\src\Flashcard.cpp">
       <Filter>src</Filter>
     </ClCompile>
-    <ClCompile Include="..\src\FlashcardChapterPath.cpp">
-      <Filter>src</Filter>
-    </ClCompile>
     <ClCompile Include="..\src\FlashcardSidebar.cpp">
       <Filter>src</Filter>
     </ClCompile>
     <ClCompile Include="..\src\FlashcardStats.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\FlashcardChapterPath.cpp">
       <Filter>src</Filter>
     </ClCompile>
     <ClCompile Include="..\src\FlashcardToolbar.cpp">
