@@ -7527,6 +7527,9 @@ LRESULT CALLBACK WndProcCanvas(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 if (win && win->autoScroll.hwndEtaLabel) {
                     PositionEtaOverlay(win);
                 }
+                if (win && win->flashcard.hwndChapterLabel) {
+                    PositionChapterLabel(win);
+                }
             }
             return 0;
 

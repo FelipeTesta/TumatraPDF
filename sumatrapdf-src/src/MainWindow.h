@@ -635,6 +635,11 @@ struct MainWindow {
         // cleared by FlashcardRunDeferredBookkeeping when it flushes kFcDirtySidebar.
         int listaIncrementalCardIdx = -1;
         WindowTab* listaIncrementalCardTab = nullptr;
+        // Floating chapter/bookmark label overlay — OWN window, separate from
+        // autoScroll.hwndEtaLabel (the ETA overlay). Bottom-left of canvas so the
+        // two overlays never overlap. Created by CreateChapterLabel, destroyed on
+        // teardown (Toolbar.cpp ReCreateToolbar).
+        HWND hwndChapterLabel = nullptr;
     } flashcard;
     // --- end flashcard state ---
 

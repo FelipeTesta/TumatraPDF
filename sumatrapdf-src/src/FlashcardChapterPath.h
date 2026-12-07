@@ -30,10 +30,21 @@ FlashcardChapterPath FlashcardChapterPathForPage(TocTree* toc, int physPageNo);
 // Returns a Str (temp arena).
 Str FormatChapterPath(const Vec<Str>& levels, int maxChars);
 
+// ---- overlay (own window, separate from ETA overlay) -----------------------
+
+// Creates the chapter label overlay as a bottom-left canvas child window.
+// Reuses the ETA overlay's window class for painting but has its OWN HWND
+// (win->flashcard.hwndChapterLabel) — never touches the ETA overlay's window.
+void CreateChapterLabel(MainWindow* win);
+
+// Positions the chapter overlay at the bottom-left corner of the canvas.
+void PositionChapterLabel(MainWindow* win);
+
 // Update-if-changed helper for the floating chapter overlay.
 // Recomputes the chapter path for the current page and updates the overlay
 // text only when the text actually changed. Hides the overlay when there is
-// no TOC path or flashcard mode is off. Called from the canvas paint path.
+// no TOC path or flashcard mode is off.
+// NEVER touches win->autoScroll.hwndEtaLabel — the ETA overlay is independent.
 void UpdateChapterOverlayText(MainWindow* win);
 
 // Returns the current chapter label text (empty if none). For the control pipe.

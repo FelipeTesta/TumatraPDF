@@ -169,6 +169,12 @@ export enum ControlCommand {
   // Get the raw TOC path levels for the current page. Request: none.
   // Response: int32 ok, list of strings (the ancestor chain, root->item)
   TestGetChapterPathLevels = 111,
+  // Report the ETA overlay state: handle, visible, rect, caption. Request: none.
+  // Response: int32 ok, int32 handle, int32 visible, int32 left, int32 top, int32 right, int32 bottom, string caption
+  TestGetEtaOverlayState = 112,
+  // Report the chapter label overlay state: handle, visible, rect, caption. Request: none.
+  // Response: int32 ok, int32 handle, int32 visible, int32 left, int32 top, int32 right, int32 bottom, string caption
+  TestGetChapterOverlayState = 113,
 }
 
 export type ControlArg = number | string | Uint8Array | ControlArg[];

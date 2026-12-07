@@ -3204,6 +3204,7 @@ void ReCreateToolbar(MainWindow* win) {
         HwndDestroyWindowSafe(&win->hwndPageBg);
         HwndDestroyWindowSafe(&win->hwndPageTotal);
         HwndDestroyWindowSafe(&win->autoScroll.hwndEtaLabel);
+        HwndDestroyWindowSafe(&win->flashcard.hwndChapterLabel);
         HwndDestroyWindowSafe(&win->autoScroll.hwndTimerCheck);
         HwndDestroyWindowSafe(&win->autoScroll.hwndTimerLabel);
         HwndDestroyWindowSafe(&win->autoScroll.hwndTimerEdit);

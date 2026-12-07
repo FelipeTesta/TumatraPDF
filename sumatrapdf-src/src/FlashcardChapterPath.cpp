@@ -1,4 +1,5 @@
 #include "base/Base.h"
+#include "base/Dpi.h"
 #include "base/Win.h"
 #include "Settings.h"
 #include "GlobalPrefs.h"
@@ -8,8 +9,6 @@
 #include "DisplayModel.h"
 #include "WindowTab.h"
 #include "MainWindow.h"
-#include "Commands.h"
-#include "Toolbar.h"
 #include "FlashcardChapterPath.h"
 
 // ---- pure TOC path lookup ---------------------------------------------------
@@ -173,18 +172,109 @@ Str FormatChapterPath(const Vec<Str>& levels, int maxChars) {
     return sb.TakeStr();
 }
 
-// ---- overlay update-if-changed ----------------------------------------------
+// ---- overlay (own window, separate from ETA overlay) -----------------------
 
+// Chapter overlay window class (own class, separate from ETA overlay's
+// TumatraPDFEtaOverlay). Same painting: color-key background erased, text on
+// black pill. Own HWND: win->flashcard.hwndChapterLabel.
+static constexpr wchar_t kChapterOverlayClass[] = L"TumatraPDFChapterOverlay";
+// Color-key used to make the overlay background transparent (magenta).
+static constexpr COLORREF kChapterOverlayKeyColor = RGB(255, 0, 255);
+
+static LRESULT CALLBACK WndProcChapterOverlay(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_NCHITTEST:
+            return HTTRANSPARENT;
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            HDC hdc = BeginPaint(hwnd, &ps);
+            RECT rc;
+            GetClientRect(hwnd, &rc);
+            HBRUSH hBrush = CreateSolidBrush(kChapterOverlayKeyColor);
+            FillRect(hdc, &rc, hBrush);
+            DeleteObject(hBrush);
+            InflateRect(&rc, -4, -2);
+            HBRUSH bg = CreateSolidBrush(RGB(0, 0, 0));
+            FillRect(hdc, &rc, bg);
+            DeleteObject(bg);
+            SetBkMode(hdc, TRANSPARENT);
+            SetTextColor(hdc, RGB(255, 255, 255));
+            wchar_t text[64] = {};
+            GetWindowTextW(hwnd, text, dimof(text));
+            DrawTextW(hdc, text, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        default:
+            break;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+// Creates the chapter label overlay as a bottom-left canvas child window.
+// Own HWND stored in win->flashcard.hwndChapterLabel — never touches the ETA
+// overlay's window (win->autoScroll.hwndEtaLabel).
+void CreateChapterLabel(MainWindow* win) {
+    if (win->flashcard.hwndChapterLabel != nullptr) {
+        return; // already created
+    }
+    if (!win->hwndCanvas) {
+        return;
+    }
+    static bool classRegistered = false;
+    if (!classRegistered) {
+        WNDCLASSW wc = {};
+        wc.lpfnWndProc = WndProcChapterOverlay;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = kChapterOverlayClass;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        RegisterClassW(&wc);
+        classRegistered = true;
+    }
+    RECT rcCanvas;
+    GetWindowRect(win->hwndCanvas, &rcCanvas);
+    MapWindowPoints(HWND_DESKTOP, GetParent(win->hwndCanvas), (LPPOINT)&rcCanvas, 2);
+    int dx = DpiScale(win->hwndFrame, 200); // width for chapter path text
+    int dy = DpiScale(win->hwndFrame, 22);
+    // Hidden until first page has a TOC chapter (UpdateChapterOverlayText shows it).
+    HWND h =
+        CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT, kChapterOverlayClass, L"", WS_CHILD,
+                        rcCanvas.left, rcCanvas.top, dx, dy, GetParent(win->hwndCanvas),
+                        (HMENU) nullptr, GetModuleHandleW(nullptr), nullptr);
+    win->flashcard.hwndChapterLabel = h;
+    SetLayeredWindowAttributes(h, kChapterOverlayKeyColor, 0, LWA_COLORKEY);
+    PositionChapterLabel(win);
+}
+
+// Positions the chapter overlay at the bottom-left corner of the canvas.
+// ETA overlay is bottom-right; chapter label is bottom-left so they never overlap.
+void PositionChapterLabel(MainWindow* win) {
+    HWND hwndLabel = win->flashcard.hwndChapterLabel;
+    if (!hwndLabel || !win->hwndCanvas) {
+        return;
+    }
+    RECT rcCanvas;
+    GetWindowRect(win->hwndCanvas, &rcCanvas);
+    MapWindowPoints(HWND_DESKTOP, GetParent(win->hwndCanvas), (LPPOINT)&rcCanvas, 2);
+    int dx = DpiScale(win->hwndFrame, 240); // width for long chapter paths
+    int dy = DpiScale(win->hwndFrame, 22);
+    int margin = DpiScale(win->hwndFrame, 8);
+    int x = margin; // bottom-left
+    int y = (rcCanvas.bottom - rcCanvas.top) - dy - margin;
+    SetWindowPos(hwndLabel, HWND_TOP, rcCanvas.left + x, rcCanvas.top + y, dx, dy, SWP_NOACTIVATE);
+}
+
+// Per-window chapter overlay state (no MainWindow.h changes beyond the handle).
 namespace {
-// Per-window chapter overlay state (file-local, no MainWindow.h changes).
 static int gLastPhysPage = -1;
 static Str gLastText; // owned (str::Dup), freed on replace/clear
 } // namespace
 
 void UpdateChapterOverlayText(MainWindow* win) {
     if (!win || !win->flashcard.on) {
-        if (win->autoScroll.hwndEtaLabel) {
-            ShowWindow(win->autoScroll.hwndEtaLabel, SW_HIDE);
+        // Flashcard mode off: hide chapter overlay if present.
+        if (win->flashcard.hwndChapterLabel) {
+            ShowWindow(win->flashcard.hwndChapterLabel, SW_HIDE);
         }
         gLastPhysPage = -1;
         str::Free(gLastText);
@@ -192,14 +282,8 @@ void UpdateChapterOverlayText(MainWindow* win) {
         return;
     }
 
-    // ETA (autoscroll) wins: hide chapter label while autoscroll ETA is showing.
-    if (win->autoScroll.active && win->autoScroll.hwndEtaLabel && IsWindowVisible(win->autoScroll.hwndEtaLabel)) {
-        ShowWindow(win->autoScroll.hwndEtaLabel, SW_HIDE);
-        gLastPhysPage = -1;
-        str::Free(gLastText);
-        gLastText = {};
-        return;
-    }
+    // NEVER touch win->autoScroll.hwndEtaLabel — the ETA overlay is independent.
+    // The chapter overlay only hides ITSELF when flashcard mode is off or no TOC.
 
     WindowTab* tab = win->CurrentTab();
     if (!tab) {
@@ -227,9 +311,9 @@ void UpdateChapterOverlayText(MainWindow* win) {
     }
     FlashcardChapterPath path = FlashcardChapterPathForPage(toc, physPage);
     if (len(path.levels) == 0) {
-        // No TOC or page before first bookmark: hide.
-        if (win->autoScroll.hwndEtaLabel) {
-            ShowWindow(win->autoScroll.hwndEtaLabel, SW_HIDE);
+        // No TOC or page before first bookmark: hide chapter overlay only.
+        if (win->flashcard.hwndChapterLabel) {
+            ShowWindow(win->flashcard.hwndChapterLabel, SW_HIDE);
         }
         str::Free(gLastText);
         gLastText = {};
@@ -247,11 +331,11 @@ void UpdateChapterOverlayText(MainWindow* win) {
         return;
     }
 
-    // Ensure the overlay window exists (reuse the ETA overlay window).
-    if (!win->autoScroll.hwndEtaLabel) {
-        CreateEtaLabel(win);
+    // Ensure the overlay window exists (own window, never the ETA overlay).
+    if (!win->flashcard.hwndChapterLabel) {
+        CreateChapterLabel(win);
     }
-    HWND hwndLabel = win->autoScroll.hwndEtaLabel;
+    HWND hwndLabel = win->flashcard.hwndChapterLabel;
     if (!hwndLabel) {
         str::Free(gLastText);
         str::Free(text);

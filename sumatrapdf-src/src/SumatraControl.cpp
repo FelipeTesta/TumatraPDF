@@ -522,6 +522,14 @@ enum class ControlCmd : u16 {
     // Request: none
     // Response: int32 ok, list of strings (the ancestor chain, root->item)
     TestGetChapterPathLevels = 111,
+    // Report the ETA overlay state: handle, visible, rect, caption.
+    // Request: none
+    // Response: int32 ok, int32 handle, int32 visible, int32 left, int32 top, int32 right, int32 bottom, string caption
+    TestGetEtaOverlayState = 112,
+    // Report the chapter label overlay state: handle, visible, rect, caption.
+    // Request: none
+    // Response: int32 ok, int32 handle, int32 visible, int32 left, int32 top, int32 right, int32 bottom, string caption
+    TestGetChapterOverlayState = 113,
 };
 
 enum class ControlArgType : u16 {
@@ -2866,6 +2874,76 @@ static void ExecuteControlRequest(ControlRequest* req) {
             AppendU16(req->results, (u16)len(path.levels));
             for (int i = 0; i < len(path.levels); i++) {
                 AppendArgString(req->results, path.levels[i]);
+            }
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestGetEtaOverlayState: {
+            if (len(gWindows) == 0) {
+                AppendError(req, "TestGetEtaOverlayState no-window");
+                break;
+            }
+            MainWindow* win = gWindows[0];
+            if (!win || !win->hwndFrame) {
+                AppendError(req, "TestGetEtaOverlayState no-win");
+                break;
+            }
+            HWND hwnd = win->autoScroll.hwndEtaLabel;
+            AppendArgInt(req->results, 1);
+            AppendArgInt(req->results, (i32)(i64)hwnd);
+            AppendArgInt(req->results, hwnd && IsWindowVisible(hwnd) ? 1 : 0);
+            if (hwnd) {
+                RECT rc;
+                GetWindowRect(hwnd, &rc);
+                AppendArgInt(req->results, rc.left);
+                AppendArgInt(req->results, rc.top);
+                AppendArgInt(req->results, rc.right);
+                AppendArgInt(req->results, rc.bottom);
+                wchar_t caption[256] = {};
+                GetWindowTextW(hwnd, caption, dimof(caption));
+                AppendArgString(req->results, ToUtf8Temp(WStr(caption)));
+            } else {
+                AppendArgInt(req->results, 0);
+                AppendArgInt(req->results, 0);
+                AppendArgInt(req->results, 0);
+                AppendArgInt(req->results, 0);
+                AppendArgString(req->results, StrL(""));
+            }
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestGetChapterOverlayState: {
+            if (len(gWindows) == 0) {
+                AppendError(req, "TestGetChapterOverlayState no-window");
+                break;
+            }
+            MainWindow* win = gWindows[0];
+            if (!win || !win->hwndFrame) {
+                AppendError(req, "TestGetChapterOverlayState no-win");
+                break;
+            }
+            HWND hwnd = win->flashcard.hwndChapterLabel;
+            AppendArgInt(req->results, 1);
+            AppendArgInt(req->results, (i32)(i64)hwnd);
+            AppendArgInt(req->results, hwnd && IsWindowVisible(hwnd) ? 1 : 0);
+            if (hwnd) {
+                RECT rc;
+                GetWindowRect(hwnd, &rc);
+                AppendArgInt(req->results, rc.left);
+                AppendArgInt(req->results, rc.top);
+                AppendArgInt(req->results, rc.right);
+                AppendArgInt(req->results, rc.bottom);
+                wchar_t caption[256] = {};
+                GetWindowTextW(hwnd, caption, dimof(caption));
+                AppendArgString(req->results, ToUtf8Temp(WStr(caption)));
+            } else {
+                AppendArgInt(req->results, 0);
+                AppendArgInt(req->results, 0);
+                AppendArgInt(req->results, 0);
+                AppendArgInt(req->results, 0);
+                AppendArgString(req->results, StrL(""));
             }
             AppendArgEnd(req->results);
             break;
