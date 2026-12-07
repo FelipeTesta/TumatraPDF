@@ -1,0 +1,76 @@
+# TumatraPDF release dry-run — proves the release path BEFORE a tag.
+#
+# Runs on every push to main (and on PR / manual dispatch). It is the CI gate
+# that would have caught the two CI-only release blockers of the 2026-12-05/06
+# session:
+#   (a) sumatrapdf-tool.vcxproj / MakeLZSA.vcxproj wrote to a two-level out-dir
+#       -> the installer pack could not find sumatrapdf-tool.exe ->
+#       "Failed to create InstallerData.dat" -> MSB3073
+#   (b) a partially committed nuget package made CI's `nuget install` skip
+#       extraction -> C1083 (missing WebView2 header)
+#
+# It restores the WebView2 nuget with -Force, builds Release x64, and asserts
+# both out/rel64/InstallerData.dat (the pack ran) and out/rel64/TumatraPDF.exe
+# exist. Fails otherwise. A release is only cut from a green dry-run.
+
+name: Release dry-run
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dry-run:
+    name: Release dry-run (Release x64)
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      # NASM required by ext/libjpeg-turbo and ext/dav1d SIMD .asm custom build steps
+      - name: Setup NASM
+        uses: ilammy/setup-nasm@v1
+
+      # WebView2 SDK (nuget package referenced by vs2022/*.vcxproj, not tracked in git).
+      # -Force re-extracts even if a partially-committed package dir already exists,
+      # which is exactly what escaped into the tag twice (lesson 2b).
+      - name: Restore WebView2 nuget (-Force)
+        working-directory: sumatrapdf-src
+        run: nuget install Microsoft.Web.WebView2 -Version 1.0.4022.49 -OutputDirectory packages -NonInteractive -Force
+
+      # Clean tree build: no stale objects, so a "build ok" is real (lesson 5).
+      - name: Build (Release x64)
+        working-directory: sumatrapdf-src
+        run: msbuild vs2022\TumatraPDF.sln /t:TumatraPDF /p:Configuration=Release /p:Platform=x64 /m
+
+      # Assert the release pack produced its artifacts. InstallerData.dat exists
+      # only if the pack step ran and found sumatrapdf-tool.exe (lesson 2a).
+      - name: Assert release artifacts exist
+        shell: pwsh
+        working-directory: sumatrapdf-src
+        run: |
+          $errors = @()
+          if (-not (Test-Path "out/rel64/InstallerData.dat")) {
+            $errors += "MISSING out/rel64/InstallerData.dat — the installer pack did not run or failed"
+          }
+          if (-not (Test-Path "out/rel64/TumatraPDF.exe")) {
+            $errors += "MISSING out/rel64/TumatraPDF.exe — the Release x64 build did not produce the exe"
+          }
+          if ($errors.Count -gt 0) {
+            foreach ($e in $errors) { echo "::error::$e" }
+            exit 1
+          }
+          echo "Release dry-run OK: InstallerData.dat + TumatraPDF.exe present"

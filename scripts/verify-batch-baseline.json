@@ -1,0 +1,15 @@
+{
+  "note": "Known pre-existing test failures (ratchet). A test listed here that now FAILS is reported by the gate as WARN (known) instead of FAIL/RED. A test listed here that now PASSES is reported as FIXED (author should remove it from the baseline). A test NOT in the baseline that FAILS turns the gate RED. This file is intentional — left uncommitted for the architect to commit.",
+  "knownFailures": [
+    {
+      "name": "ad-hoc-fc-invariant-hermetic.ts",
+      "reason": "hangs after 'Rating card 2 (Good)...' — flashcard study-state JSON write path",
+      "proof": "proven pre-existing by running against pre-session base commit 68755c6 in a clean worktree; hangs identically (session artifact C:\\Users\\Testa\\AppData\\Local\\Temp\\opencode\\artifacts\\final-verification\\report.md §Round 2)"
+    },
+    {
+      "name": "ad-hoc-tab-session-e2e.ts",
+      "reason": "tab-group activation bug: active is T1, expected GroupA",
+      "proof": "proven pre-existing by running against pre-session base commit 68755c6 in a clean worktree; fails identically (session artifact C:\\Users\\Testa\\AppData\\Local\\Temp\\opencode\\artifacts\\final-verification\\report.md §Round 2)"
+    }
+  ]
+}

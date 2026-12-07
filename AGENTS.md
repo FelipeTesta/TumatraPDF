@@ -201,6 +201,54 @@ TumatraPDF/                   # repo root
 - A test that creates annotations MUST copy the fixture and MUST NOT depend on a graceful quit (the modal "save changes?" prompt blocks the message loop) — drive the app through the control pipe and kill the process
 - The fixture guard (`bun scripts/test-fixture-guard.ts -- <cmd>`) must pass; a tracked file modified by the test suite FAILS the build
 
+# 6c. Verification standard — every implementation batch
+
+## THE GATE COMMAND: `bun scripts/verify-batch.ts` (repo root)
+
+- What it does: 6 bounded steps — changed-files report; encoding check (no BOM / UTF-16 / U+FFFD on changed text files); generated-file check (.vcxproj `<ClCompile Include=` count vs `main`, no invalid `...\\` path segment); clean build (`sumatrapdf-src/out` wiped, then `bun cmd/build-test.ts`); run each requested test with a bounded timeout (fail on non-zero exit OR on a silent SKIP of its main assertion); fixture guard (`test-fixture-guard.ts -- <test command>`); flow-map check (`flow-sync.ts`, report only, fail only on NEW dangling refs, no auto-stamp).
+- How long: build ~10 s warm, up to 15 min cold; each test ≤ 5 min; whole gate ≤ ~30 min with build.
+- A batch is NOT done until the gate is green. The agent MUST run it and paste its output into the handoff artifact. A batch that skips the gate is rejected by the architect.
+
+## REQUIRED CHECKLIST (numbered; each with the concrete command/tool)
+
+Derived from the 10 real regressions of the 2026-12-05/06 session (each lesson cited):
+
+1. **Fail-before check on OLD code.** Run the test/probe against the pre-change base first — it must FAIL proving the subject is exercised; then confirm it PASSES with the fix. Catches lesson 3 (vacuous green: prewarm test skipped its assertion when budget was 0 → green without proving anything). A test that cannot exercise its subject must FAIL, never skip.
+2. **No silent skip.** Every test asserts something; if it cannot reach its subject it exits non-zero (SKIP is a FAIL in the gate).
+3. **Feature-isolation table for new UI / new state.** Before touching anything, write a table: which HWNDs / globals / settings you OWN, which existing surfaces you MUST NOT touch, and the coexistence assertion (e.g. "chapter label owns its own overlay HWND; must NOT read/write win->autoScroll.hwndEtaLabel"). Catches lesson 1 (flashcard chapter label hijacked the autoscroll ETA overlay HWND → ETA stopped working).
+4. **Writer/reader table for new state (R2).** List EVERY writer and EVERY reader of each new invariant/state field/flag/cache, and whether each preserves the invariant. Catches happy-path-only invariants.
+5. **Clean build + related tests + regression suites.** Wipe `sumatrapdf-src/out` (stale PCHs/objects caused a false "build ok"), run `bun cmd/build-test.ts`, then the related test and the full regression suite below. Catches lesson 5 (stale-object link passed only because out/ still had old objects).
+6. **Encoding check.** No BOM / UTF-16 / U+FFFD / mojibake in any changed file — checked by the gate (`step 1`). Catches lesson 6 (PowerShell `>` wrote BOM/UTF-16 into sources twice, incl. a tracked test file). Never use PowerShell `>` for file content (AGENTS.md §0).
+7. **Generated-file check.** Generated files only via `bun cmd/gen-code.ts` / premake regen — never hand-edited. When a `.vcxproj` changed, compare its `<ClCompile Include=` count against `git show main:<path>` (gate `step 2`) and fail if it DROPPED; also fail on any `...\\` path segment. Then build CLEAN. Catches lessons 4 (premake regen stripped fork sources: 246 vs 261) + 8 (hand-edited generated code drift).
+8. **Fixture guard + no tracked file written by a test.** `bun scripts/test-fixture-guard.ts -- <test command>` must pass; a test never opens a tracked repo file for writing (copy to `tests/tmp/` first). Catches lesson 2b (partially committed nuget package) indirectly and the fixture-guard contract.
+9. **Flow-map / doc sync when the process changed.** `bun scripts/flow-sync.ts --strip-lines --stamp --baseline`; report, do not auto-stamp in the gate (stamping is the author's job). Catches process drift.
+10. **Artifact exists and was re-read against the files.** The handoff artifact must exist; its content re-read against the actual FILES before acceptance. Catches lesson 9 (agents claimed DONE with no artifact / fabricated artifact section).
+11. **Pre-existing claim needs a base-run proof.** A test called "pre-existing" must be run against a clean base worktree and shown to fail identically. Catches lesson 7.
+
+## REGRESSION SUITES (always run)
+
+Concrete test files (names verified on disk 2026-12-07; gate reports any that do not exist instead of silently skipping):
+
+- `sumatrapdf-src/tests/ad-hoc-fc-invariant-hermetic.ts`
+- `sumatrapdf-src/tests/ad-hoc-tab-session.ts`
+- `sumatrapdf-src/tests/ad-hoc-tab-session-e2e.ts`
+- `sumatrapdf-src/tests/ad-hoc-tab-menu.ts`
+- `sumatrapdf-src/tests/ad-hoc-update-dialog.ts`
+- `sumatrapdf-src/tests/issue-tc2-annot-page.ts`
+- `sumatrapdf-src/tests/ad-hoc-fc-toolbar.ts`
+- `sumatrapdf-src/tests/ad-hoc-session-window-stats.ts`
+- `sumatrapdf-src/tests/ad-hoc-fc-prewarm-cross-tab.ts`
+- `sumatrapdf-src/tests/ad-hoc-fc-filter-session-docs.ts`
+- `sumatrapdf-src/tests/ad-hoc-fc-chapter-label.ts`
+- `sumatrapdf-src/tests/ad-hoc-save-existing-pdf.ts`
+
+## ENFORCEMENT
+
+- The handoff contract (§13b) requires the gate output pasted into the artifact; the architect's acceptance includes the gate result.
+- CI runs the release dry-run (`.github/workflows/verify.yml`) on every push to `main` — proves the release path before a tag (catches lessons 2a/2b).
+- A batch that skips the gate is rejected by the architect.
+
+
 # 6b. Debug tooling inventory
 
 (moved from README 2026-09-23; research 2026-08-16, paths relative to `sumatrapdf-src/`)

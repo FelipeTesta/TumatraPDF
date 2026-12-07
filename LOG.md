@@ -1,3 +1,31 @@
+## 2026-12-07 (s86) — Verification standard + gate script + CI release dry-run
+
+### Added
+- AGENTS.md §6c "Verification standard — every implementation batch": gate command `bun scripts/verify-batch.ts` (repo root), required 11-point checklist derived from the 10 real regressions of the 2026-12-05/06 session, 12-file regression suite (names verified on disk), enforcement via handoff contract + CI dry-run.
+- scripts/verify-batch.ts (new): runnable gate — changed-files report; encoding check (BOM/UTF-16/U+FFFD); generated-file check (.vcxproj ClCompile count vs main + no `...\\` segment); clean build (out/ wiped + bun cmd/build-test.ts); bounded tests with silent-SKIP detection; fixture guard; flow-map check (report only, no auto-stamp); final step table, non-zero exit on any fail. Dependency-free (bun + node stdlib), Windows-safe, every step bounded timeout.
+- .github/workflows/verify.yml (new): release dry-run on push/PR to main — restores WebView2 nuget with -Force, builds Release x64, asserts out/rel64/InstallerData.dat and out/rel64/TumatraPDF.exe exist, fails otherwise. Catches lessons 2a/2b (release pack path + partially committed nuget).
+- Global playbooks/handoff.md: briefs must require the gate output in the artifact. Global AGENTS.md rule 13 added pointing at it.
+
+### Rationale (10 lessons the standard prevents)
+1 feature hijacked another feature's window (chapter label reused autoscroll ETA HWND) → feature-isolation table
+2 CI-only release blockers reached the tag twice (out-dir pack path; partially committed nuget) → release dry-run before tag, -Force nuget restore
+3 vacuous green test (prewarm skipped assertion when budget 0) → fail-before + no silent skip
+4 premake regen stripped fork sources (246 vs 261) + invalid path + duplicate source → generated-file check + source-count comparison
+5 "build ok" was a stale-object link → clean out/ before gate build
+6 UTF-16 corruption from PowerShell `>` (twice, incl. tracked test) → encoding check on every changed file
+7 "pre-existing" asserted without proof → base-run proof required
+8 generated files hand-edited / generated code drift → gen-code.ts / premake regen only
+9 agents claimed DONE with no artifact → artifact must exist and be re-read against files
+10 unbounded shell commands hung agents → every shell call bounded (already in handoff playbook)
+
+### Verified
+- bun scripts/verify-batch.ts --help → works
+- bun scripts/verify-batch.ts --skip-build --no-clean on current tree (parallel agent has in-flight edits under src/ — gate reports changed files, does not build or run tests) → output in scripts/tmp/verify-run.out
+- .github/workflows/verify.yml → valid YAML (indentation checked against sibling workflows; follows release.yml / static-analysis.yml patterns)
+
+### NOT VERIFIED
+- Full green gate run with build + 12 tests (parallel agent owns src/**; build/test would touch its in-flight tree — left for the architect or the next session once src/ is stable)
+
 ## 2026-12-05 (s85) — Final verification of 8 flashcard/session/save batches
 
 ### Fixed
