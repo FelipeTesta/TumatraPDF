@@ -1,7 +1,13 @@
 // verify-batch.ts — TumatraPDF post-implementation verification gate.
 //
-// Runs every implementation batch before it is considered done:
-//   bun scripts/verify-batch.ts [test files...] [--skip-build] [--no-clean]
+// Two modes:
+//   FULL (landing): bun scripts/verify-batch.ts [test files...] [--skip-build] [--no-clean]
+//     Clean build + the whole regression suite (defaults to all files when no
+//     test files given). Runs ONCE per landed batch / before a release.
+//   FAST (iteration): bun scripts/verify-batch.ts --fast <test files...>
+//     Skips the clean build (out/ is NOT wiped). Runs ONLY the given test files
+//     (required — at least one test file must be passed). For iterating while
+//     developing a batch.
 //
 // Steps (each bounded, never waits forever):
 //   0  changed files  - report files changed vs main + uncommitted
@@ -9,6 +15,7 @@
 //   2  generated      - FAIL if a changed .vcxproj dropped <ClCompile Include=
 //                        or contains an invalid "...\\" path segment
 //   3  build clean    - wipe sumatrapdf-src/out, run bun cmd/build-test.ts (FAIL on error)
+//                        SKIPPED in --fast mode
 //   4  tests          - run each requested test with a bounded timeout
 //                        FAIL on non-zero exit or on a silent SKIP of the main assertion
 //   5  fixture guard  - bun scripts/test-fixture-guard.ts -- <test command>
@@ -51,7 +58,11 @@ const DEFAULT_SUITE = [
   "ad-hoc-eta-vs-chapter-overlay.ts",
 ];
 
-type Step = { name: string; result: "PASS" | "FAIL" | "WARN"; detail: string };
+type Step = {
+  name: string;
+  result: "PASS" | "FAIL" | "WARN" | "SKIPPED";
+  detail: string;
+};
 const steps: Step[] = [];
 let failed = 0;
 
@@ -72,17 +83,30 @@ function run(
   const stdio = opts.inheritIO ? "inherit" : ["ignore", "pipe", "pipe"];
   let result;
   try {
-    result = spawnSync(cmd, args, { cwd, timeout: timeoutMs, stdio, shell: false });
+    result = spawnSync(cmd, args, {
+      cwd,
+      timeout: timeoutMs,
+      stdio,
+      shell: false,
+    });
   } catch (e) {
     return { code: null, out: `spawn error: ${e}`, timedOut: false };
   }
   // spawnSync returns status === null when the process was killed by the timeout
   const timedOut = result.status === null;
-  const out = (result.stdout ?? Buffer.alloc(0)).toString("utf8") + (result.stderr ?? Buffer.alloc(0)).toString("utf8");
+  const out =
+    (result.stdout ?? Buffer.alloc(0)).toString("utf8") +
+    (result.stderr ?? Buffer.alloc(0)).toString("utf8");
   return { code: result.status ?? null, out, timedOut };
 }
 
-function runBounded(label: string, cmd: string, args: string[], timeoutMs: number, cwd = ROOT): { code: number | null; out: string; timedOut: boolean } {
+function runBounded(
+  label: string,
+  cmd: string,
+  args: string[],
+  timeoutMs: number,
+  cwd = ROOT,
+): { code: number | null; out: string; timedOut: boolean } {
   const r = run(cmd, args, { cwd, timeoutMs, inheritIO: true });
   return { code: r.code, out: r.out, timedOut: r.timedOut };
 }
@@ -91,7 +115,10 @@ function runBounded(label: string, cmd: string, args: string[], timeoutMs: numbe
 function gitLines(args: string[]): string[] {
   try {
     const out = execFileSync("git", args, { cwd: ROOT, encoding: "utf8" });
-    return out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    return out
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
   } catch {
     return [];
   }
@@ -103,7 +130,10 @@ function changedFiles(): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const f of [...vsMain, ...untracked]) {
-    if (!seen.has(f)) { seen.add(f); out.push(f); }
+    if (!seen.has(f)) {
+      seen.add(f);
+      out.push(f);
+    }
   }
   return out;
 }
@@ -116,7 +146,8 @@ const UFFFD = Buffer.from([0xef, 0xbf, 0xbd]);
 
 function isTextFile(buf: Buffer): boolean {
   // Heuristic: presence of NUL byte => binary, skip encoding check.
-  for (let i = 0; i < Math.min(buf.length, 4096); i++) if (buf[i] === 0) return false;
+  for (let i = 0; i < Math.min(buf.length, 4096); i++)
+    if (buf[i] === 0) return false;
   return true;
 }
 
@@ -128,7 +159,10 @@ function encodingProblems(buf: Buffer): string[] {
   else if (buf.subarray(0, 2).equals(BOM_UTF16BE)) probs.push("UTF-16 BE BOM");
   // U+FFFD anywhere
   for (let i = 0; i + 2 < buf.length; i++) {
-    if (buf[i] === 0xef && buf[i + 1] === 0xbf && buf[i + 2] === 0xbd) { probs.push("U+FFFD replacement char"); break; }
+    if (buf[i] === 0xef && buf[i + 1] === 0xbf && buf[i + 2] === 0xbd) {
+      probs.push("U+FFFD replacement char");
+      break;
+    }
   }
   return probs;
 }
@@ -162,9 +196,11 @@ verify-batch.ts — TumatraPDF post-implementation verification gate.
 
 Usage:
   bun scripts/verify-batch.ts [test files...] [--skip-build] [--no-clean]
+  bun scripts/verify-batch.ts --fast <test files...>
 
 Args:
-  test files   - test files to run (default: the 12-file regression suite)
+  test files   - test files to run (default: the full regression suite; REQUIRED with --fast)
+  --fast       - iteration mode: skip clean build, run only the given test files
   --skip-build - skip the clean build step
   --no-clean   - do not wipe sumatrapdf-src/out before building
 
@@ -174,6 +210,7 @@ Steps:
   2 generated       FAIL if a changed .vcxproj dropped <ClCompile Include=
                     or contains an invalid "...\\" path segment
   3 build clean     wipe sumatrapdf-src/out, run bun cmd/build-test.ts (FAIL on error)
+                    SKIPPED in --fast mode
   4 tests           run each test with a bounded timeout; FAIL on non-zero exit
                     or on a silent SKIP of the main assertion
   5 fixture guard   bun scripts/test-fixture-guard.ts -- <test command>;
@@ -193,63 +230,130 @@ handoff artifact.
     process.exit(0);
   }
 
-  const skipBuild = args.includes("--skip-build");
+  const fastMode = args.includes("--fast");
+  const skipBuild = args.includes("--skip-build") || fastMode;
   const noClean = args.includes("--no-clean");
-  const suite = args.filter((a) => !a.startsWith("--")).length > 0
-    ? args.filter((a) => !a.startsWith("--"))
-    : DEFAULT_SUITE;
+  // Normalize: accept both bare names ("ad-hoc-fc-focus-button.ts") and
+  // paths ("tests/ad-hoc-fc-focus-button.ts"). DEFAULT_SUITE uses bare names.
+  const testFiles = args
+    .filter((a) => !a.startsWith("--"))
+    .map((a) => (a.startsWith("tests/") ? a.slice("tests/".length) : a));
+  // --fast requires explicit test files: never silently run the whole suite.
+  if (fastMode && testFiles.length === 0) {
+    console.log("verify-batch.ts --fast requires test file(s) as arguments");
+    console.log(
+      "  bun scripts/verify-batch.ts --fast tests/ad-hoc-fc-focus-button.ts",
+    );
+    console.log(
+      "--fast skips the clean build and runs ONLY the given tests (iteration mode).",
+    );
+    console.log(
+      "For the full gate (landing), run: bun scripts/verify-batch.ts",
+    );
+    process.exit(1);
+  }
+  const suite = testFiles.length > 0 ? testFiles : DEFAULT_SUITE;
 
   console.log("=== TumatraPDF verification gate ===");
+  console.log(`mode: ${fastMode ? "FAST" : "FULL"}`);
   console.log(`suite: ${suite.join(", ")}`);
   console.log(`skip-build=${skipBuild} no-clean=${noClean}\n`);
 
   // step 0
   const changed = changedFiles();
-  note("0 changed", changed.length ? "WARN" : "PASS", `changed files vs main + uncommitted (${changed.length}):
-${changed.map((f) => `  ${f}`).join("\n")}`);
+  note(
+    "0 changed",
+    changed.length ? "WARN" : "PASS",
+    `changed files vs main + uncommitted (${changed.length}):
+${changed.map((f) => `  ${f}`).join("\n")}`,
+  );
 
   // step 1 encoding
   const encBad: string[] = [];
   for (const f of changed) {
     const full = join(ROOT, f);
     let buf: Buffer;
-    try { buf = readFileSync(full); } catch { continue; }
+    try {
+      buf = readFileSync(full);
+    } catch {
+      continue;
+    }
     if (!isTextFile(buf)) continue;
     const probs = encodingProblems(buf);
     if (probs.length) encBad.push(`${f} (${probs.join(", ")})`);
   }
-  note("1 encoding", encBad.length ? "FAIL" : "PASS", encBad.length
-    ? `BOM/UTF-16/U+FFFD in changed text files:\n${encBad.map((x) => `  ${x}`).join("\n")}`
-    : "no BOM / UTF-16 / U+FFFD in changed text files");
+  note(
+    "1 encoding",
+    encBad.length ? "FAIL" : "PASS",
+    encBad.length
+      ? `BOM/UTF-16/U+FFFD in changed text files:\n${encBad.map((x) => `  ${x}`).join("\n")}`
+      : "no BOM / UTF-16 / U+FFFD in changed text files",
+  );
 
   // step 2 generated
-  const vcxChanged = changed.filter((f) => f.startsWith("sumatrapdf-src/vs2022/") && f.endsWith(".vcxproj"));
+  const vcxChanged = changed.filter(
+    (f) => f.startsWith("sumatrapdf-src/vs2022/") && f.endsWith(".vcxproj"),
+  );
   let genDetail = "";
   let genFail = false;
   for (const f of vcxChanged) {
     let cur: string, base: string;
-    try { cur = readFileSync(join(ROOT, f), "utf8"); } catch { genFail = true; genDetail += `  ${f}: unreadable\n`; continue; }
-    try { base = execFileSync("git", ["show", `main:${f}`], { cwd: ROOT, encoding: "utf8" }); } catch { base = ""; }
+    try {
+      cur = readFileSync(join(ROOT, f), "utf8");
+    } catch {
+      genFail = true;
+      genDetail += `  ${f}: unreadable\n`;
+      continue;
+    }
+    try {
+      base = execFileSync("git", ["show", `main:${f}`], {
+        cwd: ROOT,
+        encoding: "utf8",
+      });
+    } catch {
+      base = "";
+    }
     const curN = countClCompile(cur);
     const baseN = countClCompile(base);
-    if (curN < baseN) { genFail = true; genDetail += `  ${f}: ClCompile dropped ${baseN} -> ${curN}\n`; }
-    if (hasInvalidPath(cur)) { genFail = true; genDetail += `  ${f}: invalid "...\\" path segment present\n`; }
+    if (curN < baseN) {
+      genFail = true;
+      genDetail += `  ${f}: ClCompile dropped ${baseN} -> ${curN}\n`;
+    }
+    if (hasInvalidPath(cur)) {
+      genFail = true;
+      genDetail += `  ${f}: invalid "...\\" path segment present\n`;
+    }
     genDetail += `  ${f}: ClCompile ${baseN} -> ${curN}\n`;
   }
   if (vcxChanged.length === 0) genDetail = "no .vcxproj changed";
-  note("2 generated", genFail ? "FAIL" : "PASS", genDetail.trim() || "generated-file check OK");
+  note(
+    "2 generated",
+    genFail ? "FAIL" : "PASS",
+    genDetail.trim() || "generated-file check OK",
+  );
 
   // step 3 build clean
-  if (skipBuild) {
-    note("3 build", "WARN", "--skip-build: build step skipped");
+  if (skipBuild || fastMode) {
+    note(
+      "3 build",
+      "SKIPPED",
+      fastMode
+        ? "--fast: clean build skipped (iteration mode)"
+        : "--skip-build: build step skipped",
+    );
   } else {
     if (!noClean) {
       // wipe out/ (PCHs + objects) so the gate build is never a stale-object link
-      try { execFileSync("rm", ["-rf", join(SRC, "out")], { cwd: ROOT }); } catch {}
+      try {
+        execFileSync("rm", ["-rf", join(SRC, "out")], { cwd: ROOT });
+      } catch {}
     }
     const r = runBounded("3 build", "bun", ["cmd/build-test.ts"], 900000, SRC); // 15 min build
-    note("3 build", r.code === 0 && !r.timedOut ? "PASS" : "FAIL",
-      r.timedOut ? "timed out" : `bun cmd/build-test.ts exit=${r.code}`);
+    note(
+      "3 build",
+      r.code === 0 && !r.timedOut ? "PASS" : "FAIL",
+      r.timedOut ? "timed out" : `bun cmd/build-test.ts exit=${r.code}`,
+    );
   }
 
   // ---------- known-failure baseline (ratchet) ----------
@@ -258,7 +362,9 @@ ${changed.map((f) => `  ${f}`).join("\n")}`);
   type Baseline = { note?: string; knownFailures: BaselineEntry[] };
   function readBaseline(): Baseline {
     try {
-      const parsed = JSON.parse(readFileSync(BASELINE_PATH, "utf8")) as Baseline;
+      const parsed = JSON.parse(
+        readFileSync(BASELINE_PATH, "utf8"),
+      ) as Baseline;
       return { knownFailures: parsed.knownFailures ?? [], note: parsed.note };
     } catch {
       return { knownFailures: [], note: undefined };
@@ -270,37 +376,75 @@ ${changed.map((f) => `  ${f}`).join("\n")}`);
   // step 4 tests
   const missingTests: string[] = [];
   const fixedBaseline: string[] = []; // baseline test that now PASSES
-  const testResults: { name: string; code: number | null; out: string; timedOut: boolean; skip: boolean; known: boolean }[] = [];
+  const testResults: {
+    name: string;
+    code: number | null;
+    out: string;
+    timedOut: boolean;
+    skip: boolean;
+    known: boolean;
+  }[] = [];
   for (const t of suite) {
     const tf = join(TESTS, t);
     let exists = true;
-    try { readFileSync(tf); } catch { exists = false; }
-    if (!exists) { missingTests.push(t); continue; }
+    try {
+      readFileSync(tf);
+    } catch {
+      exists = false;
+    }
+    if (!exists) {
+      missingTests.push(t);
+      continue;
+    }
     const r = runBounded(`4 test ${t}`, "bun", [tf], 300000, SRC); // 5 min per test
     const out = r.out;
     // detect silent skip of the main assertion
-    const skipLines = out.split(/\r?\n/).filter((l) => /^\s*SKIP\b/i.test(l) || /skipped its assertion/i.test(l) || /skip its main assertion/i.test(l));
+    const skipLines = out
+      .split(/\r?\n/)
+      .filter(
+        (l) =>
+          /^\s*SKIP\b/i.test(l) ||
+          /skipped its assertion/i.test(l) ||
+          /skip its main assertion/i.test(l),
+      );
     const skip = skipLines.length > 0;
     const known = baselineNames.has(t);
-    testResults.push({ name: t, code: r.code, out, timedOut: r.timedOut, skip, known });
+    testResults.push({
+      name: t,
+      code: r.code,
+      out,
+      timedOut: r.timedOut,
+      skip,
+      known,
+    });
   }
   if (missingTests.length) {
-    note("4 tests", "FAIL", `suite file(s) not on disk:\n${missingTests.map((t) => `  ${t}`).join("\n")}`);
+    note(
+      "4 tests",
+      "FAIL",
+      `suite file(s) not on disk:\n${missingTests.map((t) => `  ${t}`).join("\n")}`,
+    );
   } else {
-    let newFailures: string[] = [];      // failing tests NOT in baseline -> RED
-    let knownWarns: string[] = [];       // failing tests in baseline -> WARN (tolerated)
-    let fixedBaseline: string[] = [];    // baseline test that now PASSES -> FIXED
+    let newFailures: string[] = []; // failing tests NOT in baseline -> RED
+    let knownWarns: string[] = []; // failing tests in baseline -> WARN (tolerated)
+    let fixedBaseline: string[] = []; // baseline test that now PASSES -> FIXED
     let passedCount = 0;
     let detail = "";
     for (const tr of testResults) {
       const tail = tr.out.split(/\r?\n/).filter(Boolean).slice(-4).join(" | ");
       if (tr.timedOut || tr.code !== 0) {
-        if (tr.known) { knownWarns.push(tr.name); }
-        else { newFailures.push(tr.name); }
+        if (tr.known) {
+          knownWarns.push(tr.name);
+        } else {
+          newFailures.push(tr.name);
+        }
       } else if (tr.skip) {
         // a SKIP means the test could not exercise its subject -> never tolerated
-        if (tr.known) { knownWarns.push(`${tr.name} (SKIP)`); }
-        else { newFailures.push(`${tr.name} (SKIP)`); }
+        if (tr.known) {
+          knownWarns.push(`${tr.name} (SKIP)`);
+        } else {
+          newFailures.push(`${tr.name} (SKIP)`);
+        }
       } else if (tr.known) {
         // baseline test now PASSES -> fixed, author should remove from baseline
         fixedBaseline.push(tr.name);
@@ -321,7 +465,11 @@ ${changed.map((f) => `  ${f}`).join("\n")}`);
     const tailLine = newFailures.length
       ? `NEW FAILURES: ${newFailures.join(", ")}`
       : `NEW FAILURES: none (${passedCount} passed${knownWarns.length ? `, ${knownWarns.length} known` : ""})`;
-    note("4 tests", stepPass ? "PASS" : "FAIL", `${header}\n${detail.trim()}\n${tailLine}`);
+    note(
+      "4 tests",
+      stepPass ? "PASS" : "FAIL",
+      `${header}\n${detail.trim()}\n${tailLine}`,
+    );
   }
 
   // step 5 fixture guard (wrap all tests in one cmd.exe session so the guard
@@ -337,12 +485,20 @@ ${changed.map((f) => `  ${f}`).join("\n")}`);
   // node (not bun): bun strips the `--` argument separator, which the guard
   // requires to split options from the command. node passes `--` through, and
   // normal mode (no --self-test) does not hit the guard's `require(...)` line.
-  const r5 = runBounded("5 fixture-guard", "node", [
-    "--experimental-strip-types",
-    "scripts/test-fixture-guard.ts",
-    "--",
-    "cmd", "/c", testBatch,
-  ], 900000, ROOT); // 15 min
+  const r5 = runBounded(
+    "5 fixture-guard",
+    "node",
+    [
+      "--experimental-strip-types",
+      "scripts/test-fixture-guard.ts",
+      "--",
+      "cmd",
+      "/c",
+      testBatch,
+    ],
+    900000,
+    ROOT,
+  ); // 15 min
   const started = r5.code !== null || r5.timedOut; // code null + !timedOut = spawn never started
   // The guard's EXIT CODE reflects the INNER TEST COMMAND (known test failures),
   // NOT pollution. The pollution verdict is in the guard's OUTPUT:
@@ -352,29 +508,50 @@ ${changed.map((f) => `  ${f}`).join("\n")}`);
   let pollution = false;
   let verdict = "no verdict found";
   const m5 = r5.out.match(/fixture-guard:\s*OK\s*\(no tracked file changed/i);
-  if (m5) { pollution = false; verdict = "no pollution (OK)"; }
-  else if (/FIXTURE-GUARD-POLLUTION|pollution|tracked file changed/i.test(r5.out)) {
+  if (m5) {
+    pollution = false;
+    verdict = "no pollution (OK)";
+  } else if (
+    /FIXTURE-GUARD-POLLUTION|pollution|tracked file changed/i.test(r5.out)
+  ) {
     pollution = true;
     verdict = "POLLUTION detected";
   }
   const step5Pass = started && !pollution && !r5.timedOut;
-  const innerExit = r5.timedOut ? "TIMED OUT" : (started ? `exit=${r5.code}` : "COULD NOT START");
-  note("5 fixture-guard", step5Pass ? "PASS" : "FAIL",
-    r5.timedOut ? `timed out after 15 min; inner command ${innerExit}`
-      : !started ? `COULD NOT START: ${testBatch}`
-      : `pollution verdict: ${verdict}; inner command ${innerExit}; ran: ${testBatch}`);
+  const innerExit = r5.timedOut
+    ? "TIMED OUT"
+    : started
+      ? `exit=${r5.code}`
+      : "COULD NOT START";
+  note(
+    "5 fixture-guard",
+    step5Pass ? "PASS" : "FAIL",
+    r5.timedOut
+      ? `timed out after 15 min; inner command ${innerExit}`
+      : !started
+        ? `COULD NOT START: ${testBatch}`
+        : `pollution verdict: ${verdict}; inner command ${innerExit}; ran: ${testBatch}`,
+  );
 
   // step 6 flow map
   const fc = flowCheck();
-  note("6 flow-map", fc.ok ? "PASS" : "FAIL",
-    fc.ok ? "flow-sync check OK (no NEW dangling refs)" : "flow-sync reported NEW dangling refs - see output above (no auto-stamp)");
+  note(
+    "6 flow-map",
+    fc.ok ? "PASS" : "FAIL",
+    fc.ok
+      ? "flow-sync check OK (no NEW dangling refs)"
+      : "flow-sync reported NEW dangling refs - see output above (no auto-stamp)",
+  );
 
   // ---------- final table ----------
   console.log("\n=== verification gate result ===");
+  console.log(`mode: ${fastMode ? "FAST" : "FULL"}`);
   console.log("step       result  detail");
   console.log("------------------------------------------------------------");
   for (const s of steps) {
-    console.log(`${s.name.padEnd(10)} ${s.result.padEnd(8)} ${s.detail.split("\n")[0]}`);
+    console.log(
+      `${s.name.padEnd(10)} ${s.result.padEnd(8)} ${s.detail.split("\n")[0]}`,
+    );
   }
   console.log("------------------------------------------------------------");
   if (failed) {

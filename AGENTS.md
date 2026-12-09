@@ -248,6 +248,18 @@ Concrete test files (names verified on disk 2026-12-07; gate reports any that do
 - CI runs the release dry-run (`.github/workflows/verify.yml`) on every push to `main` — proves the release path before a tag (catches lessons 2a/2b).
 - A batch that skips the gate is rejected by the architect.
 
+## Two-mode operation (iteration vs landing)
+
+- ITERATION (while developing a batch):
+  `bun scripts/verify-batch.ts --fast <the batch's related tests>` → must be green;
+  this is what the agent pastes into the artifact during the loop. Skips the clean
+  build and runs only the given tests (minutes, not tens of minutes).
+- LANDING (the commit that lands the batch, and before a release):
+  the FULL gate `bun scripts/verify-batch.ts` (clean build + the whole regression
+  suite) → ONCE, not on every iteration → its output goes into the handoff artifact.
+- The full gate runs once per landed batch; iterating uses --fast with the related
+  tests only.
+
 
 # 6b. Debug tooling inventory
 
