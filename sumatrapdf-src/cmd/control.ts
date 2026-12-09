@@ -175,6 +175,18 @@ export enum ControlCommand {
   // Report the chapter label overlay state: handle, visible, rect, caption. Request: none.
   // Response: int32 ok, int32 handle, int32 visible, int32 left, int32 top, int32 right, int32 bottom, string caption
   TestGetChapterOverlayState = 113,
+  // Flashcard toolbar: dump button list order (command IDs) to verify Focus position.
+  // Request: none. Response: int32 ok, list of int32 command IDs
+  TestFlashcardToolbarButtons = 115,
+  // Flashcard study: get active card rect (screen coords) and viewport rect.
+  // Request: none. Response: int32 ok, int32 cardRectL, T, R, B, vpL, T, R, B
+  TestFlashcardActiveCardRect = 116,
+  // Scroll the document by a delta. Request: int32 dx, int32 dy.
+  // Response: int32 ok, int32 newYOffset
+  TestScrollPage = 117,
+  // Get the previous chapter's TOC path levels. Request: none.
+  // Response: int32 ok, list of strings (the prevLevels ancestor chain)
+  TestGetPreviousChapterPathLevels = 118,
 }
 
 export type ControlArg = number | string | Uint8Array | ControlArg[];
@@ -554,7 +566,9 @@ export async function runControlCommand(
 if (import.meta.main) {
   const [exe, cmdName, ...args] = process.argv.slice(2);
   if (!exe || !cmdName) {
-    console.log("Usage: bun cmd/control.ts <SumatraPDF.exe> <ping|test-search|test-command-enabled|test-home-pinned-book|test-flashcard-visible-card-indices|test-flashcard-flush|test-rate-flashcard|test-create-flashcard|test-flush-flashcard-bookkeeping|test-home-geometry|set-window-size|test-create-annotation-at-point|test-get-canvas-info|test-toolbar-button-enabled|test-flashcard-rebar-info|test-resize-frame|test-session-stats-dump|test-credit-reading-time|test-credit-study-time|test-credit-flashcard-card|test-session-rename-and-dump|test-flashcard-filter-open|test-flashcard-filter-get-state|test-flashcard-filter-toggle-doc|test-flashcard-filter-set-session-study|test-flashcard-filter-dump-order|test-get-chapter-label|test-get-chapter-path-levels> [args...]");
+    console.log(
+      "Usage: bun cmd/control.ts <SumatraPDF.exe> <ping|test-search|test-command-enabled|test-home-pinned-book|test-flashcard-visible-card-indices|test-flashcard-flush|test-rate-flashcard|test-create-flashcard|test-flush-flashcard-bookkeeping|test-home-geometry|set-window-size|test-create-annotation-at-point|test-get-canvas-info|test-toolbar-button-enabled|test-flashcard-rebar-info|test-resize-frame|test-session-stats-dump|test-credit-reading-time|test-credit-study-time|test-credit-flashcard-card|test-session-rename-and-dump|test-flashcard-filter-open|test-flashcard-filter-get-state|test-flashcard-filter-toggle-doc|test-flashcard-filter-set-session-study|test-flashcard-filter-dump-order|test-get-chapter-label|test-get-chapter-path-levels|test-get-previous-chapter-path-levels> [args...]",
+    );
     process.exit(1);
   }
   let cmd = 0;
@@ -614,11 +628,32 @@ if (import.meta.main) {
     cmd = ControlCommand.TestGetChapterLabel;
   } else if (cmdName === "test-get-chapter-path-levels") {
     cmd = ControlCommand.TestGetChapterPathLevels;
+  } else if (cmdName === "test-flashcard-toolbar-buttons") {
+    cmd = ControlCommand.TestFlashcardToolbarButtons;
+  } else if (cmdName === "test-flashcard-active-card-rect") {
+    cmd = ControlCommand.TestFlashcardActiveCardRect;
+  } else if (cmdName === "test-scroll-page") {
+    cmd = ControlCommand.TestScrollPage;
+  } else if (cmdName === "test-get-previous-chapter-path-levels") {
+    cmd = ControlCommand.TestGetPreviousChapterPathLevels;
   }
   if (!cmd) {
     throw new Error(`unknown command: ${cmdName}`);
   }
-  const cmdArgs = (cmdName === "test-command-enabled" || cmdName === "test-rate-flashcard" || cmdName === "test-create-flashcard" || cmdName === "test-flashcard-flush") && args[0] !== undefined ? [Number(args[0])] : (cmdName === "test-create-flashcard" && args[1] !== undefined ? [Number(args[0]), Number(args[1])] : (cmdName === "set-window-size" && args[0] !== undefined && args[1] !== undefined ? [Number(args[0]), Number(args[1])] : []));
+  const cmdArgs =
+    (cmdName === "test-command-enabled" ||
+      cmdName === "test-rate-flashcard" ||
+      cmdName === "test-create-flashcard" ||
+      cmdName === "test-flashcard-flush") &&
+    args[0] !== undefined
+      ? [Number(args[0])]
+      : cmdName === "test-create-flashcard" && args[1] !== undefined
+        ? [Number(args[0]), Number(args[1])]
+        : cmdName === "set-window-size" && args[0] !== undefined && args[1] !== undefined
+          ? [Number(args[0]), Number(args[1])]
+          : cmdName === "test-scroll-page" && args[0] !== undefined && args[1] !== undefined
+            ? [Number(args[0]), Number(args[1])]
+            : [];
   const res = await runControlCommand(exe, cmd, cmdArgs);
   console.log(JSON.stringify(res));
 }

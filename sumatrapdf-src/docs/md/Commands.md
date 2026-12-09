@@ -638,6 +638,36 @@ Examples (DDE):
 [CmdToggleContinuousView state: on]
 ```
 
+## Flashcard (TumatraPDF)
+
+**Ver 1.0.23+** (TumatraPDF-specific)
+
+Commands for the flashcard study feature. Available in the command palette (`Ctrl+K`) and on the Flashcard toolbar.
+
+```commands
+Command IDs,Keyboard shortcuts,Command Palette,Notes
+CmdFlashcardToggle,,Toggle Flashcard Mode,"TumatraPDF: shows/hides the flashcard toolbar and enables flashcard mode"
+CmdFlashcardStudy,,Start/Stop Flashcard Study,"TumatraPDF: toggles study mode on/off"
+CmdFlashcardAdd,,Add Flashcard From Selection,"TumatraPDF: creates a cloze card from the current text selection"
+CmdFlashcardBack,,Go To Previous Card,"TumatraPDF: goes to the previous card in study order (revealed, no auto-center)"
+CmdFlashcardFocus,,Focus Flashcard Card (Recenter),"TumatraPDF: recenters the active study card vertically in the viewport (masked or revealed)"
+CmdFlashcardReveal,,Reveal Flashcard Answer,"TumatraPDF: reveals the answer of the current card"
+CmdFlashcardRate1,,Rate Card: Again,"TumatraPDF: rates the current card as 'Again' (SM-2)"
+CmdFlashcardRate2,,Rate Card: Hard,"TumatraPDF: rates the current card as 'Hard' (SM-2)"
+CmdFlashcardRate3,,Rate Card: Good,"TumatraPDF: rates the current card as 'Good' (SM-2)"
+CmdFlashcardRate4,,Rate Card: Easy,"TumatraPDF: rates the current card as 'Easy' (SM-2)"
+CmdFlashcardNext,,Skip To Next Card (No Rating),"TumatraPDF: skips to the next card without rating (masked, centered)"
+CmdFlashcardOrderOptions,,Flashcard Study Order Options,"TumatraPDF: opens the study order dialog"
+CmdFlashcardConfig,,Flashcard Settings Window,"TumatraPDF: opens the flashcard settings window"
+CmdFlashcardImport,,Flashcard Import Window,"TumatraPDF: opens the flashcard import window"
+CmdFlashcardSession,,Flashcard Session Window,"TumatraPDF: opens the flashcard session window"
+CmdFlashcardLista,,Toggle Flashcard List Sidebar,"TumatraPDF: toggles the flashcard list sidebar"
+CmdFlashcardFilter,,Filter Flashcards By Page Range,"TumatraPDF: opens the study filter dialog"
+CmdFlashcardDeleteActive,,Flashcard Delete Active Card,"TumatraPDF: deletes the active study or list card"
+CmdFlashcardStudyTimerToggle,,Toggle Flashcard Study Session Timer,"TumatraPDF: toggles the session timer"
+CmdFlashcardStudyTimerEdit,,Edit Flashcard Study Session Timer Duration,"TumatraPDF: edits the session timer duration"
+```
+
 # Debugging
 
 If a custom shortcut defined in `Shortcuts` doesn't work it could be caused by invalid command name or invalid command arguments.

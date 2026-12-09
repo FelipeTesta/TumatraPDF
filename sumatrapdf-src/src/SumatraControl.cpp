@@ -522,6 +522,25 @@ enum class ControlCmd : u16 {
     // Request: none
     // Response: int32 ok, list of strings (the ancestor chain, root->item)
     TestGetChapterPathLevels = 111,
+    // Flashcard toolbar: dump button list order (command IDs) to verify Focus position.
+    // Request: none
+    // Response: int32 ok, list of int32 command IDs (in toolbar order)
+    TestFlashcardToolbarButtons = 115,
+    // Flashcard study: get active card rect (screen coords) and viewport rect.
+    // Request: none
+    // Response: int32 ok, int32 cardRectL, int32 cardRectT, int32 cardRectR, int32 cardRectB, int32 vpL, int32 vpT,
+    // int32 vpR, int32 vpB
+    TestFlashcardActiveCardRect = 116,
+    // Scroll the document by a delta (for testing Focus after scrolling away).
+    // Request: int32 dx, int32 dy
+    // Response: int32 ok, int32 newYOffset
+    TestScrollPage = 117,
+    // Get the previous chapter's TOC path levels (ancestor chain of the
+    // previous chapter in document order, skipping ancestors of the current
+    // item). Empty when there is no previous chapter (first TOC item).
+    // Request: none
+    // Response: int32 ok, list of strings (the prevLevels ancestor chain)
+    TestGetPreviousChapterPathLevels = 118,
     // Report the ETA overlay state: handle, visible, rect, caption.
     // Request: none
     // Response: int32 ok, int32 handle, int32 visible, int32 left, int32 top, int32 right, int32 bottom, string caption
@@ -2647,18 +2666,21 @@ static void ExecuteControlRequest(ControlRequest* req) {
             UiTestCtx ctx;
             ctx.exitCode = installerExists; // pass installerExists via exitCode to callback
             MainWindow* win = len(gWindows) == 0 ? nullptr : gWindows[0];
-            int code = RunOnUIThread(win, [](void* p) -> int {
-                auto* c = (UiTestCtx*)p;
-                MainWindow* w = len(gWindows) == 0 ? nullptr : gWindows[0];
-                if (!w) {
-                    c->result = StrL("ERROR no-window\n");
-                    return 1;
-                }
-                // Call the testing hook that returns the dialog button result
-                int btnResult = ShowUpdateDialogForTestingRet(w, c->exitCode != 0);
-                c->result = fmt("OK button=%d\n", btnResult);
-                return btnResult; // Return the button result as exitCode
-            }, &ctx);
+            int code = RunOnUIThread(
+                win,
+                [](void* p) -> int {
+                    auto* c = (UiTestCtx*)p;
+                    MainWindow* w = len(gWindows) == 0 ? nullptr : gWindows[0];
+                    if (!w) {
+                        c->result = StrL("ERROR no-window\n");
+                        return 1;
+                    }
+                    // Call the testing hook that returns the dialog button result
+                    int btnResult = ShowUpdateDialogForTestingRet(w, c->exitCode != 0);
+                    c->result = fmt("OK button=%d\n", btnResult);
+                    return btnResult; // Return the button result as exitCode
+                },
+                &ctx);
             Str res = ctx.result.len ? ctx.result : StrL("ERROR no-frame\n");
             if (code < 0) {
                 code = 1;
@@ -2875,6 +2897,177 @@ static void ExecuteControlRequest(ControlRequest* req) {
             for (int i = 0; i < len(path.levels); i++) {
                 AppendArgString(req->results, path.levels[i]);
             }
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestGetPreviousChapterPathLevels: {
+            if (len(gWindows) == 0) {
+                AppendError(req, "TestGetPreviousChapterPathLevels no-window");
+                break;
+            }
+            MainWindow* win = gWindows[0];
+            if (!win) {
+                AppendError(req, "TestGetPreviousChapterPathLevels no-win");
+                break;
+            }
+            WindowTab* tab = win->CurrentTab();
+            if (!tab) {
+                AppendArgInt(req->results, 1);
+                AppendU16(req->results, (u16)ControlArgType::List);
+                AppendU16(req->results, 0);
+                AppendArgEnd(req->results);
+                break;
+            }
+            TocTree* toc = tab->currToc;
+            if (!toc) {
+                toc = tab->ctrl ? tab->ctrl->GetToc() : nullptr;
+            }
+            if (!toc) {
+                AppendArgInt(req->results, 1);
+                AppendU16(req->results, (u16)ControlArgType::List);
+                AppendU16(req->results, 0);
+                AppendArgEnd(req->results);
+                break;
+            }
+            DisplayModel* dm = tab->AsFixed();
+            if (!dm) {
+                AppendArgInt(req->results, 1);
+                AppendU16(req->results, (u16)ControlArgType::List);
+                AppendU16(req->results, 0);
+                AppendArgEnd(req->results);
+                break;
+            }
+            int virtPage = dm->CurrentPageNo();
+            if (!dm->ValidPageNo(virtPage)) {
+                AppendArgInt(req->results, 1);
+                AppendU16(req->results, (u16)ControlArgType::List);
+                AppendU16(req->results, 0);
+                AppendArgEnd(req->results);
+                break;
+            }
+            int physPage = dm->VirtualToPhysical(virtPage);
+            FlashcardChapterPath path = FlashcardChapterPathForPage(toc, physPage);
+            AppendArgInt(req->results, 1);
+            AppendU16(req->results, (u16)ControlArgType::List);
+            AppendU16(req->results, (u16)len(path.prevLevels));
+            for (int i = 0; i < len(path.prevLevels); i++) {
+                AppendArgString(req->results, path.prevLevels[i]);
+            }
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestFlashcardToolbarButtons: {
+            if (len(gWindows) == 0) {
+                AppendError(req, "TestFlashcardToolbarButtons no-window");
+                break;
+            }
+            MainWindow* win = gWindows[0];
+            if (!win || !win->flashcard.hwndToolbarFlashcard) {
+                AppendError(req, "TestFlashcardToolbarButtons no-toolbar");
+                break;
+            }
+            HWND hwndTb = win->flashcard.hwndToolbarFlashcard;
+            int n = (int)SendMessageW(hwndTb, TB_BUTTONCOUNT, 0, 0);
+            AppendArgInt(req->results, 1);
+            AppendU16(req->results, (u16)ControlArgType::List);
+            AppendU16(req->results, (u16)n);
+            for (int i = 0; i < n; i++) {
+                TBBUTTONINFOW bi{};
+                bi.cbSize = sizeof(bi);
+                bi.dwMask = TBIF_BYINDEX | TBIF_COMMAND;
+                if (TbGetButtonInfo(hwndTb, i, &bi) >= 0) {
+                    AppendArgInt(req->results, bi.idCommand);
+                } else {
+                    AppendArgInt(req->results, -1);
+                }
+            }
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestFlashcardActiveCardRect: {
+            if (len(gWindows) == 0) {
+                AppendError(req, "TestFlashcardActiveCardRect no-window");
+                break;
+            }
+            MainWindow* win = gWindows[0];
+            if (!win || !win->flashcard.studyMode) {
+                AppendError(req, "TestFlashcardActiveCardRect no-study");
+                break;
+            }
+            int curIdx = win->flashcard.currentCardIdx;
+            if (curIdx < 0 || curIdx >= len(win->flashcard.studyOrder)) {
+                AppendError(req, "TestFlashcardActiveCardRect no-card");
+                break;
+            }
+            FlashcardQueueEntry e = win->flashcard.studyOrder[curIdx];
+            if (!e.tab || e.cardIdx < 0 || e.cardIdx >= len(e.tab->flashcard.cards)) {
+                AppendError(req, "TestFlashcardActiveCardRect invalid-entry");
+                break;
+            }
+            DisplayModel* dm = e.tab->AsFixed();
+            if (!dm) {
+                AppendError(req, "TestFlashcardActiveCardRect no-dm");
+                break;
+            }
+            Flashcard& card = e.tab->flashcard.cards[e.cardIdx];
+            RectF vr;
+            int vPage = dm->PhysicalToVirtualForRect(card.pageNo, card.bounds, &vr);
+            if (!dm->ValidPageNo(vPage)) {
+                AppendError(req, "TestFlashcardActiveCardRect invalid-vpage");
+                break;
+            }
+            Rect screenRect = dm->CvtToScreen(vPage, vr);
+            Rect vpRect = dm->viewPort;
+            AppendArgInt(req->results, 1);
+            AppendArgInt(req->results, screenRect.x);
+            AppendArgInt(req->results, screenRect.y);
+            AppendArgInt(req->results, screenRect.x + screenRect.dx);
+            AppendArgInt(req->results, screenRect.y + screenRect.dy);
+            AppendArgInt(req->results, vpRect.x);
+            AppendArgInt(req->results, vpRect.y);
+            AppendArgInt(req->results, vpRect.x + vpRect.dx);
+            AppendArgInt(req->results, vpRect.y + vpRect.dy);
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestScrollPage: {
+            i32 dx = 0, dy = 0;
+            if (!IntArg(req, 0, dx) || !IntArg(req, 1, dy)) {
+                AppendError(req, "TestScrollPage expects int dx, int dy");
+                break;
+            }
+            if (len(gWindows) == 0) {
+                AppendError(req, "TestScrollPage no-window");
+                break;
+            }
+            MainWindow* win = gWindows[0];
+            if (!win) {
+                AppendError(req, "TestScrollPage no-win");
+                break;
+            }
+            WindowTab* tab = win->CurrentTab();
+            if (!tab) {
+                AppendError(req, "TestScrollPage no-tab");
+                break;
+            }
+            DisplayModel* dm = tab->AsFixed();
+            if (!dm) {
+                AppendError(req, "TestScrollPage no-dm");
+                break;
+            }
+            if (dy != 0) {
+                dm->ScrollYBy(dy, false);
+            }
+            if (dx != 0) {
+                dm->ScrollXBy(dx);
+            }
+            int newYOffset = (int)dm->yOffset();
+            AppendArgInt(req->results, 1);
+            AppendArgInt(req->results, newYOffset);
             AppendArgEnd(req->results);
             break;
         }

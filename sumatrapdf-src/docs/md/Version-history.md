@@ -20,7 +20,7 @@ The update confirmation window's buttons are now visible, complete and act on th
 
 **New commands:**
 
-(none)
+- `CmdFlashcardFocus` : "Focus" — recenter the active study card vertically in the viewport (works both masked and revealed; toolbar button placed before Reveal; palette-only, no default shortcut)
 
 **New command-line arguments:**
 

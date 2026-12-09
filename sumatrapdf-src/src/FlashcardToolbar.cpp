@@ -515,6 +515,7 @@ void FlashcardToolbarCreate(MainWindow* win) {
     static ToolbarButtonInfo2 gFlashcardToolbarButtons[] = {
         {0, StrL("Cards: 0/0/0 | ")}, // card count display (button index 0, idCommand=0 = no action)
         {CmdFlashcardStudy, _TRN("Study")},
+        {CmdFlashcardFocus, _TRN("Focus")},
         {CmdFlashcardReveal, _TRN("Reveal")},
         {CmdFlashcardBack, _TRN("Back")},
         {CmdFlashcardNext, _TRN("Next")},
@@ -720,6 +721,12 @@ void FlashcardToolbarUpdateState(MainWindow* win) {
 
     WPARAM revealState = win->flashcard.revealMode ? (TBSTATE_ENABLED | TBSTATE_CHECKED) : TBSTATE_ENABLED;
     SendMessageW(hwnd, TB_SETSTATE, (WPARAM)CmdFlashcardReveal, MAKELONG(revealState, 0));
+
+    // Focus button: enabled when study mode is active (has a current card to center)
+    bool hasFocusCard = win->flashcard.studyMode && win->flashcard.currentCardIdx >= 0 &&
+                        win->flashcard.currentCardIdx < len(win->flashcard.studyOrder);
+    WPARAM focusState = hasFocusCard ? TBSTATE_ENABLED : 0;
+    SendMessageW(hwnd, TB_SETSTATE, (WPARAM)CmdFlashcardFocus, MAKELONG(focusState, 0));
 
     // Next button: only meaningful in study mode with a card after the current
     // one (state 0 = grayed out)

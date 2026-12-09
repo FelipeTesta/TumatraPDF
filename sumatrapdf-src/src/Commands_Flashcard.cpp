@@ -1866,6 +1866,53 @@ bool HandleCommandFlashcard(MainWindow* win, int cmd) {
             MainWindowRerender(win);
             return true;
         }
+        case CmdFlashcardFocus: {
+            logf("[fc] CmdFlashcardFocus - recentering active card\n");
+            if (!win->flashcard.studyMode) {
+                logf("[fc] CmdFlashcardFocus - no study session active\n");
+                return true;
+            }
+            int curIdx = win->flashcard.currentCardIdx;
+            if (curIdx < 0 || curIdx >= len(win->flashcard.studyOrder)) {
+                logf("[fc] CmdFlashcardFocus - no valid current card\n");
+                return true;
+            }
+            FlashcardQueueEntry e = win->flashcard.studyOrder[curIdx];
+            if (!e.tab || e.cardIdx < 0 || e.cardIdx >= len(e.tab->flashcard.cards)) {
+                logf("[fc] CmdFlashcardFocus - invalid queue entry\n");
+                return true;
+            }
+            // Switch to the card's tab if needed (same as Navigate path)
+            if (win->CurrentTab() != e.tab) {
+                int idx = FindTabIndex(win, e.tab);
+                if (idx < 0) {
+                    logf("[fc] CmdFlashcardFocus - entry tab no longer in this window\n");
+                    return true;
+                }
+                logf("[fc] CmdFlashcardFocus - switching to tab %d\n", idx);
+                TabsSelect(win, idx);
+            }
+            DisplayModel* dm = e.tab->AsFixed();
+            if (!dm) {
+                return true;
+            }
+            Flashcard& card = e.tab->flashcard.cards[e.cardIdx];
+            RectF vr;
+            int vPage = dm->PhysicalToVirtualForRect(card.pageNo, card.bounds, &vr);
+            if (!dm->ValidPageNo(vPage)) {
+                return true;
+            }
+            Rect screenRect = dm->CvtToScreen(vPage, vr);
+            int dy = screenRect.y + screenRect.dy / 2 - dm->viewPort.dy / 2;
+            if (dy != 0) {
+                dm->ScrollYBy(dy, false);
+                logf("[fc] CmdFlashcardFocus - centered card %d dy=%d\n", curIdx, dy);
+            } else {
+                logf("[fc] CmdFlashcardFocus - card %d already centered\n", curIdx);
+            }
+            MainWindowRerender(win);
+            return true;
+        }
         case CmdFlashcardReveal: {
             logf("[fc] CmdFlashcardReveal - revealing answer for card %d\n", win->flashcard.currentCardIdx);
             if (win->flashcard.studyMode && !win->flashcard.revealMode) {
