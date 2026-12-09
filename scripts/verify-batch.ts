@@ -475,18 +475,21 @@ ${changed.map((f) => `  ${f}`).join("\n")}`,
   // step 5 fixture guard (wrap all tests in one cmd.exe session so the guard
   // snapshots git once before/after the whole batch; guard cwd = ROOT so its
   // git snapshot covers the whole repo. Tests are run by FULL PATH from the
-  // repo root (`bun sumatrapdf-src/tests/<name>.ts`, chained with &) so each
+  // repo root (`bun "sumatrapdf-src/tests/<name>.ts"`, chained with &) so each
   // test resolves its own imports/fixtures relative to its FILE — no `cd`,
   // no parentheses, so there is no wrong-cwd "Module not found" class of bug.
   // All tests run regardless of individual results (fixture pollution check
   // is the point of step 5; test pass/fail is step 4).
-  const testBatch = suite.map((t) => `bun ${join(TESTS, t)}`).join(" & ");
+  // NOTE: each path is double-quoted so that spaces in repo paths (e.g.
+  // "D:\1 Principal\...") survive cmd /c parsing unchanged.
+  const testBatch = suite.map((t) => `bun "${join(TESTS, t)}"`).join(" & ");
   console.log(`step 5 fixture-guard running: ${testBatch}`);
   // node (not bun): bun strips the `--` argument separator, which the guard
   // requires to split options from the command. node passes `--` through, and
   // normal mode (no --self-test) does not hit the guard's `require(...)` line.
-  const r5 = runBounded(
-    "5 fixture-guard",
+  // Use inheritIO: false so spawnSync captures the guard's stdout (verdict
+  // line) instead of passing it straight through to the terminal.
+  const r5 = run(
     "node",
     [
       "--experimental-strip-types",
@@ -496,8 +499,7 @@ ${changed.map((f) => `  ${f}`).join("\n")}`,
       "/c",
       testBatch,
     ],
-    900000,
-    ROOT,
+    { cwd: ROOT, timeoutMs: 900000, inheritIO: false },
   ); // 15 min
   const started = r5.code !== null || r5.timedOut; // code null + !timedOut = spawn never started
   // The guard's EXIT CODE reflects the INNER TEST COMMAND (known test failures),
@@ -507,17 +509,19 @@ ${changed.map((f) => `  ${f}`).join("\n")}`,
   //   no verdict found -> FAIL loudly (never a silent green)
   let pollution = false;
   let verdict = "no verdict found";
-  const m5 = r5.out.match(/fixture-guard:\s*OK\s*\(no tracked file changed/i);
+  const m5 = /ok\s*\(\s*no\s+tracked\s+file\s+changed/i.test(r5.out);
   if (m5) {
     pollution = false;
     verdict = "no pollution (OK)";
-  } else if (
-    /FIXTURE-GUARD-POLLUTION|pollution|tracked file changed/i.test(r5.out)
-  ) {
+  } else if (/fixture-guard-pollution|tracked files changed/i.test(r5.out)) {
     pollution = true;
     verdict = "POLLUTION detected";
   }
-  const step5Pass = started && !pollution && !r5.timedOut;
+  // If no verdict was found in the guard output, the guard never actually ran
+  // the tests (e.g. cmd /c choked on unquoted paths). FAIL loudly — never pass
+  // on "no verdict found".
+  const noVerdict = verdict === "no verdict found";
+  const step5Pass = started && !pollution && !r5.timedOut && !noVerdict;
   const innerExit = r5.timedOut
     ? "TIMED OUT"
     : started
@@ -530,7 +534,9 @@ ${changed.map((f) => `  ${f}`).join("\n")}`,
       ? `timed out after 15 min; inner command ${innerExit}`
       : !started
         ? `COULD NOT START: ${testBatch}`
-        : `pollution verdict: ${verdict}; inner command ${innerExit}; ran: ${testBatch}`,
+        : noVerdict
+          ? `NO GUARD VERDICT (guard never ran tests); inner command ${innerExit}; ran: ${testBatch}`
+          : `pollution verdict: ${verdict}; inner command ${innerExit}; ran: ${testBatch}`,
   );
 
   // step 6 flow map

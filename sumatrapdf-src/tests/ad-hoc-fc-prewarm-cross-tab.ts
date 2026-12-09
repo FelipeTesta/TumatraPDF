@@ -143,17 +143,31 @@ export async function testit(): Promise<void> {
     await sleep(1500);
 
     // --- R1/R2/R7: assert bg-scroll target was queued AND applied ---
-    const lines = readLogLines(logPath);
-    const bgScrollLines = lines.filter((l) => l.includes("prewarm bg-scroll"));
+    // Poll boundedly for the bg-scroll "applied=1" log line: the prewarm worker
+    // is asynchronous, so a fixed sleep is too short under load (flaky test).
+    // Poll every 250 ms up to 20 s. Keep the rule "budget=0 or no prewarm
+    // activity => FAIL, never skip" (gate SKIP=FAIL rule depends on it).
+    const pollInterval = 250;
+    const pollTimeout = 20000;
+    let bgScrollLines: string[] = [];
+    let appliedLines: string[] = [];
+    let prewarmActive = false;
+    const deadline = Date.now() + pollTimeout;
+    while (Date.now() < deadline) {
+      const lines = readLogLines(logPath);
+      bgScrollLines = lines.filter((l) => l.includes("prewarm bg-scroll"));
+      appliedLines = lines.filter((l) => l.includes("prewarm bg-scroll") && l.includes("applied=1"));
+      prewarmActive = lines.some((l) => l.includes("[fc][perf] prewarm epoch=") && !l.includes("n=0"));
+      if (appliedLines.length > 0) break;
+      await sleep(pollInterval);
+    }
     console.log(`[log] bg-scroll lines: ${JSON.stringify(bgScrollLines)}`);
 
-    const appliedLines = lines.filter((l) => l.includes("prewarm bg-scroll") && l.includes("applied=1"));
     // Under -for-testing FlashcardPrewarmBudget() always returns >= 1
     // (Commands_Flashcard.cpp: FlashcardPrewarmBudget skips the memory-pressure
     // / ewma>400 / tier-cap degrades), so the prewarm is guaranteed active and
     // this test proves the feature instead of passing vacuously. budget=0 can
     // still only happen outside -for-testing, where we keep the loud failure.
-    const prewarmActive = lines.some((l) => l.includes("[fc][perf] prewarm epoch=") && !l.includes("n=0"));
     if (!prewarmActive) {
       throw new Error(
         `Prewarm not active under -for-testing (budget should always be >= 1). ` +
@@ -162,7 +176,7 @@ export async function testit(): Promise<void> {
     }
     assert(
       appliedLines.length > 0,
-      `Expected bg-scroll applied=1 when prewarm active. Got: ${JSON.stringify(bgScrollLines)}`,
+      `Expected bg-scroll applied=1 when prewarm active (timed out after ${pollTimeout / 1000}s). Got: ${JSON.stringify(bgScrollLines)}`,
     );
 
     // --- R3: current tab's view did not move while the user reads it ---
