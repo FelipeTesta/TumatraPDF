@@ -46,6 +46,7 @@ const DEFAULT_SUITE = [
   "ad-hoc-fc-prewarm-cross-tab.ts",
   "ad-hoc-fc-filter-session-docs.ts",
   "ad-hoc-fc-chapter-label.ts",
+  "ad-hoc-fc-focus-button.ts",
   "ad-hoc-save-existing-pdf.ts",
   "ad-hoc-eta-vs-chapter-overlay.ts",
 ];
