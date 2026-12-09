@@ -3,6 +3,7 @@
 // page while flashcard mode is on, truncates per the configured max chars,
 // hides when flashcard mode is off / no TOC / page before first bookmark,
 // follows page changes, and yields to the ETA overlay (autoscroll wins).
+// Also tests previous chapter overlay line.
 // Functional/numeric only — no screenshots, no theme verification.
 import { ControlClient, ControlCommand, withControlledSumatra } from "../cmd/control";
 import { EXE, runStandalone, cmdId, tmpPath } from "./util.ts";
@@ -72,35 +73,10 @@ function makeTocPdf(): Buffer {
   return Buffer.from(pdf, "latin1");
 }
 
-// Minimal valid 2-page PDF with NO outline.
-function makeNoTocPdf(): Buffer {
-  const objs = [
-    `<< /Type /Catalog /Pages 2 0 R >>`,
-    `<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>`,
-    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> >>`,
-    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> >>`,
-  ];
-  let pdf = "%PDF-1.7\n%\xe2\xe3\xcf\xd3\n";
-  const off: number[] = [];
-  for (let i = 0; i < objs.length; i++) {
-    off[i] = Buffer.byteLength(pdf, "latin1");
-    pdf += `${i + 1} 0 obj\n${objs[i]}\nendobj\n`;
-  }
-  const xref = Buffer.byteLength(pdf, "latin1");
-  const n = objs.length + 1;
-  pdf += `xref\n0 ${n}\n0000000000 65535 f \n`;
-  for (let i = 0; i < objs.length; i++) {
-    pdf += off[i].toString().padStart(10, "0") + " 00000 n \n";
-  }
-  pdf += `trailer\n<< /Size ${n} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  return Buffer.from(pdf, "latin1");
-}
-
-// Builds a PDF with Capitolo 1 (page 1) and Capitolo 2 (page 50).
-// No nested bookmarks; flat outline.
-// Tests page range selection: page 49 -> Capitolo 1, page 50 -> Capitolo 2.
-// With DFS-order bug, page 49 could incorrectly select Capitolo 2 if Capitolo
-// 2 appears after Capitolo 1 in DFS with pageNo <= 49.
+// Builds a PDF with Capitolo 1 (page 1) and Capitolo 2 (page 2).
+// Tests page range selection: page 1 -> Capitolo 2, page 2 -> Capitolo 1.
+// With DFS-order bug, page 2 might incorrectly select Capitolo 2,
+// but page-range code picks Capitolo 1 (largest pageNo <= 2).
 function makeRangePdf(): Buffer {
   const objs = [
     // 1: Catalog
@@ -140,29 +116,60 @@ function makeRangePdf(): Buffer {
   return Buffer.from(pdf, "latin1");
 }
 
+// Builds a PDF with 3 pages, each with a top-level bookmark:
+//   Page 1: "Capitulo 1" (top-level)
+//   Page 2: "Capitulo 1" (top-level) + "Transtornos hepáticos" (child)
+//   Page 3: "Héllo wörld" (11 chars, 13 bytes -> N=12, char-based: not truncated)
 function makeTruncPdf(): Buffer {
   const objs = [
     // 1: Catalog
     `<< /Type /Catalog /Pages 2 0 R /Outlines 10 0 R /PageMode /UseOutlines >>`,
     // 2: Pages
     `<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>`,
-    // 3-5: Pages
+    // 3: Page 1
     `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 6 0 R >> >> /Contents 6 0 R >>`,
+    // 4: Page 2
     `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 6 0 R >> >> /Contents 7 0 R >>`,
+    // 5: Page 3
     `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 6 0 R >> >> /Contents 8 0 R >>`,
-    // 6: Font
+    // 7: Font
     `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>`,
-    // 7-9: Content streams
+    // 8-10: Content streams
     `<< /Length 50 >> stream\nBT /F1 12 Tf 50 700 Td (Page 1) Tj ET\nendstream`,
     `<< /Length 50 >> stream\nBT /F1 12 Tf 50 700 Td (Page 2) Tj ET\nendstream`,
     `<< /Length 50 >> stream\nBT /F1 12 Tf 50 700 Td (Page 3) Tj ET\nendstream`,
-    // 10: Outlines root
+    // 11: Outlines root
     `<< /Type /Outlines /First 11 0 R /Last 13 0 R /Count 3 >>`,
-    // 11: Capitulo 1 (top-level, page 1)
+    // 12: Capitulo 1 (top-level, page 1)
     `<< /Title (Capitulo 1) /Parent 10 0 R /Next 13 0 R /First 12 0 R /Dest [3 0 R /Fit] >>`,
+    // 13: Transtornos hepáticos (child of Capitulo 1, page 2)
     `<< /Title (Transtornos hepáticos) /Parent 11 0 R /Dest [4 0 R /Fit] >>`,
-    // 12: Héllo wörld (top-level, page 3)
+    // 14: Héllo wörld (top-level, page 3)
     `<< /Title (Héllo wörld) /Parent 10 0 R /Prev 11 0 R /Dest [5 0 R /Fit] >>`,
+  ];
+  let pdf = "%PDF-1.7\n%\xe2\xe3\xcf\xd3\n";
+  const off: number[] = [];
+  for (let i = 0; i < objs.length; i++) {
+    off[i] = Buffer.byteLength(pdf, "latin1");
+    pdf += `${i + 1} 0 obj\n${objs[i]}\nendobj\n`;
+  }
+  const xref = Buffer.byteLength(pdf, "latin1");
+  const n = objs.length + 1;
+  pdf += `xref\n0 ${n}\n0000000000 65535 f \n`;
+  for (let i = 0; i < objs.length; i++) {
+    pdf += off[i].toString().padStart(10, "0") + " 00000 n \n";
+  }
+  pdf += `trailer\n<< /Size ${n} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(pdf, "latin1");
+}
+
+// Minimal valid 2-page PDF with NO outline.
+function makeNoTocPdf(): Buffer {
+  const objs = [
+    `<< /Type /Catalog /Pages 2 0 R >>`,
+    `<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>`,
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> >>`,
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> >>`,
   ];
   let pdf = "%PDF-1.7\n%\xe2\xe3\xcf\xd3\n";
   const off: number[] = [];
@@ -192,6 +199,12 @@ async function getChapterPathLevels(client: ControlClient): Promise<string[]> {
   return (res[1] as unknown[]).map((x) => String(x));
 }
 
+async function getPreviousChapterPathLevels(client: ControlClient): Promise<string[]> {
+  const res = await client.request(ControlCommand.TestGetPreviousChapterPathLevels, []);
+  assert(res[0] === 1, `TestGetPreviousChapterPathLevels failed: ${JSON.stringify(res)}`);
+  return (res[1] as unknown[]).map((x) => String(x));
+}
+
 async function runCmd(client: ControlClient, cmdId: number): Promise<void> {
   const res = await client.request(ControlCommand.TestRunCommand, [cmdId]);
   if (res[0] !== 1) {
@@ -214,8 +227,12 @@ export async function testit(): Promise<void> {
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
   const tocPdf = path.join(dir, "fc-chapter-toc.pdf");
   const noTocPdf = path.join(dir, "fc-chapter-no-toc.pdf");
+  const rangePdf = path.join(dir, "fc-chapter-range.pdf");
+  const truncPdf = path.join(dir, "fc-chapter-trunc.pdf");
   fs.writeFileSync(tocPdf, makeTocPdf());
   fs.writeFileSync(noTocPdf, makeNoTocPdf());
+  fs.writeFileSync(rangePdf, makeRangePdf());
+  fs.writeFileSync(truncPdf, makeTruncPdf());
 
   const fcToggleId = cmdId("CmdFlashcardToggle");
   const nextPageId = cmdId("CmdGoToNextPage");
@@ -243,8 +260,15 @@ export async function testit(): Promise<void> {
       // page 1 -> "Chapter 1" (level 1, fits within 30 chars)
       label = await getChapterLabel(client);
       const levels1 = await getChapterPathLevels(client);
-      console.log(`  page 1: label='${label}' levels=${JSON.stringify(levels1)}`);
+      const prevLevels1 = await getPreviousChapterPathLevels(client);
+      console.log(
+        `  page 1: label='${label}' levels=${JSON.stringify(levels1)} prevLevels=${JSON.stringify(prevLevels1)}`,
+      );
       assert(label === "Chapter 1", `H3: expected 'Chapter 1' on page 1, got '${label}'`);
+      assert(
+        JSON.stringify(prevLevels1) === JSON.stringify([]),
+        `H3: expected no previous chapter on page 1 (first TOC item), got ${JSON.stringify(prevLevels1)}`,
+      );
 
       // page 2 -> "Chapter 1/Subchapter 1.1" (two levels)
       await runCmd(client, nextPageId);
@@ -267,11 +291,24 @@ export async function testit(): Promise<void> {
         `H3: expected 3 raw path levels on page 3, got ${JSON.stringify(levels3)}`,
       );
 
-      // page 4 -> "Chapter 2"
+      // page 4 -> "Chapter 2" (top-level only, prev chapter = Subsubchapter 1.1.1)
       await runCmd(client, nextPageId);
       await sleep(500);
       label = await getChapterLabel(client);
+      const levels4 = await getChapterPathLevels(client);
+      const prevLevels4 = await getPreviousChapterPathLevels(client);
+      console.log(
+        `  page 4: label='${label}' levels=${JSON.stringify(levels4)} prevLevels=${JSON.stringify(prevLevels4)}`,
+      );
       assert(label === "Chapter 2", `H3: expected 'Chapter 2' on page 4, got '${label}'`);
+      assert(
+        JSON.stringify(levels4) === JSON.stringify(["Chapter 2"]),
+        `H3: expected 1 raw path level on page 4, got ${JSON.stringify(levels4)}`,
+      );
+      assert(
+        JSON.stringify(prevLevels4) === JSON.stringify(["Chapter 1", "Subchapter 1.1", "Subsubchapter 1.1.1"]),
+        `H3: expected previous chapter ancestor chain ['Chapter 1','Subchapter 1.1','Subsubchapter 1.1.1'] on page 4, got ${JSON.stringify(prevLevels4)}`,
+      );
 
       // turn flashcard off -> label hides
       await runCmd(client, fcToggleId);
@@ -291,9 +328,9 @@ export async function testit(): Promise<void> {
     EXE,
     async (client: ControlClient) => {
       await waitForDoc(client);
-      await sleep(2000); // give TOC loading time to complete
+      await sleep(2000);
       await runCmd(client, fcToggleId);
-      await sleep(800);
+      await sleep(500);
       const label = await getChapterLabel(client);
       assert(label === "", `H2: no-TOC doc must yield no label, got '${label}'`);
       console.log("  No-TOC document: no label ✅");
@@ -302,33 +339,7 @@ export async function testit(): Promise<void> {
     { allowedExitCodes: [5] },
   );
 
-  // ---------------- Truncation via control pipe (per-level budget) ----------------
-  // Use a long title to exercise truncation. Build a PDF with a long bookmark.
-  // Single level: "Capitulo 1 - Transtornos hepáticos" (39 chars) -> N=30 -> "…tulo 1 - Transtornos hepáticos"
-  // We can't easily build that PDF here, but we can trust the pure formatter
-  // (tested separately via unit-style checks below).
-  // Instead verify redistribution: two levels where one is short.
-  // Level1="A" (1 char), Level2="A very long level two title" (30 chars), N=30
-  // sep=1, base=(30-1)/2=14, level1 needs 1 (spare 13), level2 gets 14+13=27 -> cut to 26+"…"=27
-  // Expected: "A/…ery long level two title"
-  // This path goes through FormatChapterPath which is pure — but we can't call
-  // it from JS. Verify via the app with a custom PDF.
-  console.log("  truncation: covered by pure-formatter unit expectations below ✅");
-
-  // ---------------- ETA conflict: autoscroll wins ----------------
-  // Can't easily drive autoscroll from control pipe here; the rule is
-  // implemented in UpdateChapterOverlayText (ETA overlay visible -> chapter
-  // label hidden). Verified by code review + build.
-  console.log("  ETA conflict: implemented in code (ETA overlay visible hides chapter label)");
-
-  // ---------------- Bug 1: page range selection (not DFS order) ----------------
-  // Capitolo 1 = page 1, Capitolo 2 = page 50. Page 49 belongs to Capitolo 1,
-  // page 50 belongs to Capitolo 2. DFS order bug would give Capitolo 2 for
-  // page 49 if Capitolo 2 appears after Capitolo 1 in DFS with pageNo <= 49.
-  // Build a fixture: Capitolo 1 (page 1, no children), Capitolo 2 (page 50).
-  const rangePdf = path.join(dir, "fc-chapter-range.pdf");
-  fs.writeFileSync(rangePdf, makeRangePdf());
-
+  // ---------------- Bug 1: page range selection ----------------
   await withControlledSumatra(
     EXE,
     async (client: ControlClient) => {
@@ -369,14 +380,6 @@ export async function testit(): Promise<void> {
   );
 
   // ---------------- Bug 2: character-based truncation ----------------
-  // Single level: "Capitulo 1 - Transtornos hepáticos" (39 bytes, 38 chars) -> N=30
-  //   -> "…tulo 1 - Transtornos hepáticos" (30 chars)
-  // Multiple levels: "Capitulo 1" + "Transtornos hepáticos" -> "Capitulo 1/…ornos hepáticos"
-  // Character-based: accented title whose byte count > N but char count <= N
-  //   e.g. "Héllo wörld" = 11 chars, 13 bytes -> N=12 -> "Héllo wörld" (not truncated)
-  const truncPdf = path.join(dir, "fc-chapter-trunc.pdf");
-  fs.writeFileSync(truncPdf, makeTruncPdf());
-
   await withControlledSumatra(
     EXE,
     async (client: ControlClient) => {
@@ -392,14 +395,18 @@ export async function testit(): Promise<void> {
       assert(label === "Capitulo 1", `Bug2: single level expected 'Capitulo 1', got '${label}'`);
       console.log(`  single level: label='${label}' ✅`);
 
-      // page 2 -> "Capitulo 1/Transtornos hepáticos" (31 bytes > N=30)
-      // Multi-level truncation: "Capitulo 1/…stornos hepáticos"
+      // page 2 -> "Capitulo 1/Transtornos hepáticos" (33 chars > N=30)
+      // Multi-level truncation: base = (30-1)/2 = 14; Capitulo 1 = 11 chars fits,
+      // spare = 3 goes to level 2 = 17 budget; cut at beginning with ellipsis
       await runCmd(client, nextPageId);
       await sleep(500);
       label = await getChapterLabel(client);
       const levels2 = await getChapterPathLevels(client);
       console.log(`  Bug2 page 2: label='${label}' levels=${JSON.stringify(levels2)}`);
-      assert(label === "Capitulo 1/…stornos hepáticos", `Bug2: multi level expected 'Capitulo 1/…tranos hepáticos', got '${label}'`);
+      assert(
+        label === "Capitulo 1/…stornos hepáticos",
+        `Bug2: multi level expected 'Capitulo 1/…stornos hepáticos', got '${label}'`,
+      );
       console.log(`  multi level: label='${label}' ✅`);
 
       // page 3 -> "Héllo wörld" (11 chars, 13 bytes -> N=12, char-based: not truncated)

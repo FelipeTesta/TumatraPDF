@@ -73,6 +73,46 @@ static TocItem* FindContainingItem(TocTree* toc, int physPageNo) {
     return best;
 }
 
+// Pure: the previous TOC item relative to `item` in flattened document order,
+// skipping `item`'s own ancestors (which appear before it in DFS order).
+// Returns nullptr when there is no previous chapter (e.g. first item).
+static TocItem* FindPreviousItem(TocTree* toc, TocItem* item) {
+    if (!toc || !toc->root || !item) {
+        return nullptr;
+    }
+    Vec<TocItem*> flat;
+    for (TocItem* child = toc->root->child; child; child = child->next) {
+        FlattenTocWithPages(child, flat);
+    }
+    // Find `item` in flat.
+    int itemIdx = -1;
+    for (int i = 0; i < len(flat); i++) {
+        if (flat[i] == item) {
+            itemIdx = i;
+            break;
+        }
+    }
+    if (itemIdx < 0) {
+        return nullptr;
+    }
+    // Walk backwards from itemIdx - 1, skipping ancestors of `item`.
+    for (int i = itemIdx - 1; i >= 0; i--) {
+        TocItem* cand = flat[i];
+        // Skip ancestors of `item`.
+        bool isAncestor = false;
+        for (TocItem* cur = item->parent; cur; cur = cur->parent) {
+            if (cur == cand) {
+                isAncestor = true;
+                break;
+            }
+        }
+        if (!isAncestor) {
+            return cand;
+        }
+    }
+    return nullptr;
+}
+
 FlashcardChapterPath FlashcardChapterPathForPage(TocTree* toc, int physPageNo) {
     FlashcardChapterPath res;
     TocItem* item = FindContainingItem(toc, physPageNo);
@@ -81,9 +121,18 @@ FlashcardChapterPath FlashcardChapterPathForPage(TocTree* toc, int physPageNo) {
         return res; // empty levels
     }
     Str ii{item->title.s, item->title.len};
-    logf("[fc-chapter] FindContainingItem(physPageNo=%d) -> item->pageNo=%d title='%s'\n",
-         physPageNo, item->pageNo, ii);
+    logf("[fc-chapter] FindContainingItem(physPageNo=%d) -> item->pageNo=%d title='%s'\n", physPageNo, item->pageNo,
+         ii);
     CollectAncestorChain(item, res.levels);
+
+    // Previous chapter: item immediately before `item` in flattened order,
+    // skipping `item`'s own ancestors.
+    TocItem* prev = FindPreviousItem(toc, item);
+    if (prev) {
+        Str pi{prev->title.s, prev->title.len};
+        logf("[fc-chapter] FindPreviousItem -> prev pageNo=%d title='%s'\n", prev->pageNo, pi);
+        CollectAncestorChain(prev, res.prevLevels);
+    }
     return res;
 }
 
@@ -114,11 +163,11 @@ static Str TruncateLevel(const Str& title, int budget) {
         sb.Append(Str{kEllipsis, 3});
         return sb.TakeStr();
     }
-    int keep = budget - 1; // characters from the end
+    int keep = budget - 1;               // characters from the end
     const int startCodepoint = n - keep; // codepoint index where kept portion starts
     int startByte = Utf8CodepointToByteIndex(title, startCodepoint);
-    int byteLen = title.s ? title.len : 0; // byte count, not char count
-    sb.Append(Str{"\xE2\x80\xA6", 3}); // ellipsis U+2026
+    int byteLen = title.s ? title.len : 0;                    // byte count, not char count
+    sb.Append(Str{"\xE2\x80\xA6", 3});                        // ellipsis U+2026
     sb.Append(Str{title.s + startByte, byteLen - startByte}); // bytes from startByte to end
     return sb.TakeStr();
 }
@@ -205,18 +254,49 @@ static LRESULT CALLBACK WndProcChapterOverlay(HWND hwnd, UINT msg, WPARAM wp, LP
             HDC hdc = BeginPaint(hwnd, &ps);
             RECT rc;
             GetClientRect(hwnd, &rc);
-            HBRUSH hBrush = CreateSolidBrush(kChapterOverlayKeyColor);
-            FillRect(hdc, &rc, hBrush);
-            DeleteObject(hBrush);
-            InflateRect(&rc, -4, -2);
+            // Solid black background; LWA_ALPHA blends it with page content.
             HBRUSH bg = CreateSolidBrush(RGB(0, 0, 0));
             FillRect(hdc, &rc, bg);
             DeleteObject(bg);
-            SetBkMode(hdc, TRANSPARENT);
-            SetTextColor(hdc, RGB(255, 255, 255));
-            wchar_t text[64] = {};
-            GetWindowTextW(hwnd, text, dimof(text));
-            DrawTextW(hdc, text, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            HFONT hFontMain = CreateFontW(DpiScale(hwnd, 14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                          OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                                          DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+            HFONT hFontPrev = CreateFontW(DpiScale(hwnd, 12), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                          OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                                          DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+            // Read window text once, split on first newline.
+            wchar_t buf[256] = {};
+            GetWindowTextW(hwnd, buf, dimof(buf));
+            int sep = -1;
+            for (int i = 0; buf[i]; i++) {
+                if (buf[i] == '\n') {
+                    sep = i;
+                    break;
+                }
+            }
+            int margin = DpiScale(hwnd, 2);
+            int midY = rc.top + (rc.bottom - rc.top) / 2;
+            // Draw previous line (top portion, dimmer gray).
+            if (sep >= 0) {
+                buf[sep] = L'\0';
+                HFONT hOld = (HFONT)SelectObject(hdc, hFontPrev);
+                SetTextColor(hdc, RGB(150, 150, 150));
+                SetBkMode(hdc, TRANSPARENT);
+                RECT topRc = {rc.top, rc.top, rc.right, midY};
+                DrawTextW(hdc, buf, sep, &topRc, DT_CENTER | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
+                SelectObject(hdc, hOld);
+            }
+            // Draw current line (bottom portion, white).
+            const wchar_t* cur = sep >= 0 ? buf + sep + 1 : buf;
+            if (*cur) {
+                HFONT hOld2 = (HFONT)SelectObject(hdc, hFontMain);
+                SetTextColor(hdc, RGB(255, 255, 255));
+                RECT botRc = {rc.top, midY, rc.right, rc.bottom};
+                DrawTextW(hdc, cur, -1, &botRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                SelectObject(hdc, hOld2);
+            }
+            DeleteObject(hFontMain);
+            DeleteObject(hFontPrev);
             EndPaint(hwnd, &ps);
             return 0;
         }
@@ -249,13 +329,12 @@ void CreateChapterLabel(MainWindow* win) {
     RECT rcCanvas;
     GetWindowRect(win->hwndCanvas, &rcCanvas);
     MapWindowPoints(HWND_DESKTOP, GetParent(win->hwndCanvas), (LPPOINT)&rcCanvas, 2);
-    int dx = DpiScale(win->hwndFrame, 200); // width for chapter path text
-    int dy = DpiScale(win->hwndFrame, 22);
+    int dx = DpiScale(win->hwndFrame, 240); // width for chapter path text
+    int dy = DpiScale(win->hwndFrame, 44);  // height for two lines (two pills)
     // Hidden until first page has a TOC chapter (UpdateChapterOverlayText shows it).
-    HWND h =
-        CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT, kChapterOverlayClass, L"", WS_CHILD,
-                        rcCanvas.left, rcCanvas.top, dx, dy, GetParent(win->hwndCanvas),
-                        (HMENU) nullptr, GetModuleHandleW(nullptr), nullptr);
+    HWND h = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT, kChapterOverlayClass, L"", WS_CHILD, rcCanvas.left,
+                             rcCanvas.top, dx, dy, GetParent(win->hwndCanvas), (HMENU) nullptr,
+                             GetModuleHandleW(nullptr), nullptr);
     win->flashcard.hwndChapterLabel = h;
     SetLayeredWindowAttributes(h, kChapterOverlayKeyColor, 0, LWA_COLORKEY);
     PositionChapterLabel(win);
@@ -263,6 +342,7 @@ void CreateChapterLabel(MainWindow* win) {
 
 // Positions the chapter overlay at the bottom-left corner of the canvas.
 // ETA overlay is bottom-right; chapter label is bottom-left so they never overlap.
+// Window height is larger to accommodate two lines.
 void PositionChapterLabel(MainWindow* win) {
     HWND hwndLabel = win->flashcard.hwndChapterLabel;
     if (!hwndLabel || !win->hwndCanvas) {
@@ -272,7 +352,7 @@ void PositionChapterLabel(MainWindow* win) {
     GetWindowRect(win->hwndCanvas, &rcCanvas);
     MapWindowPoints(HWND_DESKTOP, GetParent(win->hwndCanvas), (LPPOINT)&rcCanvas, 2);
     int dx = DpiScale(win->hwndFrame, 240); // width for long chapter paths
-    int dy = DpiScale(win->hwndFrame, 22);
+    int dy = DpiScale(win->hwndFrame, 44);  // height for two lines
     int margin = DpiScale(win->hwndFrame, 8);
     int x = margin; // bottom-left
     int y = (rcCanvas.bottom - rcCanvas.top) - dy - margin;
@@ -282,7 +362,8 @@ void PositionChapterLabel(MainWindow* win) {
 // Per-window chapter overlay state (no MainWindow.h changes beyond the handle).
 namespace {
 static int gLastPhysPage = -1;
-static Str gLastText; // owned (str::Dup), freed on replace/clear
+static Str gLastText;     // owned (str::Dup), freed on replace/clear
+static Str gLastPrevText; // owned (str::Dup), freed on replace/clear
 } // namespace
 
 void UpdateChapterOverlayText(MainWindow* win) {
@@ -294,6 +375,8 @@ void UpdateChapterOverlayText(MainWindow* win) {
         gLastPhysPage = -1;
         str::Free(gLastText);
         gLastText = {};
+        str::Free(gLastPrevText);
+        gLastPrevText = {};
         return;
     }
 
@@ -332,16 +415,20 @@ void UpdateChapterOverlayText(MainWindow* win) {
         }
         str::Free(gLastText);
         gLastText = {};
+        str::Free(gLastPrevText);
+        gLastPrevText = {};
         gLastPhysPage = physPage;
         return;
     }
 
     int maxChars = gGlobalPrefs->flashcardSettings.flashcardChapterMaxChars;
     Str text = FormatChapterPath(path.levels, maxChars);
+    Str prevText = FormatChapterPath(path.prevLevels, maxChars);
 
     // No change since last time: just advance the page cache.
-    if (gLastText.s && str::Eq(gLastText, text)) {
+    if (gLastText.s && str::Eq(gLastText, text) && gLastPrevText.s && str::Eq(gLastPrevText, prevText)) {
         str::Free(text);
+        str::Free(prevText);
         gLastPhysPage = physPage;
         return;
     }
@@ -353,18 +440,39 @@ void UpdateChapterOverlayText(MainWindow* win) {
     HWND hwndLabel = win->flashcard.hwndChapterLabel;
     if (!hwndLabel) {
         str::Free(gLastText);
+        str::Free(gLastPrevText);
         str::Free(text);
+        str::Free(prevText);
         gLastText = {};
+        gLastPrevText = {};
         gLastPhysPage = physPage;
         return;
     }
 
-    HwndSetText(hwndLabel, text);
+    // Build combined text: previous line (top) + newline + current line (bottom).
+    // Format: "prevLevel1/prevLevel2/...\nmainLevel1/mainLevel2/..."
+    str::Builder combined;
+    for (int i = 0; i < len(path.prevLevels); i++) {
+        if (i > 0) {
+            combined.AppendChar('/');
+        }
+        Str t = TruncateLevel(path.prevLevels[i], maxChars);
+        combined.Append(t);
+        str::Free(t);
+    }
+    combined.AppendChar('\n');
+    combined.Append(text);
+    // NOTE: do NOT str::Free(text) here — gLastText = text below takes
+    // ownership of text's buffer. Freeing first leaves gLastText dangling
+    // (double-free at str::Free+0x16 on the next replace/clear).
+    HwndSetText(hwndLabel, combined.TakeStr());
     ShowWindow(hwndLabel, SW_SHOW);
     HwndInvalidateRect(hwndLabel, HwndClientRect(hwndLabel), false);
 
     str::Free(gLastText);
+    str::Free(gLastPrevText);
     gLastText = text;
+    gLastPrevText = prevText;
     gLastPhysPage = physPage;
 }
 
@@ -372,8 +480,14 @@ void ClearChapterOverlayState() {
     gLastPhysPage = -1;
     str::Free(gLastText);
     gLastText = {};
+    str::Free(gLastPrevText);
+    gLastPrevText = {};
 }
 
 Str GetChapterLabelText() {
     return gLastText;
+}
+
+Str GetPreviousChapterLabelText() {
+    return gLastPrevText;
 }

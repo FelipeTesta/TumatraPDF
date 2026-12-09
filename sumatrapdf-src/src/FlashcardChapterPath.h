@@ -11,6 +11,10 @@ struct TocTree;
 struct FlashcardChapterPath {
     // titles from root-level item down to the containing item (inclusive)
     Vec<Str> levels;
+    // titles from root-level item down to the PREVIOUS chapter's containing
+    // item (inclusive), empty when there is no previous chapter (e.g. first
+    // item in document order). Same truncation rules as `levels`.
+    Vec<Str> prevLevels;
 };
 
 // Pure: find the last TOC item (document order) whose pageNo <= physPageNo,
@@ -49,6 +53,9 @@ void UpdateChapterOverlayText(MainWindow* win);
 
 // Returns the current chapter label text (empty if none). For the control pipe.
 Str GetChapterLabelText();
+
+// Returns the previous chapter label text (empty if none). For testing.
+Str GetPreviousChapterLabelText();
 
 // Call when the overlay window is destroyed (e.g. toolbar re-create) to clear
 // the cached page/text state.
