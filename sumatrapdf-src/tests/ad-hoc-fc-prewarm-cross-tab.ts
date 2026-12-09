@@ -43,6 +43,24 @@ function readLogLines(logPath: string): string[] {
   return fs.readFileSync(logPath, "utf8").split("\n");
 }
 
+// Poll app log lines boundedly until a predicate matches or deadline passes.
+// Throws if the predicate never matches (never skips).
+async function pollLogFor(
+  logPath: string,
+  predicate: (line: string) => boolean,
+  pollInterval = 250,
+  pollTimeout = 30000,
+): Promise<string[]> {
+  const deadline = Date.now() + pollTimeout;
+  while (Date.now() < deadline) {
+    const lines = readLogLines(logPath);
+    const matches = lines.filter(predicate);
+    if (matches.length > 0) return matches;
+    await sleep(pollInterval);
+  }
+  return [];
+}
+
 export async function testit(): Promise<void> {
   const fixturePdf = path.join("ext", "a-zlib", "zlib.3.pdf");
   const fixtureAbs = path.resolve(fixturePdf);
@@ -140,7 +158,17 @@ export async function testit(): Promise<void> {
     // studyOrder[0] = card A (tab 1) -> current tab stays on tab 1
     // studyOrder[1] = card B (tab 2) -> prewarmer bg-scrolls tab 2
     await client.request(ControlCommand.TestRunCommand, [fcStudyId]);
-    await sleep(1500);
+    // Wait for cross-doc study scope to be active. BuildFilteredStudyOrder logs
+    // "scope=global-session" when it rebuilds the study order, which only
+    // happens after study mode is running with crossDocSession=ON. Poll
+    // boundedly instead of a fixed sleep so the test is not flaky under load.
+    const studyLines = await pollLogFor(logPath, (l) => l.includes("scope=global-session"), 250, 30000);
+    if (studyLines.length === 0) {
+      throw new Error(
+        "Study mode did not start: no 'scope=global-session' log line. " +
+          "Cross-doc session scope is not active, so prewarm cannot bg-scroll.",
+      );
+    }
 
     // --- R1/R2/R7: assert bg-scroll target was queued AND applied ---
     // Poll boundedly for the bg-scroll "applied=1" log line: the prewarm worker

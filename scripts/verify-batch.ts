@@ -482,7 +482,23 @@ ${changed.map((f) => `  ${f}`).join("\n")}`,
   // is the point of step 5; test pass/fail is step 4).
   // NOTE: each path is double-quoted so that spaces in repo paths (e.g.
   // "D:\1 Principal\...") survive cmd /c parsing unchanged.
-  const testBatch = suite.map((t) => `bun "${join(TESTS, t)}"`).join(" & ");
+  // Exclude baseline-known hanging tests from the guard batch: they hang by
+  // design and would block the entire cmd chain, causing a 15-minute step
+  // timeout instead of a clean pollution verdict. Derive the exclusion from
+  // the baseline file's "hangs": true marker.
+  const hangingTests = new Set(
+    baseline.knownFailures.filter((e) => e.hangs).map((e) => e.name),
+  );
+  const guardSuite = suite.filter((t) => !hangingTests.has(t));
+  const excludedTests = suite.filter((t) => hangingTests.has(t));
+  const testBatch = guardSuite
+    .map((t) => `bun "${join(TESTS, t)}"`)
+    .join(" & ");
+  if (excludedTests.length > 0) {
+    console.log(
+      `step 5 fixture-guard: excluding hanging tests from batch: ${excludedTests.join(", ")} (baseline "hangs": true)`,
+    );
+  }
   console.log(`step 5 fixture-guard running: ${testBatch}`);
   // node (not bun): bun strips the `--` argument separator, which the guard
   // requires to split options from the command. node passes `--` through, and
