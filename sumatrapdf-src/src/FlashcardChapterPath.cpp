@@ -42,9 +42,13 @@ static void CollectAncestorChain(TocItem* item, Vec<Str>& out) {
     }
 }
 
-// Pure: last TOC item in document order whose pageNo <= physPageNo.
-// That item's range covers the page (its range runs from its own page to the
-// page before the next flattened item, or end of doc for the last one).
+// Pure: the TOC item whose page RANGE covers physPageNo.
+// An item's range starts at its own pageNo and ends immediately before the
+// next item's start page (in ascending page order). Among items whose
+// pageNo <= physPageNo, the containing item is the one with the LARGEST
+// pageNo (ties -> first in document order). This is independent of DFS order:
+// e.g. Capitolo 1 (page 1) and Capitolo 2 (page 50) -> page 49 selects
+// Capitolo 1, not Capitolo 2.
 static TocItem* FindContainingItem(TocTree* toc, int physPageNo) {
     if (!toc || !toc->root) {
         return nullptr;
@@ -55,11 +59,17 @@ static TocItem* FindContainingItem(TocTree* toc, int physPageNo) {
         FlattenTocWithPages(child, flat);
     }
     TocItem* best = nullptr;
+    int bestPageNo = -1;
     for (int i = 0; i < len(flat); i++) {
-        if (flat[i]->pageNo <= physPageNo) {
-            best = flat[i]; // document order: keep the last one that qualifies
+        Str ti{flat[i]->title.s, flat[i]->title.len};
+        logf("[fc-chapter]   flat[%d] pageNo=%d title='%s'\n", i, flat[i]->pageNo, ti);
+        if (flat[i]->pageNo <= physPageNo && flat[i]->pageNo > bestPageNo) {
+            bestPageNo = flat[i]->pageNo;
+            best = flat[i]; // ties: first in document order wins (strictly greater)
         }
     }
+    Str bi{best ? best->title.s : nullptr, best ? best->title.len : 0};
+    logf("[fc-chapter] FindContainingItem -> best pageNo=%d title='%s'\n", best ? best->pageNo : -1, bi);
     return best;
 }
 
@@ -67,8 +77,12 @@ FlashcardChapterPath FlashcardChapterPathForPage(TocTree* toc, int physPageNo) {
     FlashcardChapterPath res;
     TocItem* item = FindContainingItem(toc, physPageNo);
     if (!item) {
+        logf("[fc-chapter] FindContainingItem returned nullptr for physPageNo=%d\n", physPageNo);
         return res; // empty levels
     }
+    Str ii{item->title.s, item->title.len};
+    logf("[fc-chapter] FindContainingItem(physPageNo=%d) -> item->pageNo=%d title='%s'\n",
+         physPageNo, item->pageNo, ii);
     CollectAncestorChain(item, res.levels);
     return res;
 }
@@ -76,13 +90,14 @@ FlashcardChapterPath FlashcardChapterPathForPage(TocTree* toc, int physPageNo) {
 // ---- pure truncation formatter ----------------------------------------------
 
 static int StrLenChars(const Str& s) {
-    return len(s);
+    // Count UTF-8 codepoints (characters), not bytes. '…' (U+2026) counts as 1.
+    return Utf8CodepointCount(s);
 }
 
-// Truncate a single level's title to fit `budget` chars, cutting the excess
-// at the BEGINNING and prefixing '…' when it doesn't fit.
+// Truncate a single level's title to fit `budget` characters, cutting the
+// excess at the BEGINNING and prefixing '…' when it doesn't fit.
 // Always returns a heap-allocated Str (caller must str::Free). Never exceeds
-// `budget` bytes.
+// `budget` characters (counting the ellipsis as 1 character).
 static Str TruncateLevel(const Str& title, int budget) {
     str::Builder sb;
     if (budget <= 0) {
@@ -94,17 +109,17 @@ static Str TruncateLevel(const Str& title, int budget) {
         return sb.TakeStr();
     }
     if (budget < 2) {
-        // Only room for the ellipsis itself (… = U+2026, 3 UTF-8 bytes: E2 80 A6).
+        // Only room for the ellipsis itself (… = U+2026, 1 character).
         static char kEllipsis[] = "\xE2\x80\xA6";
         sb.Append(Str{kEllipsis, 3});
         return sb.TakeStr();
     }
-    int keep = budget - 1; // chars from the end
-    const char* src = title.s + (n - keep);
+    int keep = budget - 1; // characters from the end
+    const int startCodepoint = n - keep; // codepoint index where kept portion starts
+    int startByte = Utf8CodepointToByteIndex(title, startCodepoint);
+    int byteLen = title.s ? title.len : 0; // byte count, not char count
     sb.Append(Str{"\xE2\x80\xA6", 3}); // ellipsis U+2026
-    for (int i = 0; i < keep; i++) {
-        sb.AppendChar(src[i]);
-    }
+    sb.Append(Str{title.s + startByte, byteLen - startByte}); // bytes from startByte to end
     return sb.TakeStr();
 }
 
