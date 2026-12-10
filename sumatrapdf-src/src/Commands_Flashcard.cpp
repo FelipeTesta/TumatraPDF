@@ -555,6 +555,10 @@ static DWORD WINAPI FlashcardPrewarmWorker(void*) {
         EnterCriticalSection(&gFcWarmLock);
         if (len(gFcWarmQueue) > 0) {
             job = gFcWarmQueue[0];
+            // slice F7: Release the job's inner extraPages buffer before
+            // RemoveAt overwrites this element (RemoveAt memmoves without
+            // freeing Vec members, so the buffer would leak).
+            gFcWarmQueue[0].extraPages.FreeEls();
             gFcWarmQueue.RemoveAt(0);
             if (job.epoch == gFcWarmEpoch && gFcWarmActive < 4) {
                 InterlockedIncrement(&gFcWarmActive);
@@ -578,7 +582,11 @@ static DWORD WINAPI FlashcardPrewarmWorker(void*) {
         }
         if (job.wantTile && job.dm && gRenderCache) {
             if (job.epoch == gFcWarmEpoch && !job.dm->pauseRendering && job.dm->ValidPageNo(job.vPage)) {
-                gRenderCache->RequestRenderingSpeculative(job.dm, job.vPage, TilePosition(), true, nullptr);
+                // slice A2: request the REAL tile(s) so PaintTile finds the warmed
+                // bitmap (Find compares e->tile == *tile, RenderCache.cpp:164).
+                // RequestRenderingSpeculativeTile does NOT clearQueueForPage, so it
+                // does not evict the visible page's work.
+                gRenderCache->RequestRenderingSpeculativeTile(job.dm, job.vPage);
             }
         }
         InterlockedDecrement(&gFcWarmActive);
@@ -593,6 +601,11 @@ void FlashcardPrewarmInvalidate() {
     }
     EnterCriticalSection(&gFcWarmLock);
     int dropped = len(gFcWarmQueue);
+    // slice F7: release each queued job's inner extraPages buffer before Reset
+    // (Reset frees the outer array but not each FcWarmJob's Vec<int> buffer).
+    for (int i = 0; i < dropped; i++) {
+        gFcWarmQueue[i].extraPages.FreeEls();
+    }
     gFcWarmQueue.Reset();
     LeaveCriticalSection(&gFcWarmLock);
     // The epoch filter in the worker already discards stale jobs (epoch
@@ -1000,7 +1013,6 @@ bool FlashcardWaitForSaveWorker() {
 }
 
 static void FlashcardPrewarmEnqueue(MainWindow* win, int fromIdx) {
-    win->flashcard.prewarmFilledForIdx = fromIdx;
     auto& order = win->flashcard.studyOrder;
     if (fromIdx < 0 || fromIdx + 1 >= len(order)) {
         logf("[fc][perf] prewarm skipped: no next card (fromIdx=%d orderLen=%d)\n", fromIdx, len(order));
@@ -1025,6 +1037,7 @@ static void FlashcardPrewarmEnqueue(MainWindow* win, int fromIdx) {
     logf("[fc][perf] prewarm epoch=%d n=%d ewma=%.0fms\n", (int)gFcWarmEpoch, n, ewma);
     int tileReqs = 0, nWarmed = 0;
     WindowTab* warmed[2] = {nullptr, nullptr};
+    bool anyEnqueued = false; // slice A3: only mark prewarmed after a successful enqueue
     for (int i = fromIdx + 1; i < len(order) && i <= fromIdx + n2; i++) {
         bool isD1 = i <= fromIdx + n;
         FlashcardQueueEntry& e = order[i];
@@ -1095,7 +1108,11 @@ static void FlashcardPrewarmEnqueue(MainWindow* win, int fromIdx) {
         if (tileReqs < 2) {
             int vPage = dm->PhysicalToVirtualPage(card.pageNo, card.bounds);
             if (dm->ValidPageNo(vPage)) {
-                bool requireNearby = (isD1 && sameTab);
+                // slice A3: drop the requireNearby gate for same-tab d1 cards —
+                // the speculative request carries a valid renderFinishedCb
+                // (RenderCache.cpp) that protects the visible page, so we
+                // no longer block the tile warm unless the page is nearby.
+                bool requireNearby = false; // was (isD1 && sameTab)
                 if (!requireNearby || dm->PageVisibleNearby(vPage)) {
                     job.wantTile = true;
                     job.vPage = vPage;
@@ -1110,8 +1127,12 @@ static void FlashcardPrewarmEnqueue(MainWindow* win, int fromIdx) {
             break;
         }
         gFcWarmQueue.Append(job);
+        anyEnqueued = true; // slice A3: mark filled only after a successful enqueue
         LeaveCriticalSection(&gFcWarmLock);
         SetEvent(gFcWarmSignal);
+    }
+    if (anyEnqueued) {
+        win->flashcard.prewarmFilledForIdx = fromIdx;
     }
 }
 
@@ -1153,7 +1174,8 @@ static void FlashcardPrefetchRenderUpcoming(MainWindow* win, int fromIdx) {
         if (gRenderCache->IsRenderQueueFull()) {
             break;
         }
-        gRenderCache->RequestRenderingSpeculative(dm, vPage, TilePosition(), true, nullptr);
+        // slice A2: request the REAL tile(s) so PaintTile finds the warmed bitmap
+        gRenderCache->RequestRenderingSpeculativeTile(dm, vPage);
         logf("[fc][perf] prefetch-render idx=%d card=%d page=%d (virtual %d) zoom=%.2f -> requested (speculative)\n", i,
              e.cardIdx, card.pageNo, vPage, zoom);
         done++;
@@ -1443,16 +1465,17 @@ static void HandleFlashcardRate(MainWindow* win, int rating) {
         scanMs, statsMs, toolbarMs, sidebarMs, navMs, rerenderMs, totalMs, len(e.tab->flashcard.cards),
         len(e.tab->flashcard.studyDoc.states));
 
-    // TASK 2(c): EWMA now measures the CRITICAL path duration (totalMs from the
-    // rate: log) instead of just the navigation inner time. This makes the
-    // adaptive budget react to the real user-visible cost. Keep the 0.7/0.3
+    // TASK 2(c) / slice F4: EWMA measures the NAVIGATION cost (navMs from the
+    // rate: log) rather than the whole rating duration. This keeps the adaptive
+    // tile-prewarm budget reactive to the actual job cost (blit time) instead of
+    // collapsing to n=1 because of a slow full-page render. Keep the 0.7/0.3
     // smoothing and the 2000 ms clamp.
     // No pathological feedback loop: EWMA feeds FlashcardPrewarmBudget (tile
     // prewarm gate only). The page-info PREFETCH has its own floor (count >= 1
     // via FlashcardPrefetchCount) and runs SYNCHRONOUSLY before Navigate, so it
     // is EWMA-independent. The tile prewarm only affects tile blit time, not
     // page parse. Bounded by: prefetch floor + 2000 ms clamp + tier cap (max 2).
-    double ewmaDt = (double)totalMs;
+    double ewmaDt = (double)navMs;
     if (ewmaDt > 2000.0) {
         ewmaDt = 2000.0;
     }

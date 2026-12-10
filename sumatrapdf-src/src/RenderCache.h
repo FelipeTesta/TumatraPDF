@@ -234,6 +234,12 @@ struct RenderCache {
                           const PredictiveChain* chain = nullptr);
     void RequestRenderingSpeculative(DisplayModel* dm, int pageNo, TilePosition tile, bool clearQueueForPage = true,
                                      const PredictiveChain* chain = nullptr);
+    /* Speculative variant that requests the REAL tile(s) of a page (mirrors
+       RequestRendering(dm, pageNo)) so the warmed bitmap IS found by PaintTile,
+       which looks up the exact TilePosition. Does NOT clear the queue for the
+       page (clearQueueForPage=false) so it does not evict the visible page's
+       work. Used by the flashcard prewarmer (slice A2). */
+    void RequestRenderingSpeculativeTile(DisplayModel* dm, int pageNo);
     void RequestRenderingInternal(DisplayModel* dm, int pageNo, TilePosition tile, bool clearQueueForPage,
                                   const PredictiveChain* chain, bool speculative);
     void RequestPredictiveRendering(DisplayModel* dm, int originPageNo, const int* pages, int nPages);
