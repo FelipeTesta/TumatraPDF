@@ -27,12 +27,15 @@
 // failed. Dependency-free: bun + node stdlib only. Windows-safe (PowerShell 5.1).
 // English + caveman output.
 //
-// NOTE: the operator holds the T1 build lock
-//   (C:\Users\Testa\AppData\Local\Temp\opencode\t1-build.lock)
-// while the gate runs; this script does not take it itself.
+// NOTE: this script acquires the T1 build lock itself around the build step
+//   (and around tests, which may trigger an incremental build):
+//   C:\Users\Testa\AppData\Local\Temp\opencode\t1-build.lock
+// Bounded wait: up to 45 min, polling every 30 s, printing "waiting for the
+// build lock …". Fails loudly if the lock cannot be acquired — never builds
+// or runs tests unlocked. Released in a finally-like fashion (after step 4).
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync, mkdirSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, unlinkSync, mkdirSync, existsSync } from "node:fs";
 import { join, sep } from "node:path";
 
 const ROOT = process.cwd();
@@ -109,6 +112,45 @@ function runBounded(
 ): { code: number | null; out: string; timedOut: boolean } {
   const r = run(cmd, args, { cwd, timeoutMs, inheritIO: true });
   return { code: r.code, out: r.out, timedOut: r.timedOut };
+}
+
+// ---------- build lock ----------
+const BUILD_LOCK = "C:\\Users\\Testa\\AppData\\Local\\Temp\\opencode\\t1-build.lock";
+let lockAcquired = false;
+
+function acquireBuildLock(timeoutMs: number): boolean {
+  const deadline = Date.now() + timeoutMs;
+  const marker = `tumatrapdf-gate pid=${process.pid}\n`;
+  while (true) {
+    if (!existsSync(BUILD_LOCK)) {
+      try {
+        writeFileSync(BUILD_LOCK, marker, "utf8");
+        const content = readFileSync(BUILD_LOCK, "utf8");
+        if (content === marker) {
+          lockAcquired = true;
+          return true;
+        }
+      } catch {
+        // race: another process created it first
+      }
+    }
+    if (Date.now() >= deadline) return false;
+    console.log("waiting for the build lock …");
+    Bun.sleep(30000);
+  }
+}
+
+function releaseBuildLock(): void {
+  if (!lockAcquired) return;
+  try {
+    const content = readFileSync(BUILD_LOCK, "utf8");
+    if (content.includes(`pid=${process.pid}`)) {
+      unlinkSync(BUILD_LOCK);
+    }
+  } catch {
+    // already gone or not ours
+  }
+  lockAcquired = false;
 }
 
 // ---------- step 0: changed files ----------
@@ -221,8 +263,12 @@ Steps:
 Prints a final table (step | result | detail) and exits non-zero if any step
 failed. Every step has a bounded timeout; the script never waits forever.
 
-The operator holds the T1 build lock while the gate runs:
-  ${"C:\\Users\\Testa\\AppData\\Local\\Temp\\opencode\\t1-build.lock"}
+This script acquires the T1 build lock itself around the build step (and
+around tests, which may trigger an incremental build):
+  C:\Users\Testa\AppData\Local\Temp\opencode\t1-build.lock
+Bounded wait: up to 45 min, polling every 30 s, printing "waiting for the
+build lock …". Fails loudly if the lock cannot be acquired — never builds or
+runs tests unlocked.
 
 A batch is NOT done until the gate is green; paste the gate output into the
 handoff artifact.
@@ -332,6 +378,8 @@ ${changed.map((f) => `  ${f}`).join("\n")}`,
     genDetail.trim() || "generated-file check OK",
   );
 
+  let lockHeld = false;
+
   // step 3 build clean
   if (skipBuild || fastMode) {
     note(
@@ -342,18 +390,29 @@ ${changed.map((f) => `  ${f}`).join("\n")}`,
         : "--skip-build: build step skipped",
     );
   } else {
-    if (!noClean) {
-      // wipe out/ (PCHs + objects) so the gate build is never a stale-object link
-      try {
-        execFileSync("rm", ["-rf", join(SRC, "out")], { cwd: ROOT });
-      } catch {}
+    // acquire the build lock before building (45 min bounded wait)
+    const lockOk = acquireBuildLock(2700000);
+    if (!lockOk) {
+      note(
+        "3 build",
+        "FAIL",
+        "could not acquire build lock within 45 min — refusing to build unlocked",
+      );
+    } else {
+      lockHeld = true;
+      if (!noClean) {
+        // wipe out/ (PCHs + objects) so the gate build is never a stale-object link
+        try {
+          execFileSync("rm", ["-rf", join(SRC, "out")], { cwd: ROOT });
+        } catch {}
+      }
+      const r = runBounded("3 build", "bun", ["cmd/build-test.ts"], 900000, SRC); // 15 min build
+      note(
+        "3 build",
+        r.code === 0 && !r.timedOut ? "PASS" : "FAIL",
+        r.timedOut ? "timed out" : `bun cmd/build-test.ts exit=${r.code}`,
+      );
     }
-    const r = runBounded("3 build", "bun", ["cmd/build-test.ts"], 900000, SRC); // 15 min build
-    note(
-      "3 build",
-      r.code === 0 && !r.timedOut ? "PASS" : "FAIL",
-      r.timedOut ? "timed out" : `bun cmd/build-test.ts exit=${r.code}`,
-    );
   }
 
   // ---------- known-failure baseline (ratchet) ----------
@@ -384,6 +443,20 @@ ${changed.map((f) => `  ${f}`).join("\n")}`,
     skip: boolean;
     known: boolean;
   }[] = [];
+  // tests may trigger an incremental build; take the lock if step 3 didn't
+  // already hold it (e.g. --fast mode skips the build step)
+  if (!lockHeld) {
+    const lockOk = acquireBuildLock(2700000);
+    if (!lockOk) {
+      note(
+        "4 tests",
+        "FAIL",
+        "could not acquire build lock within 45 min — refusing to run tests unlocked",
+      );
+    } else {
+      lockHeld = true;
+    }
+  }
   for (const t of suite) {
     const tf = join(TESTS, t);
     let exists = true;
@@ -470,6 +543,11 @@ ${changed.map((f) => `  ${f}`).join("\n")}`,
       stepPass ? "PASS" : "FAIL",
       `${header}\n${detail.trim()}\n${tailLine}`,
     );
+  }
+
+  // release build lock if we hold it (held across step 3 build + step 4 tests)
+  if (lockHeld) {
+    releaseBuildLock();
   }
 
   // step 5 fixture guard (wrap all tests in one cmd.exe session so the guard
