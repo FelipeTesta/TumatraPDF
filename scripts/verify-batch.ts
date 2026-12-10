@@ -54,6 +54,7 @@ const DEFAULT_SUITE = [
   "ad-hoc-fc-toolbar.ts",
   "ad-hoc-session-window-stats.ts",
   "ad-hoc-fc-prewarm-cross-tab.ts",
+  "ad-hoc-fc-prewarm-latency.ts",
   "ad-hoc-fc-filter-session-docs.ts",
   "ad-hoc-fc-chapter-label.ts",
   "ad-hoc-fc-focus-button.ts",
@@ -551,20 +552,15 @@ ${changed.map((f) => `  ${f}`).join("\n")}`,
   }
 
   // step 5 fixture guard (wrap all tests in one cmd.exe session so the guard
-  // snapshots git once before/after the whole batch; guard cwd = ROOT so its
-  // git snapshot covers the whole repo. Tests are run by FULL PATH from the
-  // repo root (`bun "sumatrapdf-src/tests/<name>.ts"`, chained with &) so each
-  // test resolves its own imports/fixtures relative to its FILE — no `cd`,
-  // no parentheses, so there is no wrong-cwd "Module not found" class of bug.
-  // All tests run regardless of individual results (fixture pollution check
-  // is the point of step 5; test pass/fail is step 4).
-  // NOTE: each path is double-quoted so that spaces in repo paths (e.g.
-  // "D:\1 Principal\...") survive cmd /c parsing unchanged.
-  // Run the batch with cwd = sumatrapdf-src so that tests using relative
-  // fixture paths (e.g. path.join("ext", "a-zlib", "zlib.3.pdf")) resolve
-  // correctly. Git reports paths relative to the repo root from any
-  // subdirectory, so the guard's before/after snapshot still covers the whole
-  // repo.
+  // snapshots git once before/after the whole batch; guard cwd = SRC so the
+  // guard script path "../scripts/test-fixture-guard.ts" resolves. Pass
+  // --root ROOT explicitly so the guard's git snapshot covers the whole repo
+  // even though its cwd is sumatrapdf-src. Build the batch with ROOT-relative
+  // test paths ("sumatrapdf-src/tests/<name>.ts") so the inner command (which
+  // runs with cwd = ROOT via --root) can find each test file. All tests run
+  // regardless of individual results (fixture pollution check is the point of
+  // step 5; test pass/fail is step 4). Each path is double-quoted so spaces in
+  // repo paths (e.g. "D:\1 Principal\...") survive cmd /c parsing unchanged.
   const SRC_TESTS = join(SRC, "tests", "tmp");
   if (!existsSync(SRC_TESTS)) {
     mkdirSync(SRC_TESTS, { recursive: true });
@@ -575,7 +571,7 @@ ${changed.map((f) => `  ${f}`).join("\n")}`,
   );
   const guardSuite = suite.filter((t) => !hangingTests.has(t));
   const excludedTests = suite.filter((t) => hangingTests.has(t));
-  const testBatch = guardSuite.map((t) => `bun "tests/${t}"`).join(" & ");
+  const testBatch = guardSuite.map((t) => `bun "sumatrapdf-src/tests/${t}"`).join(" & ");
   if (excludedTests.length > 0) {
     console.log(
       `step 5 fixture-guard: excluding hanging tests from batch: ${excludedTests.join(", ")} (baseline "hangs": true)`,
@@ -596,6 +592,8 @@ ${changed.map((f) => `  ${f}`).join("\n")}`,
     [
       "--experimental-strip-types",
       "../scripts/test-fixture-guard.ts",
+      "--root",
+      ROOT,
       "--",
       "cmd",
       "/c",
