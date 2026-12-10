@@ -553,7 +553,11 @@ static DWORD WINAPI FlashcardPrewarmWorker(void*) {
         FcWarmJob job;
         bool haveJob = false;
         EnterCriticalSection(&gFcWarmLock);
-        if (len(gFcWarmQueue) > 0) {
+        // Drain stale jobs immediately (no 40 ms wait penalty): pop until we find
+        // a fresh job or the queue empties. A stale job (epoch bumped by
+        // FlashcardPrewarmInvalidate) is discarded and the loop continues — the
+        // pump re-enqueues it on the next advance via prewarmFilledForIdx.
+        while (len(gFcWarmQueue) > 0) {
             job = gFcWarmQueue[0];
             // slice F7: Release the job's inner extraPages buffer before
             // RemoveAt overwrites this element (RemoveAt memmoves without
@@ -564,15 +568,17 @@ static DWORD WINAPI FlashcardPrewarmWorker(void*) {
                 InterlockedIncrement(&gFcWarmActive);
                 haveJob = true;
             }
-        } else if (gFcWarmStop) {
-            LeaveCriticalSection(&gFcWarmLock);
-            break;
         }
-        LeaveCriticalSection(&gFcWarmLock);
         if (!haveJob) {
+            if (gFcWarmStop) {
+                LeaveCriticalSection(&gFcWarmLock);
+                break;
+            }
+            LeaveCriticalSection(&gFcWarmLock);
             WaitForSingleObject(gFcWarmSignal, 40);
             continue;
         }
+        LeaveCriticalSection(&gFcWarmLock);
         if (job.engine) {
             job.engine->GetFzPageInfo(job.pageNo, true);
             int nExtra = len(job.extraPages);
@@ -582,10 +588,6 @@ static DWORD WINAPI FlashcardPrewarmWorker(void*) {
         }
         if (job.wantTile && job.dm && gRenderCache) {
             if (job.epoch == gFcWarmEpoch && !job.dm->pauseRendering && job.dm->ValidPageNo(job.vPage)) {
-                // slice A2: request the REAL tile(s) so PaintTile finds the warmed
-                // bitmap (Find compares e->tile == *tile, RenderCache.cpp:164).
-                // RequestRenderingSpeculativeTile does NOT clearQueueForPage, so it
-                // does not evict the visible page's work.
                 gRenderCache->RequestRenderingSpeculativeTile(job.dm, job.vPage);
             }
         }
@@ -1176,8 +1178,6 @@ static void FlashcardPrefetchRenderUpcoming(MainWindow* win, int fromIdx) {
         }
         // slice A2: request the REAL tile(s) so PaintTile finds the warmed bitmap
         gRenderCache->RequestRenderingSpeculativeTile(dm, vPage);
-        logf("[fc][perf] prefetch-render idx=%d card=%d page=%d (virtual %d) zoom=%.2f -> requested (speculative)\n", i,
-             e.cardIdx, card.pageNo, vPage, zoom);
         done++;
     }
 }
