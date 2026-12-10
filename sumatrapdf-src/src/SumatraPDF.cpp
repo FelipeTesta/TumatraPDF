@@ -4388,6 +4388,21 @@ void MainWindowRerender(MainWindow* win, bool includeNonClientArea) {
     }
 }
 
+// lightweight repaint for the flashcard flow: redraws the window WITHOUT
+// AbortRendering (kills queued/in-flight renders, incl. the prewarmer's) and
+// WITHOUT KeepForDisplayModel (sets zoom=kInvalidZoom for every entry, i.e.
+// destroys the document's render cache). A rating must not destroy the cache,
+// otherwise every card advance pays a full re-render (~3.7 s rerender p50 on
+// the 384-page doc). RedrawAll(false) is a lightweight invalidation (no
+// synchronous update).
+void MainWindowRepaint(MainWindow* win) {
+    DisplayModel* dm = win->AsFixed();
+    if (!dm) {
+        return;
+    }
+    win->RedrawAll(false);
+}
+
 static void RerenderEverything() {
     for (auto* win : gWindows) {
         // rerender the currently displayed tab right away

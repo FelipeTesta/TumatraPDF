@@ -1223,7 +1223,7 @@ void FlashcardApplyStudyOrder(MainWindow* win) {
             win->flashcard.studyTimeSec = 0.0f;
             win->flashcard.lastStudyTick = 0;
         }
-        MainWindowRerender(win);
+        MainWindowRepaint(win);
     }
     FlashcardToolbarUpdateState(win);
 }
@@ -1429,7 +1429,7 @@ static void HandleFlashcardRate(MainWindow* win, int rating) {
 
     // Phase 8: rerender — synchronous.
     t0 = GetTickCount64();
-    MainWindowRerender(win);
+    MainWindowRepaint(win);
     t1 = GetTickCount64();
     rerenderMs = (int)(t1 - t0);
 
@@ -1713,7 +1713,7 @@ bool HandleCommandFlashcard(MainWindow* win, int cmd) {
                 FlashcardStopSession(win);
                 logf("[fc] CmdFlashcardToggle - flashcard OFF, session cleared (per-tab caches kept)\n");
             }
-            MainWindowRerender(win);
+            MainWindowRepaint(win);
             ToolbarUpdateStateForWindow(win, true);
             return true;
         }
@@ -1803,7 +1803,7 @@ bool HandleCommandFlashcard(MainWindow* win, int cmd) {
                     tab->flashcard.studyDoc = FlashcardStudyLoad(tab->filePath.s);
                 }
                 FlashcardActiveListClearIfTab(win, tab);
-                MainWindowRerender(win);
+                MainWindowRepaint(win);
                 ToolbarUpdateStateForWindow(win, true);
                 FlashcardToolbarUpdateCount(win);
                 // keep an open sidebar's list in sync with the new card (FC-M2)
@@ -1863,7 +1863,7 @@ bool HandleCommandFlashcard(MainWindow* win, int cmd) {
             // refresh the MAIN toolbar so the autoscroll button enable state
             // (CmdAutoScrollToggle -> win->flashcard.studyMode) takes effect
             ToolbarUpdateStateForWindow(win, true);
-            MainWindowRerender(win);
+            MainWindowRepaint(win);
             return true;
         }
         case CmdFlashcardFocus: {
@@ -1910,7 +1910,7 @@ bool HandleCommandFlashcard(MainWindow* win, int cmd) {
             } else {
                 logf("[fc] CmdFlashcardFocus - card %d already centered\n", curIdx);
             }
-            MainWindowRerender(win);
+            MainWindowRepaint(win);
             return true;
         }
         case CmdFlashcardReveal: {
@@ -1918,7 +1918,7 @@ bool HandleCommandFlashcard(MainWindow* win, int cmd) {
             if (win->flashcard.studyMode && !win->flashcard.revealMode) {
                 win->flashcard.revealMode = true;
                 FlashcardToolbarUpdateState(win);
-                MainWindowRerender(win);
+                MainWindowRepaint(win);
             }
             return true;
         }
@@ -1957,7 +1957,7 @@ bool HandleCommandFlashcard(MainWindow* win, int cmd) {
                 win->flashcard.revealMode = true;
                 FlashcardNavigateToEntry(win, win->flashcard.studyOrder[win->flashcard.currentCardIdx], false);
                 FlashcardToolbarUpdateState(win);
-                MainWindowRerender(win);
+                MainWindowRepaint(win);
             } else {
                 logf("[fc] CmdFlashcardBack - no previous card\n");
             }
@@ -1982,7 +1982,7 @@ bool HandleCommandFlashcard(MainWindow* win, int cmd) {
             FlashcardToolbarUpdateState(win);
             FlashcardNavigateToEntry(win, win->flashcard.studyOrder[next], true);
             FlashcardPrewarmEnqueue(win, next);
-            MainWindowRerender(win);
+            MainWindowRepaint(win);
             return true;
         }
         case CmdFlashcardDeleteActive: {
@@ -2015,7 +2015,7 @@ bool HandleCommandFlashcard(MainWindow* win, int cmd) {
                     FlashcardStudySave(targetTab->filePath.s, targetTab->flashcard.studyDoc);
                 }
                 FlashcardToolbarUpdateState(win);
-                MainWindowRerender(win);
+                MainWindowRepaint(win);
                 return true;
             }
             // STUDY path (original behavior, unchanged)
@@ -2152,7 +2152,7 @@ bool HandleCommandFlashcard(MainWindow* win, int cmd) {
                 win->flashcard.cardSwitchMsEwma = 0.7 * win->flashcard.cardSwitchMsEwma + 0.3 * delDt;
             }
             FlashcardToolbarUpdateState(win);
-            MainWindowRerender(win);
+            MainWindowRepaint(win);
             return true;
         }
         case CmdFlashcardOrderOptions: {
@@ -2295,7 +2295,7 @@ void FlashcardStudyTick(MainWindow* win, HWND hwnd) {
             FlashcardToolbarUpdateState(win);
             // study ended -> autoscroll button enable state must be re-evaluated
             ToolbarUpdateStateForWindow(win, true);
-            MainWindowRerender(win);
+            MainWindowRepaint(win);
             // Feedback: beep + "∴" overlay (same as autoscroll timer done)
             MessageBeep(MB_OK);
             FlashcardShowTimerDoneOverlay(win);
