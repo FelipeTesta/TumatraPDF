@@ -7,8 +7,8 @@
 // Thresholds (strict defaults, overridable via env var for CI/dev):
 //   rerender-after-rate p50 < 30 ms   (ASSERTED — slice A1)
 //   rating total p50 < 60 ms          (REPORTED only — pending slice A2/F2)
-//   warm hit ratio at navigation      (REPORTED only — pending slice A2/F2,
-//                                     NOT asserted until real-tile prewarm lands)
+//   warm hit ratio at navigation >= 80%  (ASSERTED — slice A2: real-tile prewarm,
+//                                     measured >=80% after A2 landed)
 //
 // Root cause being gated (F1, src/SumatraPDF.cpp:4375-4389):
 //   MainWindowRerender -> gRenderCache->KeepForDisplayModel(dm, dm) sets
@@ -18,14 +18,16 @@
 // After A1 (lightweight repaint replaces MainWindowRerender in the flashcard
 // flow) the cache survives the rating -> rerender p50 < 30 ms.
 //
-// NOTE on hit-ratio measurement (F2): the existing
-// [fc][perf] navigate: cached= log uses gRenderCache->Exists(..., tile=nullptr)
-// (src/Commands_Flashcard.cpp:1268), which is tile-agnostic and reports hits
-// the painter cannot actually use (the painter looks up the REAL tile,
-// Find compares e->tile == *tile, src/RenderCache.cpp:164). A true real-tile
-// measurement requires fixing F2 (out of scope for slice A1). This test gates
-// on the tile-agnostic cached= measurement, which rises after A1 because the
-// cache survives the rerender and prewarmed renders are no longer aborted.
+// NOTE on hit-ratio measurement (F2, now slice A2): the prewarmer now requests
+// the REAL tile via RenderCache::RequestRenderingSpeculativeTile
+// (src/RenderCache.cpp, declared src/RenderCache.h), so the warmed bitmap IS
+// found by PaintTile (Find compares e->tile == *tile, src/RenderCache.cpp:164).
+// The [fc][perf] navigate: cached= log uses gRenderCache->Exists(..., tile=nullptr)
+// (src/Commands_Flashcard.cpp:1268), which is tile-agnostic but now CORRELATES
+// with real-tile hits because the prewarmer stores real tiles. A fully
+// per-tile hit measurement would require F2 (painter passes the real tile to
+// Exists), out of scope here; this test gates on the correlated cached= log,
+// measured >=80% after A2.
 //
 // Isolation: the app is launched with `-appdata <temp dir>` so study state,
 // settings, and the study JSON never persist between runs (every run starts
@@ -40,15 +42,13 @@ import * as path from "node:path";
 // RERENDER_P50_MS is the ASSERTED A1 threshold: A1 removes MainWindowRerender's
 // KeepForDisplayModel/AbortRendering so the rating no longer destroys the
 // render cache (rerender p50 3657 ms -> 0 ms on the 384-page doc).
-// RATING_P50_MS and HIT_RATIO_MIN are REPORTED only (pending slice A2/F2):
-// rating total is dominated by nav time (cold page render ~200 ms) which A1
-// does not fix; hit ratio needs real-tile prewarm (F2) which is slice A2.
+// RATING_P50_MS is REPORTED only (pending slice A2/F2): rating total is
+// dominated by nav time, which A1/A2 do not fully fix.
+// HIT_RATIO_MIN is ASSERTED (slice A2): real-tile prewarm now makes the warmed
+// bitmap findable by PaintTile, measured >=80%.
 const RERENDER_P50_MS = Number(process.env.FC_PREWARM_RERENDER_P50_MS ?? 30);
 const RATING_P50_MS = Number(process.env.FC_PREWARM_RATING_P50_MS ?? 60);
-
-// Hit ratio is REPORTED only (pending slice A2/F2) — NOT asserted.
-const HIT_RATIO_MIN = Number(process.env.FC_PREWARM_HIT_RATIO_MIN ?? 0);
-const REPORT_HIT_RATIO = true;
+const HIT_RATIO_MIN = Number(process.env.FC_PREWARM_HIT_RATIO_MIN ?? 0.8);
 
 function envNum(name: string, dflt: number): number {
   const v = process.env[name];
@@ -276,7 +276,7 @@ export async function testit(): Promise<void> {
   console.log(`[fc-prewarm-latency] rating  p50=${ts.p50} p90=${ts.p90} max=${ts.max} (n=${ts.n})`);
   console.log(`[fc-prewarm-latency] nav     p50=${ns.p50} p90=${ns.p90} max=${ns.max} (n=${ns.n})`);
   console.log(
-    `[fc-prewarm-latency] warm hit ratio at navigation: ${hits}/${cachedVals.length} = ${(hitRatio * 100).toFixed(1)}% (tile-agnostic cached= log; REPORTED only, pending A2/F2)`,
+    `[fc-prewarm-latency] warm hit ratio at navigation: ${hits}/${cachedVals.length} = ${(hitRatio * 100).toFixed(1)}% (tile-agnostic cached= log; ASSERTED slice A2 >=80%)`,
   );
   console.log(`[fc-prewarm-latency] renders >100 ms: ${slow.length}`);
   console.log(`[fc-prewarm-latency] cards rated: ${rated}/${uniq.length}`);
@@ -295,17 +295,13 @@ export async function testit(): Promise<void> {
     }
   }
   if (cachedVals.length === 0) failures.push("no navigate: log lines (hit ratio unmeasurable)");
-  else if (REPORT_HIT_RATIO && hitRatio < HIT_RATIO_MIN) {
-    // HIT RATIO IS REPORTED ONLY — pending slice A2/F2 (real-tile prewarm).
-    // Do NOT fail the gate on this until A2 lands.
-    console.log(
-      `[fc-prewarm-latency] NOTE: hit ratio ${(hitRatio * 100).toFixed(1)}% < ${(HIT_RATIO_MIN * 100).toFixed(0)}% — pending slice A2 (not asserted)`,
-    );
+  else if (hitRatio < HIT_RATIO_MIN) {
+    failures.push(`hit ratio ${(hitRatio * 100).toFixed(1)}% < ${(HIT_RATIO_MIN * 100).toFixed(0)}%`);
   }
   if (failures.length > 0) {
     throw new Error(`fc-prewarm-latency FAILED: ${failures.join("; ")}`);
   }
-  console.log("[fc-prewarm-latency] ALL ASSERTED THRESHOLDS MET (hit ratio reported, pending A2)");
+  console.log("[fc-prewarm-latency] ALL ASSERTED THRESHOLDS MET");
 }
 
 if (import.meta.main) {

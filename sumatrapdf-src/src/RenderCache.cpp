@@ -626,6 +626,30 @@ void RenderCache::RequestRenderingSpeculative(DisplayModel* dm, int pageNo, Tile
     RequestRenderingInternal(dm, pageNo, tile, clearQueueForPage, chain, true);
 }
 
+/* Speculative variant that requests the REAL tile(s) of a page (mirrors
+   RequestRendering(dm, pageNo)) so the warmed bitmap IS found by PaintTile,
+   which looks up the exact TilePosition (Find compares e->tile == *tile).
+   Does NOT clear the queue for the page (clearQueueForPage=false) so it does
+   not evict the visible page's work. Used by the flashcard prewarmer (slice A2). */
+void RenderCache::RequestRenderingSpeculativeTile(DisplayModel* dm, int pageNo) {
+    if (dm->GetZoomReal(pageNo) <= 0) {
+        return;
+    }
+    TilePosition tile(GetTileRes(dm, pageNo), 0, 0);
+    // only honor the request if there's a good chance that the rendered tile
+    // will actually be used (same guard as RequestRendering(dm, pageNo))
+    if (tile.res > 1) {
+        return;
+    }
+    RequestRenderingSpeculative(dm, pageNo, tile, false, nullptr);
+    // render both tiles of the first row when splitting a page in four
+    // (which always happens on larger displays for Fit Width)
+    if (tile.res == 1 && !IsRenderQueueFull()) {
+        TilePosition tile2(GetTileRes(dm, pageNo), 0, 1);
+        RequestRenderingSpeculative(dm, pageNo, tile2, false, nullptr);
+    }
+}
+
 void RenderCache::RequestRenderingInternal(DisplayModel* dm, int pageNo, TilePosition tile, bool clearQueueForPage,
                                            const PredictiveChain* chain, bool speculative) {
     // rcLogf("RenderCache::RequestRendering: pageNo %d spec=%d\n", pageNo, (int)speculative);
@@ -635,10 +659,17 @@ void RenderCache::RequestRenderingInternal(DisplayModel* dm, int pageNo, TilePos
         return;
     }
 
-    for (int i = 0; i < nRenderThreads; i++) {
-        auto* cr = curReqs[i];
-        if (cr && cr->dm == dm && !dm->PageVisibleNearby(cr->pageNo)) {
-            AbortCurrentRequest(i);
+    // Abort in-flight renders of invisible pages of the same dm — but ONLY for
+    // VISIBLE requests (slice A2). A speculative request must not abort
+    // in-flight renders (incl. other speculative prewarm jobs); speculative
+    // jobs are protected by their valid renderFinishedCb and are evicted only
+    // under queue pressure (speculative first).
+    if (!speculative) {
+        for (int i = 0; i < nRenderThreads; i++) {
+            auto* cr = curReqs[i];
+            if (cr && cr->dm == dm && !dm->PageVisibleNearby(cr->pageNo)) {
+                AbortCurrentRequest(i);
+            }
         }
     }
 
