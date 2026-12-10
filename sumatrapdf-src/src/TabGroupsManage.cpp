@@ -34,6 +34,10 @@ constexpr int kPadding = 8;
 // destination group's tabFiles are not clobbered by the close-tab hook.
 static bool sSuppressGroupAutoSave = false;
 
+// The window whose activeTabGroup was most recently changed via
+// SetWindowActiveTabGroup(). Declared extern in TabGroupsManage.h.
+MainWindow* gLastTabGroupSetWindow = nullptr;
+
 void SuppressGroupAutoSave(bool suppress) {
     sSuppressGroupAutoSave = suppress;
 }
@@ -653,6 +657,9 @@ void SetWindowActiveTabGroup(MainWindow* win, const char* name) {
     if (!win) return;
     Str newName = Str(name ? name : "");
     Str oldName = win->activeTabGroup;
+    // Record the window this command operated on even when the group is unchanged
+    // (re-activating the same group), so the hook can still report it.
+    gLastTabGroupSetWindow = win;
     if (str::EqI(oldName, newName)) {
         return; // no change
     }

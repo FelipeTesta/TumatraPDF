@@ -183,10 +183,16 @@ static TempStr TabGroupListResultTemp(int* exitCodeOut) {
         out.Append(fmt("%d", n));
     }
     out.AppendChar('\n');
-    // report activeTabGroup of the first window (gWindows[0]) so tests can verify it
-    // (SaveSettings is a no-op under -for-testing; no focused-window helper exists)
-    MainWindow* win = len(gWindows) ? gWindows[0] : nullptr;
-    Str winActive = GetWindowActiveTabGroup(win);
+    // report activeTabGroup of the window the last tab-group command operated on
+    // (gWindows[0] fallback); gWindows[0] alone is wrong after opennew, which
+    // appends the new window to the END of gWindows.
+    // gLastTabGroupSetWindow can dangle if that window was closed (e.g. activating
+    // an empty group closes its last tab and CloseWindow deletes a non-last window),
+    // so fall back to the persistence mirror (gGlobalPrefs->activeTabGroup), which
+    // holds the last activated group.
+    MainWindow* win =
+        (gLastTabGroupSetWindow && gWindows.Contains(gLastTabGroupSetWindow)) ? gLastTabGroupSetWindow : nullptr;
+    Str winActive = win ? GetWindowActiveTabGroup(win) : gGlobalPrefs->activeTabGroup;
     out.Append(fmt("active=%s", winActive.s ? winActive.s : StrL("")));
     out.AppendChar('\n');
     if (exitCodeOut) *exitCodeOut = 0;
