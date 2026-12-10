@@ -100,6 +100,8 @@ function argStr(name: string, dflt: string): string {
 function fixturePdf(): string {
   const fixed = path.join("tests", "tmp", "save-timing.pdf");
   if (fs.existsSync(fixed)) return path.resolve(fixed);
+  const zlibPdf = path.join("ext", "a-zlib", "zlib.3.pdf");
+  if (fs.existsSync(zlibPdf)) return path.resolve(zlibPdf);
   const generated = tmpPath(`fc-prewarm-${PDFPAGES}p-${process.pid}.pdf`);
   fs.writeFileSync(generated, makeManyPagePdf(PDFPAGES));
   return generated;
@@ -120,7 +122,7 @@ function makeManyPagePdf(pageCount: number): Buffer {
     const pageObj = objNo + 1;
     objs.push(`<< /Length 5 >> stream\nBT ET\nendstream`); // content stream (contentObj)
     objs.push(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${contentObj} 0 R /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>`,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${contentObj} 0 R /Annots [] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>`,
     ); // page dict (pageObj)
     objNo += 2;
   }
