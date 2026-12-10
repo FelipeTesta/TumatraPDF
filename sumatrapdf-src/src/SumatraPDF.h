@@ -340,6 +340,13 @@ void SwitchToDisplayMode(MainWindow* win, DisplayMode displayMode, bool keepCont
 void OnDocumentVerticalScrollIntent(MainWindow* win, bool down);
 void DismissNextFileScrollHint(MainWindow* win);
 void MainWindowRerender(MainWindow* win, bool includeNonClientArea = false);
+// lightweight repaint for the flashcard flow: redraws the window WITHOUT
+// AbortRendering (kills queued/in-flight renders, incl. the prewarmer's) and
+// WITHOUT KeepForDisplayModel (sets zoom=kInvalidZoom for every entry, i.e.
+// destroys the document's render cache). A rating must not destroy the cache,
+// otherwise every card advance pays a full re-render. RedrawAll(false) is a
+// lightweight invalidation (no synchronous update).
+void MainWindowRepaint(MainWindow* win);
 LRESULT CALLBACK WndProcSumatraFrame(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 void ShutdownCleanup();
 
