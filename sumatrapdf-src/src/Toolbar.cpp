@@ -71,6 +71,11 @@ struct ToolbarButtonInfo {
     int cmdId = 0;
     Str toolTip;
     Str svgIcon;
+    /* group id for group-coherent wrap (0 = standalone / real boundary separator).
+       Buttons/separators sharing a non-zero groupId pack as ONE group and are never
+       split by a wrap break. A separator with groupId==0 is a real boundary between
+       groups where a break may happen. */
+    int groupId = 0;
 };
 
 static ToolbarButtonInfo gToolbarButtons[] = {
@@ -96,18 +101,18 @@ static ToolbarButtonInfo gToolbarButtons[] = {
     {TbIcon::ZoomIn, CmdZoomIn, _TRN("Zoom In")},
     {TbIcon::None, 0, nullptr}, // separator
     {TbIcon::Search, CmdFindFirst, _TRN("Find")},
-    {TbIcon::None, 0, nullptr}, // separator before autoscroll group
+    {TbIcon::None, 0, nullptr}, // separator before autoscroll group (real boundary, groupId 0)
     // (timer trio rides INSIDE the widened Autoscroll button — no slot button;
     // see EnforceToolbarTextButtonWidths + PositionToolbarChildWindows)
-    {TbIcon::Text, CmdAutoScrollToggle, _TRN("Autoscroll")},
-    {TbIcon::Text, CmdAutoScrollSpeedDown, _TRN("-")},
-    {TbIcon::Text, CmdAutoScrollSpeedUp, _TRN("+")},
-    {TbIcon::None, 0, nullptr}, // separator after autoscroll group
-    {TbIcon::Text, CmdContrastToggle, _TRN("Contrast")},
-    {TbIcon::None, 0, nullptr}, // separator before contrast opacity group
-    {TbIcon::Text, CmdContrastDecrease, _TRN("-")},
-    {TbIcon::Text, CmdContrastIncrease, _TRN("+")},
-    {TbIcon::Text, CmdInvertColors, _TRN("Invert")},
+    {TbIcon::Text, CmdAutoScrollToggle, _TRN("Autoscroll"), {}, 1},
+    {TbIcon::Text, CmdAutoScrollSpeedDown, _TRN("-"), {}, 1},
+    {TbIcon::Text, CmdAutoScrollSpeedUp, _TRN("+"), {}, 1},
+    {TbIcon::None, 0, nullptr}, // separator after autoscroll group (real boundary, groupId 0)
+    {TbIcon::Text, CmdContrastToggle, _TRN("Contrast"), {}, 2},
+    {TbIcon::None, 0, nullptr, {}, 2}, // separator before contrast opacity group (inside Contrast group)
+    {TbIcon::Text, CmdContrastDecrease, _TRN("-"), {}, 2},
+    {TbIcon::Text, CmdContrastIncrease, _TRN("+"), {}, 2},
+    {TbIcon::Text, CmdInvertColors, _TRN("Invert")}, // standalone group (groupId 0)
     {TbIcon::Text, CmdViewportCropToggle, _TRN("Scan Mode")},
     {TbIcon::Text, CmdViewportCropV2Toggle, _TRN("Two Columns")},
     {TbIcon::Text, CmdMarginTrimToggle, _TRN("Trim")},
@@ -487,6 +492,7 @@ bool IsCmdEnabled(MainWindow* win, int cmdId) {
 static TBBUTTON TbButtonFromButtonInfo(const ToolbarButtonInfo& bi, bool noTranslate = false) {
     TBBUTTON b{};
     b.idCommand = bi.cmdId;
+    b.dwData = (ULONG_PTR)bi.groupId; // carried into TB_GETBUTTON for group-aware packing (also for separators)
     if (SkipBuiltInButton(bi)) {
         b.fsStyle = BTNS_SEP;
         return b;
@@ -1349,17 +1355,18 @@ static bool PackToolbarGroupsByWidth(HWND hwndToolbar, int nBtns, int availDx, b
     int gDx = 0;
     int gLastVis = -1;
     int gLastVisNonSep = -1;
-    // T1: the Autoscroll speed trio + Contrast + its ± + Invert form ONE visual
-    // group — the wrap must happen at a group boundary, never splitting the
-    // autoscroll trio nor orphaning Contrast/Invert. Separators inside the
-    // Autoscroll→Invert span therefore do NOT close a group.
-    bool inAutoInvertSpan = false;
+    int curGroupId = 0; // groupId of the group currently being collected
+    // T1: groups are declared by groupId on gToolbarButtons (Toolbar.cpp:68-74).
+    // A separator with groupId==0 is a REAL boundary between groups where a wrap
+    // break may happen. Buttons/separators sharing a non-zero groupId pack as ONE
+    // group and are never split — e.g. the Contrast button stays with its own -/+
+    // and the Autoscroll button stays with its speed trio. The break happens only
+    // BETWEEN groups.
     for (int i = 0; i < nBtns; i++) {
         TBBUTTON tbb{};
         bool got = SendMessageW(hwndToolbar, TB_GETBUTTON, (WPARAM)i, (LPARAM)&tbb);
         bool isSep = got && (tbb.fsStyle & BTNS_SEP);
-        bool isAutoscroll = got && tbb.idCommand == CmdAutoScrollToggle;
-        bool isInvert = got && tbb.idCommand == CmdInvertColors;
+        int groupId = got ? (int)tbb.dwData : 0; // dwData carries the button's groupId
         RECT rc{};
         bool vis = SendMessageW(hwndToolbar, TB_GETITEMRECT, (WPARAM)i, (LPARAM)&rc) && rc.right > rc.left;
         if (vis) {
@@ -1369,18 +1376,29 @@ static bool PackToolbarGroupsByWidth(HWND hwndToolbar, int nBtns, int availDx, b
                 gLastVisNonSep = i;
             }
         }
-        bool closeGroup = (isSep && !inAutoInvertSpan) || i == nBtns - 1;
+        bool closeGroup = false;
+        if (isSep && groupId == 0) {
+            // real boundary separator -> closes the current group
+            closeGroup = true;
+        } else if (!isSep && groupId == 0 && curGroupId != 0 && gLastVis >= 0) {
+            // standalone button after a non-empty group -> close the group, this
+            // button starts its own singleton group
+            closeGroup = true;
+        } else if (!isSep && groupId != 0 && groupId != curGroupId && curGroupId != 0 && gLastVis >= 0) {
+            // different group id -> close current group, start a new one
+            closeGroup = true;
+        } else if (i == nBtns - 1 && gLastVis >= 0) {
+            closeGroup = true;
+        }
         if (closeGroup) {
             groups[nGroups++] = {gLastVis, gLastVisNonSep, gDx};
             gDx = 0;
             gLastVis = -1;
             gLastVisNonSep = -1;
+            curGroupId = 0;
         }
-        if (isAutoscroll) {
-            inAutoInvertSpan = true;
-        }
-        if (isInvert) {
-            inAutoInvertSpan = false;
+        if (!isSep && groupId != 0) {
+            curGroupId = groupId;
         }
     }
     // greedy pack: break before a group that doesn't fit (never when the row

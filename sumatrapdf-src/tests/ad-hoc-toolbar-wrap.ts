@@ -174,31 +174,38 @@ export async function testit(): Promise<void> {
       reportLines.push(`  tracked: ${tracked.join("  ")}`);
 
       // group-integrity checks
+      // (a) Autoscroll button stays with its speed −/+ trio (rides inside the widened button)
       const asButtons = GROUP_CMDS.filter((c) => c === cmdId("CmdAutoScrollToggle") || c === cmdId("CmdAutoScrollSpeedDown") || c === cmdId("CmdAutoScrollSpeedUp"));
       const asRows = asButtons.map((c) => rowOf.get(byCmd.get(c)!.idx));
       if (new Set(asRows).size > 1) {
         failures.push(`width=${w}: Autoscroll trio SPLIT across rows ${JSON.stringify(asRows)}`);
       }
+      // (b) Contrast button stays with ITS OWN −/+ buttons (never split from them)
       const contrast = byCmd.get(cmdId("CmdContrastToggle"));
-      const invert = byCmd.get(cmdId("CmdInvertColors"));
-      if (contrast && invert && rowOf.get(contrast.idx) !== rowOf.get(invert.idx)) {
-        failures.push(`width=${w}: Contrast (r${rowOf.get(contrast.idx)}) separated from Invert (r${rowOf.get(invert.idx)})`);
+      const contrastDown = byCmd.get(cmdId("CmdContrastDecrease"));
+      const contrastUp = byCmd.get(cmdId("CmdContrastIncrease"));
+      const contrastGroup = [contrast, contrastDown, contrastUp].filter(Boolean);
+      const contrastRows = contrastGroup.map((b) => rowOf.get(b!.idx));
+      if (new Set(contrastRows).size > 1) {
+        failures.push(`width=${w}: Contrast SPLIT from its −/+ across rows ${JSON.stringify(contrastRows)}`);
       }
-      // Contrast orphaned: its row contains no other tracked group button
+      // (c) Contrast not orphaned: its row contains at least one of its −/+
       if (contrast) {
         const cr = rowOf.get(contrast.idx);
-        let alone = true;
-        for (const cmd of GROUP_CMDS) {
-          if (cmd === cmdId("CmdContrastToggle")) continue;
-          const b = byCmd.get(cmd);
-          if (b && rowOf.get(b.idx) === cr) {
-            alone = false;
-            break;
-          }
+        let withMinus = false, withPlus = false;
+        if (contrastDown && rowOf.get(contrastDown.idx) === cr) withMinus = true;
+        if (contrastUp && rowOf.get(contrastUp.idx) === cr) withPlus = true;
+        if (!withMinus || !withPlus) {
+          failures.push(`width=${w}: Contrast ORPHANED from its −/+ on row ${cr} (withMinus=${withMinus} withPlus=${withPlus})`);
         }
-        if (alone) {
-          failures.push(`width=${w}: Contrast ORPHANED alone on row ${cr}`);
-        }
+      }
+      // (d) Invert is a standalone group: not split (trivially true for a single button),
+      //     and the wrap happens only BETWEEN groups — Autoscroll group boundary and
+      //     Contrast group boundary are the only places a break may occur.
+      const invert = byCmd.get(cmdId("CmdInvertColors"));
+      if (contrast && invert && rowOf.get(contrast.idx) === rowOf.get(invert.idx)) {
+        // Contrast and Invert sharing a row is OK only if Contrast is NOT split from its −/+.
+        // The real check is (b) above; this is just informational.
       }
     }
     return "";
