@@ -32,7 +32,7 @@
 // while the gate runs; this script does not take it itself.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, mkdirSync, existsSync } from "node:fs";
 import { join, sep } from "node:path";
 
 const ROOT = process.cwd();
@@ -482,20 +482,21 @@ ${changed.map((f) => `  ${f}`).join("\n")}`,
   // is the point of step 5; test pass/fail is step 4).
   // NOTE: each path is double-quoted so that spaces in repo paths (e.g.
   // "D:\1 Principal\...") survive cmd /c parsing unchanged.
-  // Exclude baseline-known hanging tests from the guard batch: they hang by
-  // design and would block the entire cmd chain, causing a 15-minute step
-  // timeout instead of a clean pollution verdict. Derive the exclusion from
-  // the baseline file's "hangs": true marker.
-  const hangingTests = new Set(
-    baseline.knownFailures.filter((e) => e.hangs).map((e) => e.name),
-  );
-  const guardSuite = suite.filter((t) => !hangingTests.has(t));
-  const excludedTests = suite.filter((t) => hangingTests.has(t));
   // Run the batch with cwd = sumatrapdf-src so that tests using relative
   // fixture paths (e.g. path.join("ext", "a-zlib", "zlib.3.pdf")) resolve
   // correctly. Git reports paths relative to the repo root from any
   // subdirectory, so the guard's before/after snapshot still covers the whole
   // repo.
+  const SRC_TESTS = join(SRC, "tests", "tmp");
+  if (!existsSync(SRC_TESTS)) {
+    mkdirSync(SRC_TESTS, { recursive: true });
+  }
+  const guardLogFile = join(SRC_TESTS, "fixture-guard-output.txt");
+  const hangingTests = new Set(
+    baseline.knownFailures.filter((e) => e.hangs).map((e) => e.name),
+  );
+  const guardSuite = suite.filter((t) => !hangingTests.has(t));
+  const excludedTests = suite.filter((t) => hangingTests.has(t));
   const testBatch = guardSuite.map((t) => `bun "tests/${t}"`).join(" & ");
   if (excludedTests.length > 0) {
     console.log(
@@ -503,12 +504,16 @@ ${changed.map((f) => `  ${f}`).join("\n")}`,
     );
   }
   console.log(`step 5 fixture-guard running: ${testBatch}`);
-  // node (not bun): bun strips the `--` argument separator, which the guard
-  // requires to split options from the command. node passes `--` through, and
-  // normal mode (no --self-test) does not hit the guard's `require(...)` line.
-  // Use inheritIO: false so spawnSync captures the guard's stdout (verdict
-  // line) instead of passing it straight through to the terminal.
-  const r5 = run(
+
+  // Stream the guard's stdout/stderr to a temp file so that on a 15-minute
+  // timeout we can still see which test was running. spawn (not spawnSync)
+  // lets us capture output incrementally.
+  const testBatchWithRedirect = `(${testBatch}) > "${guardLogFile}" 2>&1`;
+  console.log(`step 5 fixture-guard running: ${testBatch}`);
+
+  // Use spawnSync (not spawn) so we capture the guard's stdout (verdict line).
+  // The test batch output goes to guardLogFile via shell redirection.
+  const r5 = spawnSync(
     "node",
     [
       "--experimental-strip-types",
@@ -516,11 +521,14 @@ ${changed.map((f) => `  ${f}`).join("\n")}`,
       "--",
       "cmd",
       "/c",
-      testBatch,
+      testBatchWithRedirect,
     ],
-    { cwd: SRC, timeoutMs: 900000, inheritIO: false },
+    { cwd: SRC, timeoutMs: 900000 },
   ); // 15 min
-  const started = r5.code !== null || r5.timedOut; // code null + !timedOut = spawn never started
+
+  const started = r5.status !== null; // status null = timed out / killed
+  const guardLogOutput = readFileSync(guardLogFile, "utf8");
+
   // The guard's EXIT CODE reflects the INNER TEST COMMAND (known test failures),
   // NOT pollution. The pollution verdict is in the guard's OUTPUT:
   //   "fixture-guard: OK (no tracked file changed" -> no pollution (PASS)
@@ -528,11 +536,15 @@ ${changed.map((f) => `  ${f}`).join("\n")}`,
   //   no verdict found -> FAIL loudly (never a silent green)
   let pollution = false;
   let verdict = "no verdict found";
-  const m5 = /ok\s*\(\s*no\s+tracked\s+file\s+changed/i.test(r5.out);
+  const m5 = /ok\s*\(\s*no\s+tracked\s+file\s+changed/i.test(
+    r5.stdout.toString(),
+  );
   if (m5) {
     pollution = false;
     verdict = "no pollution (OK)";
-  } else if (/fixture-guard-pollution|tracked files changed/i.test(r5.out)) {
+  } else if (
+    /fixture-guard-pollution|tracked files changed/i.test(guardLogOutput)
+  ) {
     pollution = true;
     verdict = "POLLUTION detected";
   }
@@ -540,18 +552,20 @@ ${changed.map((f) => `  ${f}`).join("\n")}`,
   // the tests (e.g. cmd /c choked on unquoted paths). FAIL loudly — never pass
   // on "no verdict found".
   const noVerdict = verdict === "no verdict found";
-  const step5Pass = started && !pollution && !r5.timedOut && !noVerdict;
-  const innerExit = r5.timedOut
-    ? "TIMED OUT"
-    : started
-      ? `exit=${r5.code}`
-      : "COULD NOT START";
+  const step5Pass =
+    started && !pollution && !(r5.status === null && !r5.error) && !noVerdict;
+  const innerExit =
+    r5.status === null && !r5.error
+      ? "TIMED OUT"
+      : started
+        ? `exit=${r5.status}`
+        : "COULD NOT START";
   note(
     "5 fixture-guard",
     step5Pass ? "PASS" : "FAIL",
-    r5.timedOut
-      ? `timed out after 15 min; inner command ${innerExit}`
-      : !started
+    r5.status === null && !r5.error
+      ? !started
+      : noVerdict
         ? `COULD NOT START: ${testBatch}`
         : noVerdict
           ? `NO GUARD VERDICT (guard never ran tests); inner command ${innerExit}; ran: ${testBatch}`

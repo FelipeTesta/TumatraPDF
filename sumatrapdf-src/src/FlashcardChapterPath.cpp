@@ -275,24 +275,45 @@ static LRESULT CALLBACK WndProcChapterOverlay(HWND hwnd, UINT msg, WPARAM wp, LP
                 }
             }
             int margin = DpiScale(hwnd, 2);
-            int midY = rc.top + (rc.bottom - rc.top) / 2;
-            // Draw previous line (top portion, dimmer gray).
+            int gap = DpiScale(hwnd, 2); // small gap between the two lines
+            // Measure both line heights with DT_CALCRECT.
+            RECT prevRc = {0, 0, rc.right - rc.left, 0};
+            RECT mainRc = {0, 0, rc.right - rc.left, 0};
             if (sep >= 0) {
                 buf[sep] = L'\0';
                 HFONT hOld = (HFONT)SelectObject(hdc, hFontPrev);
                 SetTextColor(hdc, RGB(150, 150, 150));
                 SetBkMode(hdc, TRANSPARENT);
-                RECT topRc = {rc.top, rc.top, rc.right, midY};
-                DrawTextW(hdc, buf, sep, &topRc, DT_CENTER | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
+                DrawTextW(hdc, buf, sep, &prevRc, DT_CENTER | DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
                 SelectObject(hdc, hOld);
             }
-            // Draw current line (bottom portion, white).
             const wchar_t* cur = sep >= 0 ? buf + sep + 1 : buf;
             if (*cur) {
                 HFONT hOld2 = (HFONT)SelectObject(hdc, hFontMain);
                 SetTextColor(hdc, RGB(255, 255, 255));
-                RECT botRc = {rc.top, midY, rc.right, rc.bottom};
-                DrawTextW(hdc, cur, -1, &botRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                DrawTextW(hdc, cur, -1, &mainRc, DT_CENTER | DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+                SelectObject(hdc, hOld2);
+            }
+            int prevHeight = prevRc.bottom - prevRc.top;
+            int mainHeight = mainRc.bottom - mainRc.top;
+            int blockHeight = prevHeight + mainHeight + (sep >= 0 && *cur ? gap : 0);
+            int startY = rc.top + (rc.bottom - rc.top - blockHeight) / 2;
+            // Draw previous line (top line, dimmer gray).
+            if (sep >= 0) {
+                HFONT hOld = (HFONT)SelectObject(hdc, hFontPrev);
+                SetTextColor(hdc, RGB(150, 150, 150));
+                SetBkMode(hdc, TRANSPARENT);
+                RECT drawPrev = {rc.left, startY, rc.right, startY + prevHeight};
+                DrawTextW(hdc, buf, sep, &drawPrev, DT_CENTER | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
+                SelectObject(hdc, hOld);
+            }
+            // Draw current line (bottom line, white) stacked right below the previous one.
+            int curY = startY + prevHeight + (sep >= 0 && *cur ? gap : 0);
+            if (*cur) {
+                HFONT hOld2 = (HFONT)SelectObject(hdc, hFontMain);
+                SetTextColor(hdc, RGB(255, 255, 255));
+                RECT drawMain = {rc.left, curY, rc.right, curY + mainHeight};
+                DrawTextW(hdc, cur, -1, &drawMain, DT_CENTER | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
                 SelectObject(hdc, hOld2);
             }
             DeleteObject(hFontMain);
