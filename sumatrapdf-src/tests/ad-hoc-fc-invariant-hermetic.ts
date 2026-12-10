@@ -12,9 +12,9 @@ import * as path from "node:path";
 import * as os from "node:os";
 import * as crypto from "node:crypto";
 
-// Parse the study JSON file and extract state entries (key -> state)
-function parseStudyJson(jsonPath: string): { key: bigint; rating: number; interval: number }[] {
-  const content = fs.readFileSync(jsonPath, "utf8");
+// Parse the study JSON string and extract state entries (key -> state)
+function parseStudyJson(jsonStr: string): { key: bigint; rating: number; interval: number }[] {
+  const content = jsonStr;
   const statesIdx = content.indexOf('"states"');
   if (statesIdx < 0) return [];
   let i = content.indexOf("{", statesIdx);
@@ -216,27 +216,23 @@ export async function testit(): Promise<void> {
     await client.request(ControlCommand.TestFlushFlashcardBookkeeping);
     await new Promise(r => setTimeout(r, 3000));
 
-    // Find all study JSON files and merge all key->state entries.
-    // All 3 cards are in the same book -> same JSON file. But the app may write
-    // intermediate/partial saves to different files (async worker vs sync flush),
-    // so we read ALL files and merge. For duplicate keys we keep the entry from
-    // the most recently modified file (most recent write wins).
-    const exeDir = path.dirname(EXE);
-    const studyDir = path.join(exeDir, "study");
-    const keyToEntry = new Map<bigint, { rating: number; interval: number; mtime: number }>();
-    if (fs.existsSync(studyDir)) {
-      const files = fs.readdirSync(studyDir).filter(f => f.endsWith(".json"));
-      for (const file of files) {
-        const jsonPath = path.join(studyDir, file);
-        const stat = fs.statSync(jsonPath);
-        const entries = parseStudyJson(jsonPath);
-        for (const e of entries) {
-          const prev = keyToEntry.get(e.key);
-          if (!prev || stat.mtimeMs > prev.mtime) {
-            keyToEntry.set(e.key, { rating: e.rating, interval: e.interval, mtime: stat.mtimeMs });
-          }
-        }
+    // The per-book study JSON now lives in the .tmt container as entry
+    // study/<md5>.json (md5 of the book path). Read it via the control-pipe
+    // hook (TestSidecarContainer, mode "read") instead of probing loose files.
+    const md5Hex = crypto.createHash("md5").update(testPdfAbs).digest("hex");
+    const entryName = `study/${md5Hex}.json`;
+    console.log(`Reading container entry: ${entryName}`);
+    const readRes = await client.request(ControlCommand.TestSidecarContainer, ["read", entryName]);
+    const containerJson = (readRes[1] as string) || "";
+    const keyToEntry = new Map<bigint, { rating: number; interval: number }>();
+    if (containerJson) {
+      const entries = parseStudyJson(containerJson);
+      for (const e of entries) {
+        // most recent write wins: later entries overwrite earlier ones
+        keyToEntry.set(e.key, { rating: e.rating, interval: e.interval });
       }
+    } else {
+      throw new Error(`FAIL: container entry ${entryName} is empty — study JSON not persisted`);
     }
 
     // Each of the 3 rated cards must be present with its rating.
