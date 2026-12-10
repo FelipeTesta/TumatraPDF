@@ -1349,9 +1349,17 @@ static bool PackToolbarGroupsByWidth(HWND hwndToolbar, int nBtns, int availDx, b
     int gDx = 0;
     int gLastVis = -1;
     int gLastVisNonSep = -1;
+    // T1: the Autoscroll speed trio + Contrast + its ± + Invert form ONE visual
+    // group — the wrap must happen at a group boundary, never splitting the
+    // autoscroll trio nor orphaning Contrast/Invert. Separators inside the
+    // Autoscroll→Invert span therefore do NOT close a group.
+    bool inAutoInvertSpan = false;
     for (int i = 0; i < nBtns; i++) {
         TBBUTTON tbb{};
-        bool isSep = SendMessageW(hwndToolbar, TB_GETBUTTON, (WPARAM)i, (LPARAM)&tbb) && (tbb.fsStyle & BTNS_SEP);
+        bool got = SendMessageW(hwndToolbar, TB_GETBUTTON, (WPARAM)i, (LPARAM)&tbb);
+        bool isSep = got && (tbb.fsStyle & BTNS_SEP);
+        bool isAutoscroll = got && tbb.idCommand == CmdAutoScrollToggle;
+        bool isInvert = got && tbb.idCommand == CmdInvertColors;
         RECT rc{};
         bool vis = SendMessageW(hwndToolbar, TB_GETITEMRECT, (WPARAM)i, (LPARAM)&rc) && rc.right > rc.left;
         if (vis) {
@@ -1361,11 +1369,18 @@ static bool PackToolbarGroupsByWidth(HWND hwndToolbar, int nBtns, int availDx, b
                 gLastVisNonSep = i;
             }
         }
-        if (isSep || i == nBtns - 1) {
+        bool closeGroup = (isSep && !inAutoInvertSpan) || i == nBtns - 1;
+        if (closeGroup) {
             groups[nGroups++] = {gLastVis, gLastVisNonSep, gDx};
             gDx = 0;
             gLastVis = -1;
             gLastVisNonSep = -1;
+        }
+        if (isAutoscroll) {
+            inAutoInvertSpan = true;
+        }
+        if (isInvert) {
+            inAutoInvertSpan = false;
         }
     }
     // greedy pack: break before a group that doesn't fit (never when the row
