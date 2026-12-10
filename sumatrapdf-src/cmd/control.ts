@@ -187,6 +187,11 @@ export enum ControlCommand {
   // Get the previous chapter's TOC path levels. Request: none.
   // Response: int32 ok, list of strings (the prevLevels ancestor chain)
   TestGetPreviousChapterPathLevels = 118,
+  // Sidecar container (.tmt) test hook: drives SidecarRead/Write/Exists/
+  // SidecarMigrateLegacy for the ad-hoc-sidecar-container test.
+  // Request: string mode ("path"|"migrate"|"exists"|"read"|"roundtrip") [, string name [, string payload]].
+  // Response: int32 exitCode, string result.
+  TestSidecarContainer = 119,
 }
 
 export type ControlArg = number | string | Uint8Array | ControlArg[];
@@ -535,7 +540,7 @@ if (import.meta.main) {
   const [exe, cmdName, ...args] = process.argv.slice(2);
   if (!exe || !cmdName) {
     console.log(
-      "Usage: bun cmd/control.ts <SumatraPDF.exe> <ping|test-search|test-command-enabled|test-home-pinned-book|test-flashcard-visible-card-indices|test-flashcard-flush|test-rate-flashcard|test-create-flashcard|test-flush-flashcard-bookkeeping|test-home-geometry|set-window-size|test-create-annotation-at-point|test-get-canvas-info|test-toolbar-button-enabled|test-flashcard-rebar-info|test-resize-frame|test-session-stats-dump|test-credit-reading-time|test-credit-study-time|test-credit-flashcard-card|test-session-rename-and-dump|test-flashcard-filter-open|test-flashcard-filter-get-state|test-flashcard-filter-toggle-doc|test-flashcard-filter-set-session-study|test-flashcard-filter-dump-order|test-get-chapter-label|test-get-chapter-path-levels|test-get-previous-chapter-path-levels> [args...]",
+      "Usage: bun cmd/control.ts <SumatraPDF.exe> <ping|test-search|test-command-enabled|test-home-pinned-book|test-flashcard-visible-card-indices|test-flashcard-flush|test-rate-flashcard|test-create-flashcard|test-flush-flashcard-bookkeeping|test-home-geometry|set-window-size|test-create-annotation-at-point|test-get-canvas-info|test-toolbar-button-enabled|test-flashcard-rebar-info|test-resize-frame|test-session-stats-dump|test-credit-reading-time|test-credit-study-time|test-credit-flashcard-card|test-session-rename-and-dump|test-flashcard-filter-open|test-flashcard-filter-get-state|test-flashcard-filter-toggle-doc|test-flashcard-filter-set-session-study|test-flashcard-filter-dump-order|test-get-chapter-label|test-get-chapter-path-levels|test-get-previous-chapter-path-levels|test-sidecar-container> [args...]",
     );
     process.exit(1);
   }
@@ -604,6 +609,8 @@ if (import.meta.main) {
     cmd = ControlCommand.TestScrollPage;
   } else if (cmdName === "test-get-previous-chapter-path-levels") {
     cmd = ControlCommand.TestGetPreviousChapterPathLevels;
+  } else if (cmdName === "test-sidecar-container") {
+    cmd = ControlCommand.TestSidecarContainer;
   }
   if (!cmd) {
     throw new Error(`unknown command: ${cmdName}`);

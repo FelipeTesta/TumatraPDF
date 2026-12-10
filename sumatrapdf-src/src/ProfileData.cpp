@@ -31,6 +31,7 @@
 #include "FileHistory.h"
 #include "ReadingStats.h"
 #include "FlashcardStats.h"
+#include "SidecarContainer.h"
 #include "ProfileData.h"
 
 // set by -for-testing cmd-line flag (SumatraConfig.cpp); never import during
@@ -528,26 +529,21 @@ static void ProfImportBooksFromDir(Vec<ProfileBook>& outBooks, TempStr dir) {
     FindClose(h);
 }
 
-// canonical sidecar location is <data-root>\stats\<name>; the legacy sidecar
-// lived next to the settings file. Prefer the new path; fall back to the
-// legacy one read-only when the new one does not exist yet (the stats modules
-// copy legacy -> new on load; this read-only fallback covers profile load,
-// which can run before the stats modules' first touch).
-static TempStr ProfileDataSessionSidecarPathTemp() {
-    TempStr root = ProfileDataGetDataRootTemp();
-    TempStr statsDir = path::JoinTemp(root, StrL("stats"));
-    return path::JoinTemp(statsDir, StrL("study-sessions.txt"));
-}
-
-// write whole sidecar file and reset dirty counters
+// write whole sidecar to the .tmt container and reset dirty counters
 static void ProfileDataSessionFlush() {
-    TempStr sidecarPath = ProfileDataSessionSidecarPathTemp();
-    dir::CreateAll(Str(path::GetDirTemp(Str(sidecarPath))));
     str::Builder sb;
     for (auto& row : gSessionStats) {
-        sb.Append(fmt("%s\t%d\t%d\t%d\t%u\t%d\n", row.name, row.readSec, row.fcSec, row.fcCards, (unsigned)row.lastUsedTs, row.windowId));
+        sb.Append(fmt("%s\t%d\t%d\t%d\t%u\t%d\n", row.name, row.readSec, row.fcSec, row.fcCards,
+                      (unsigned)row.lastUsedTs, row.windowId));
     }
-    file::WriteFile(sidecarPath, sb.TakeStr());
+    Str data = sb.TakeStr();
+    // write to the .tmt container (canonical store). Loose legacy files stay
+    // frozen backup — never written.
+    bool ok = sidecar::SidecarWrite("stats/study-sessions.txt", reinterpret_cast<const u8*>(data.s), data.len);
+    str::Free(data);
+    if (!ok) {
+        logf("[stats] session sidecar container write FAILED\n");
+    }
     gSessionDirtySec = 0;
     gSessionDirtyCards = 0;
 }
@@ -617,15 +613,17 @@ static void ProfileDataEnsureSessionStatsLoaded() {
             }
         }
     }
-    // write sidecar (6 fields: name, readSec, fcSec, fcCards, lastUsedTs, windowId)
+    // write sidecar to the .tmt container (6 fields: name, readSec, fcSec,
+    // fcCards, lastUsedTs, windowId). Loose legacy files stay frozen backup.
     {
         str::Builder sb;
         for (auto& entry : gSessionStats) {
             sb.Append(fmt("%s\t%d\t%d\t%d\t%u\t%d\n", entry.name, entry.readSec, entry.fcSec, entry.fcCards,
                           (unsigned)entry.lastUsedTs, entry.windowId));
         }
-        TempStr sidecarPath = ProfileDataSessionSidecarPathTemp();
-        file::WriteFile(sidecarPath, sb.TakeStr());
+        Str data = sb.TakeStr();
+        sidecar::SidecarWrite("stats/study-sessions.txt", reinterpret_cast<const u8*>(data.s), data.len);
+        str::Free(data);
     }
     // write marker file
     {
@@ -639,17 +637,14 @@ static void ProfileDataEnsureSessionStatsLoaded() {
 }
 
 // load session stats from the sidecar file (called by EnsureLoaded after backfill)
+// reads from the .tmt container, falling back to the frozen loose file.
 static void ProfileDataLoadSessionStatsFromFile() {
-    TempStr sidecarPath = ProfileDataSessionSidecarPathTemp();
-    if (!file::Exists(sidecarPath)) {
+    Vec<u8> bytes;
+    if (!sidecar::SidecarRead("stats/study-sessions.txt", bytes) || !bytes.els) {
         // no file yet; gSessionStats stays empty
         return;
     }
-    Str d = file::ReadFile(sidecarPath);
-    if (!d) {
-        logf("[stats] could not read sidecar file\n");
-        return;
-    }
+    Str d(reinterpret_cast<const char*>(bytes.els), (int)bytes.len);
     StrVec lines;
     Split(&lines, d, StrL("\n"), true);
     gSessionStats.Clear();
@@ -1923,6 +1918,11 @@ static void ProfileDataEnsureLoaded() {
     // primary / reconcile). Only runs when the installed profile is empty and
     // the portable exe-adjacent location has data worth adopting.
     ProfImportPortableInstall();
+    // T1: one-time import of loose history sidecars into the .tmt container
+    // (copy-only; loose files kept as read fallback). Runs at first profile
+    // load; idempotent (no-op when the container already exists). Safe in
+    // test runs: tests point the app at a temp app-data dir via -appdata.
+    sidecar::SidecarMigrateLegacy();
     logf("[profile] loading %s\n", Str(path));
     Str json = file::ReadFile(Str(path));
     bool primaryParsedOk = json && ProfBlockInterior(json);

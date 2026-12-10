@@ -24,6 +24,7 @@
 #include "TabGroupsManage.h"
 #include "ProfileData.h"
 #include "FlashcardStats.h"
+#include "SidecarContainer.h"
 
 struct DailyEntry {
     int dateKey; // YYYYMMDD
@@ -49,45 +50,14 @@ static int DateKeyToday() {
     return (int)st.wYear * 10000 + (int)st.wMonth * 100 + (int)st.wDay;
 }
 
-// canonical sidecar location: <data-root>\stats\flashcard-stats.txt (s64-R9o)
-static TempStr FlashcardStatsPathTemp() {
-    TempStr root = ProfileDataGetDataRootTemp();
-    TempStr statsDir = path::JoinTemp(root, StrL("stats"));
-    return path::JoinTemp(statsDir, StrL("flashcard-stats.txt"));
-}
+// canonical sidecar entry name: stats/flashcard-stats.txt (relative to the
+// data root, stored verbatim inside the .tmt container).
+static const char* kFlashcardStatsEntry = "stats/flashcard-stats.txt";
 
-// legacy sidecar lived next to the settings file — kept readable as fallback
-// and as the copy source for the one-time migration; never deleted
-static TempStr FlashcardStatsLegacyPathTemp() {
-    TempStr settingsPath = GetSettingsPathTemp();
-    TempStr dir = path::GetDirTemp(Str(settingsPath));
-    return path::JoinTemp(dir, StrL("flashcard-stats.txt"));
-}
-
-// copy-only migration (s64-R9o): on load, if the new sidecar is missing but
-// the legacy one exists, COPY it under <data-root>\stats. Never moves/deletes
-// the legacy file. Best-effort: a failed copy logs and the legacy file is
-// still read via the fallback path.
-static void FlashcardStatsMigrateIfNeeded() {
-    TempStr p = FlashcardStatsPathTemp();
-    if (file::Exists(p)) {
-        return;
-    }
-    TempStr legacy = FlashcardStatsLegacyPathTemp();
-    if (!file::Exists(legacy)) {
-        return;
-    }
-    TempStr root = ProfileDataGetDataRootTemp();
-    TempStr statsDir = path::JoinTemp(root, StrL("stats"));
-    if (!dir::CreateAll(Str(statsDir))) {
-        logf("[stats] could not create '%s', keeping legacy sidecar\n", Str(statsDir));
-        return;
-    }
-    if (file::Copy(Str(p), Str(legacy), true)) {
-        logf("[stats] sidecar migrated to data-root: '%s' -> '%s'\n", Str(legacy), Str(p));
-    } else {
-        logf("[stats] sidecar migration FAILED (legacy kept): '%s'\n", Str(legacy));
-    }
+// read the entry bytes, preferring the .tmt container, falling back to the
+// frozen loose legacy file (read-only, never writes back).
+static bool ReadFlashcardStats(Vec<u8>& out) {
+    return sidecar::SidecarRead(kFlashcardStatsEntry, out);
 }
 
 static void FlashcardStatsLoadIfNeeded() {
@@ -95,17 +65,12 @@ static void FlashcardStatsLoadIfNeeded() {
         return;
     }
     gFlashcardStats.loaded = true;
-    FlashcardStatsMigrateIfNeeded();
-    TempStr p = FlashcardStatsPathTemp();
-    if (!file::Exists(p)) {
-        // fallback read: legacy sidecar next to the settings file
-        p = FlashcardStatsLegacyPathTemp();
-        if (!file::Exists(p)) {
-            return;
-        }
-        logf("[stats] reading legacy sidecar (new absent): '%s'\n", Str(p));
+    // read the entry: container wins, else the frozen loose legacy fallback.
+    Vec<u8> bytes;
+    if (!ReadFlashcardStats(bytes) || !bytes.els) {
+        return;
     }
-    Str d = file::ReadFile(p);
+    Str d(reinterpret_cast<const char*>(bytes.els), (int)bytes.len);
     StrVec lines;
     Split(&lines, d, StrL("\n"), true);
     for (Str line : lines) {
@@ -151,75 +116,69 @@ static void FlashcardStatsLoadIfNeeded() {
 // Called before each flush so a stale snapshot cannot erase another instance's day rows.
 // If the file cannot be read, falls back to in-memory list only.
 static void FlashcardStatsMergeOnDiskMax() {
-    TempStr p = FlashcardStatsPathTemp();
-    if (!file::Exists(p)) {
-        p = FlashcardStatsLegacyPathTemp();
-        if (!file::Exists(p)) {
-            return;
-        }
-    }
-    Str d = file::ReadFile(p);
-    if (!d) {
+    Vec<u8> bytes;
+    if (!ReadFlashcardStats(bytes) || !bytes.els) {
         return;
     }
+    Str d(reinterpret_cast<const char*>(bytes.els), (int)bytes.len);
     StrVec lines;
     Split(&lines, d, StrL("\n"), true);
     for (Str line : lines) {
-        char buf[64]{};
-        int lenCopy = std::min(len(line), (int)(dimof(buf) - 1));
-        memcpy(buf, line.s, (size_t)lenCopy);
-        char* p1 = nullptr;
-        long dateKeyL = strtol(buf, &p1, 10);
-        long secL = 0;
-        long cardsL = 0;
-        int n = 0;
-        if (p1 != buf) {
-            n = 1;
-            char* p2 = p1;
-            secL = strtol(p2, &p2, 10);
-            if (p2 != p1) {
-                n = 2;
-                char* p3 = p2;
-                cardsL = strtol(p3, &p3, 10);
-                if (p3 != p2) {
-                    n = 3;
-                }
-            }
-        }
-        if (n >= 2 && dateKeyL > 19000101 && secL >= 0) {
-            int dateKey = (int)dateKeyL;
-            int sec = (int)secL;
-            int cards = (n == 3) ? (int)cardsL : 0;
-            // merge: MAX per dateKey for both sec and cards
-            bool found = false;
-            for (int i = 0; i < len(gFlashcardStats.daily); i++) {
-                if (gFlashcardStats.daily[i].dateKey == dateKey) {
-                    if (sec > gFlashcardStats.daily[i].sec) {
-                        gFlashcardStats.daily[i].sec = sec;
-                    }
-                    if (cards > gFlashcardStats.daily[i].cards) {
-                        gFlashcardStats.daily[i].cards = cards;
-                    }
-                    found = true;
-                    break;
-                }
-            }
-            if (!found) {
-                DailyEntry e{dateKey, sec, cards};
-                gFlashcardStats.daily.Append(e);
+    char buf[64]{};
+    int lenCopy = std::min(len(line), (int)(dimof(buf) - 1));
+    memcpy(buf, line.s, (size_t)lenCopy);
+    char* p1 = nullptr;
+    long dateKeyL = strtol(buf, &p1, 10);
+    long secL = 0;
+    long cardsL = 0;
+    int n = 0;
+    if (p1 != buf) {
+        n = 1;
+        char* p2 = p1;
+        secL = strtol(p2, &p2, 10);
+        if (p2 != p1) {
+            n = 2;
+            char* p3 = p2;
+            cardsL = strtol(p3, &p3, 10);
+            if (p3 != p2) {
+                n = 3;
             }
         }
     }
-    // re-sort
-    for (int i = 1; i < len(gFlashcardStats.daily); i++) {
-        DailyEntry e = gFlashcardStats.daily[i];
-        int j = i - 1;
-        while (j >= 0 && gFlashcardStats.daily[j].dateKey > e.dateKey) {
-            gFlashcardStats.daily[j + 1] = gFlashcardStats.daily[j];
-            j--;
+    if (n >= 2 && dateKeyL > 19000101 && secL >= 0) {
+        int dateKey = (int)dateKeyL;
+        int sec = (int)secL;
+        int cards = (n == 3) ? (int)cardsL : 0;
+        // merge: MAX per dateKey for both sec and cards
+        bool found = false;
+        for (int i = 0; i < len(gFlashcardStats.daily); i++) {
+            if (gFlashcardStats.daily[i].dateKey == dateKey) {
+                if (sec > gFlashcardStats.daily[i].sec) {
+                    gFlashcardStats.daily[i].sec = sec;
+                }
+                if (cards > gFlashcardStats.daily[i].cards) {
+                    gFlashcardStats.daily[i].cards = cards;
+                }
+                found = true;
+                break;
+            }
         }
-        gFlashcardStats.daily[j + 1] = e;
+        if (!found) {
+            DailyEntry e{dateKey, sec, cards};
+            gFlashcardStats.daily.Append(e);
+        }
     }
+}
+// re-sort
+for (int i = 1; i < len(gFlashcardStats.daily); i++) {
+    DailyEntry e = gFlashcardStats.daily[i];
+    int j = i - 1;
+    while (j >= 0 && gFlashcardStats.daily[j].dateKey > e.dateKey) {
+        gFlashcardStats.daily[j + 1] = gFlashcardStats.daily[j];
+        j--;
+    }
+    gFlashcardStats.daily[j + 1] = e;
+}
 }
 
 static void FlashcardStatsAddDaily(float sec) {
@@ -342,14 +301,11 @@ void FlashcardStatsFlush(bool force) {
     }
     Str data = sb.TakeStr();
     bool ok = true;
-    if (kProfDualWriteSidecars) {
-        TempStr root = ProfileDataGetDataRootTemp();
-        TempStr statsDir = path::JoinTemp(root, StrL("stats"));
-        dir::CreateAll(Str(statsDir));
-        ok = file::WriteFile(FlashcardStatsPathTemp(), data);
-        if (!ok) {
-            logfa("[stats] flashcard sidecar write FAILED: '%s'\n", Str(FlashcardStatsPathTemp()));
-        }
+    // write to the .tmt container (canonical store). Loose legacy files stay
+    // frozen backup — never written.
+    ok = sidecar::SidecarWrite(kFlashcardStatsEntry, reinterpret_cast<const u8*>(data.s), data.len);
+    if (!ok) {
+        logfa("[stats] flashcard sidecar container write FAILED: '%s'\n", Str(kFlashcardStatsEntry));
     }
     str::Free(data);
     if (!ok) {

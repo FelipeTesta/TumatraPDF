@@ -12,6 +12,7 @@
 #include "AppTools.h"
 #include "ProfileSyncWnd.h"
 #include "ProfileData.h"
+#include "SidecarContainer.h"
 #include "ProfileBackupWnd.h"
 #include "SumatraTest.h"
 #include "SumatraPDF.h"
@@ -547,6 +548,11 @@ enum class ControlCmd : u16 {
     // Request: none
     // Response: int32 ok, list of strings (the prevLevels ancestor chain)
     TestGetPreviousChapterPathLevels = 118,
+    // Sidecar container (.tmt) test hook: drives SidecarRead/Write/Exists/
+    // SidecarMigrateLegacy for the ad-hoc-sidecar-container test. Request:
+    // string mode ("migrate"|"roundtrip"|"path"|"read"|"corrupt") [, string
+    // name]. Response: string result.
+    TestSidecarContainer = 119,
     // Report the ETA overlay state: handle, visible, rect, caption.
     // Request: none
     // Response: int32 ok, int32 handle, int32 visible, int32 left, int32 top, int32 right, int32 bottom, string caption
@@ -2961,6 +2967,61 @@ static void ExecuteControlRequest(ControlRequest* req) {
                 AppendArgString(req->results, path.prevLevels[i]);
             }
             AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestSidecarContainer: {
+            Str mode = StringArg(req, 0);
+            if (!mode) {
+                AppendError(req, "TestSidecarContainer expects string mode");
+                break;
+            }
+            if (str::Eq(mode, StrL("path"))) {
+                AppendTestResult(req, 0, Str(sidecar::SidecarContainerPathTemp()));
+                break;
+            }
+            if (str::Eq(mode, StrL("migrate"))) {
+                int n = sidecar::SidecarMigrateLegacy();
+                AppendTestResult(req, 0, fmt("%d", n));
+                break;
+            }
+            Str name = StringArg(req, 1);
+            if (!name) {
+                AppendError(req, "TestSidecarContainer expects string name");
+                break;
+            }
+            if (str::Eq(mode, StrL("exists"))) {
+                AppendTestResult(req, 0, sidecar::SidecarExists(name.s) ? StrL("1") : StrL("0"));
+                break;
+            }
+            if (str::Eq(mode, StrL("read"))) {
+                Vec<u8> bytes;
+                Str result;
+                if (sidecar::SidecarRead(name.s, bytes) && bytes.els) {
+                    result = Str(reinterpret_cast<const char*>(bytes.els), (int)bytes.len);
+                }
+                AppendTestResult(req, 0, result);
+                break;
+            }
+            if (str::Eq(mode, StrL("roundtrip"))) {
+                Str payload = StringArg(req, 2);
+                if (!payload) {
+                    AppendError(req, "TestSidecarContainer roundtrip expects string payload");
+                    break;
+                }
+                bool wrote = sidecar::SidecarWrite(name.s, reinterpret_cast<const u8*>(payload.s), len(payload));
+                Str result = StrL("FAILED");
+                if (wrote) {
+                    Vec<u8> bytes;
+                    if (sidecar::SidecarRead(name.s, bytes) && bytes.els && (int)bytes.len == len(payload) &&
+                        memcmp(bytes.els, payload.s, (size_t)len(payload)) == 0) {
+                        result = StrL("OK");
+                    }
+                }
+                AppendTestResult(req, 0, result);
+                break;
+            }
+            AppendError(req, "TestSidecarContainer unknown mode");
             break;
         }
 

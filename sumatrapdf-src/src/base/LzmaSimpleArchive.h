@@ -27,4 +27,8 @@ u8* GetFileDataByIdx(SimpleArchive* archive, int idx, Arena* a);
 u8* GetFileDataByName(SimpleArchive* archive, Str fileName, Arena* a);
 bool ExtractFiles(Str archivePath, Str dstDir, Str* files, Arena* a);
 
+// write an LzSA archive holding the given name->payload entries; payloads are
+// compressed per entry with LZMA (stored raw when compression does not help).
+bool WriteSimpleArchive(Str archivePath, Vec<Str>& names, Vec<Vec<u8>>& payloads);
+
 } // namespace lzma

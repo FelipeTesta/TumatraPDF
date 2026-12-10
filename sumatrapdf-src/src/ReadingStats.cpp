@@ -21,15 +21,12 @@
 #include "ProfileData.h"
 #include "TabGroupsManage.h"
 #include "ReadingStats.h"
+#include "SidecarContainer.h"
 
 struct DailyEntry {
     int dateKey; // YYYYMMDD
     int sec;
 };
-
-// dual-write gate: when false, skip writing the legacy sidecar file but keep
-// streaming day rows into the single-file profile store (unconditional)
-static bool kProfDualWriteSidecars = true;
 
 static struct {
     Vec<DailyEntry> daily; // kept sorted by dateKey
@@ -44,45 +41,14 @@ static int DateKeyToday() {
     return (int)st.wYear * 10000 + (int)st.wMonth * 100 + (int)st.wDay;
 }
 
-// canonical sidecar location: <data-root>\stats\reading-stats.txt (s64-R9o)
-static TempStr ReadingStatsPathTemp() {
-    TempStr root = ProfileDataGetDataRootTemp();
-    TempStr statsDir = path::JoinTemp(root, StrL("stats"));
-    return path::JoinTemp(statsDir, StrL("reading-stats.txt"));
-}
+// canonical sidecar entry name: stats/reading-stats.txt (relative to the
+// data root, stored verbatim inside the .tmt container).
+static const char* kReadingStatsEntry = "stats/reading-stats.txt";
 
-// legacy sidecar lived next to the settings file — kept readable as fallback
-// and as the copy source for the one-time migration; never deleted
-static TempStr ReadingStatsLegacyPathTemp() {
-    TempStr settingsPath = GetSettingsPathTemp();
-    TempStr dir = path::GetDirTemp(Str(settingsPath));
-    return path::JoinTemp(dir, StrL("reading-stats.txt"));
-}
-
-// copy-only migration (s64-R9o): on load, if the new sidecar is missing but
-// the legacy one exists, COPY it under <data-root>\stats. Never moves/deletes
-// the legacy file. Best-effort: a failed copy logs and the legacy file is
-// still read via the fallback path.
-static void ReadingStatsMigrateIfNeeded() {
-    TempStr p = ReadingStatsPathTemp();
-    if (file::Exists(p)) {
-        return;
-    }
-    TempStr legacy = ReadingStatsLegacyPathTemp();
-    if (!file::Exists(legacy)) {
-        return;
-    }
-    TempStr root = ProfileDataGetDataRootTemp();
-    TempStr statsDir = path::JoinTemp(root, StrL("stats"));
-    if (!dir::CreateAll(Str(statsDir))) {
-        logf("[stats] could not create '%s', keeping legacy sidecar\n", Str(statsDir));
-        return;
-    }
-    if (file::Copy(Str(p), Str(legacy), true)) {
-        logf("[stats] sidecar migrated to data-root: '%s' -> '%s'\n", Str(legacy), Str(p));
-    } else {
-        logf("[stats] sidecar migration FAILED (legacy kept): '%s'\n", Str(legacy));
-    }
+// read the entry bytes, preferring the .tmt container, falling back to the
+// frozen loose legacy file (read-only, never writes back).
+static bool ReadReadingStats(Vec<u8>& out) {
+    return sidecar::SidecarRead(kReadingStatsEntry, out);
 }
 
 static void ReadingStatsLoadIfNeeded() {
@@ -90,17 +56,12 @@ static void ReadingStatsLoadIfNeeded() {
         return;
     }
     gReadingStats.loaded = true;
-    ReadingStatsMigrateIfNeeded();
-    TempStr p = ReadingStatsPathTemp();
-    if (!file::Exists(p)) {
-        // fallback read: legacy sidecar next to the settings file
-        p = ReadingStatsLegacyPathTemp();
-        if (!file::Exists(p)) {
-            return;
-        }
-        logf("[stats] reading legacy sidecar (new absent): '%s'\n", Str(p));
+    // read the entry: container wins, else the frozen loose legacy fallback.
+    Vec<u8> bytes;
+    if (!ReadReadingStats(bytes) || !bytes.els) {
+        return;
     }
-    Str d = file::ReadFile(p);
+    Str d(reinterpret_cast<const char*>(bytes.els), (int)bytes.len);
     StrVec lines;
     Split(&lines, d, StrL("\n"), true);
     for (Str line : lines) {
@@ -140,17 +101,11 @@ static void ReadingStatsLoadIfNeeded() {
 // Called before each flush so a stale snapshot cannot erase another instance's day rows.
 // If the file cannot be read, falls back to in-memory list only.
 static void ReadingStatsMergeOnDiskMax() {
-    TempStr p = ReadingStatsPathTemp();
-    if (!file::Exists(p)) {
-        p = ReadingStatsLegacyPathTemp();
-        if (!file::Exists(p)) {
-            return;
-        }
-    }
-    Str d = file::ReadFile(p);
-    if (!d) {
+    Vec<u8> bytes;
+    if (!ReadReadingStats(bytes) || !bytes.els) {
         return;
     }
+    Str d(reinterpret_cast<const char*>(bytes.els), (int)bytes.len);
     StrVec lines;
     Split(&lines, d, StrL("\n"), true);
     for (Str line : lines) {
@@ -288,14 +243,11 @@ void ReadingStatsFlush(bool force) {
     }
     Str data = sb.TakeStr();
     bool ok = true;
-    if (kProfDualWriteSidecars) {
-        TempStr root = ProfileDataGetDataRootTemp();
-        TempStr statsDir = path::JoinTemp(root, StrL("stats"));
-        dir::CreateAll(Str(statsDir));
-        ok = file::WriteFile(ReadingStatsPathTemp(), data);
-        if (!ok) {
-            logfa("[stats] reading sidecar write FAILED: '%s'\n", Str(ReadingStatsPathTemp()));
-        }
+    // write to the .tmt container (canonical store). Loose legacy files stay
+    // frozen backup — never written.
+    ok = sidecar::SidecarWrite(kReadingStatsEntry, reinterpret_cast<const u8*>(data.s), data.len);
+    if (!ok) {
+        logfa("[stats] reading sidecar container write FAILED: '%s'\n", Str(kReadingStatsEntry));
     }
     str::Free(data);
     if (!ok) {

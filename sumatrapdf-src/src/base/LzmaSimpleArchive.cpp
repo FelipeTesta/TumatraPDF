@@ -312,4 +312,91 @@ bool ExtractFiles(Str archivePath, Str dstDir, Str* files, Arena* a) {
     return ok;
 }
 
+// ---- runtime writer for LzSA archives ----
+
+// compress 'uncompressed' into 'compressed' buffer (size in/out *compressedSize).
+// stores raw (LzSA stored mode, first byte 0xFF) — the LZMA encoder is not
+// linked into the runtime exe, only into the MakeLzSA tool.
+static bool LzsaCompress(const char* uncompressed, size_t uncompressedSize, char* compressed, size_t* compressedSize) {
+    if (*compressedSize < uncompressedSize + 1) {
+        return false;
+    }
+    compressed[0] = (char)(u8)-1; // stored, no compression
+    memcpy(compressed + 1, uncompressed, uncompressedSize);
+    *compressedSize = uncompressedSize + 1;
+    return true;
+}
+
+bool WriteSimpleArchive(Str archivePath, Vec<Str>& names, Vec<Vec<u8>>& payloads) {
+    if (len(names) != len(payloads) || len(names) > MAX_LZMA_ARCHIVE_FILES) {
+        return false;
+    }
+
+    str::Builder data;
+    str::Builder content;
+
+    // header: magic + file count
+    {
+        ByteWriterLE hdr(8);
+        hdr.Write32(LZMA_MAGIC_ID);
+        hdr.Write32((u32)len(names));
+        data.Append(hdr.AsByteSlice());
+    }
+
+    // per-entry metadata + compressed payloads
+    for (int i = 0; i < len(names); i++) {
+        Str name = names[i];
+        Vec<u8>& payload = payloads[i];
+        size_t nameLen = (size_t)name.len;
+        u32 headerSize = 25 + (u32)nameLen; // 4+4+4+4+8+name
+
+        // FILETIME: current time
+        FILETIME ft;
+        GetSystemTimeAsFileTime(&ft);
+
+        size_t compressedSize = payload.len + 1;
+        char* compressed = (char*)malloc(compressedSize);
+        if (!compressed) {
+            return false;
+        }
+        AutoCall freeCompressed(free, (void*)compressed);
+
+        if (!LzsaCompress(reinterpret_cast<const char*>(payload.els), payload.len, compressed, &compressedSize)) {
+            return false;
+        }
+
+        u32 payloadCrc = lzma_crc32(0, payload.els, payload.len);
+
+        ByteWriterLE meta(24);
+        meta.Write32(headerSize);
+        meta.Write32((u32)compressedSize);
+        meta.Write32((u32)payload.len);
+        meta.Write32(payloadCrc);
+        meta.Write32(ft.dwLowDateTime);
+        meta.Write32(ft.dwHighDateTime);
+        data.Append(meta.AsByteSlice());
+        data.Append(name);
+        data.AppendChar('\0');
+
+        Str compressedStr(compressed, (int)compressedSize);
+        if (!content.Append(compressedStr)) {
+            return false;
+        }
+    }
+
+    // header CRC32
+    Str hdr = ToStr(data);
+    u32 headerCrc32 = lzma_crc32(0, (const u8*)hdr.s, (u32)hdr.len);
+    ByteWriterLE crcBuf(4);
+    crcBuf.Write32(headerCrc32);
+    data.Append(crcBuf.AsByteSlice());
+
+    if (!data.Append(ToStr(content))) {
+        return false;
+    }
+
+    Str d = ToStr(data);
+    return file::WriteFile(archivePath, d);
+}
+
 } // namespace lzma

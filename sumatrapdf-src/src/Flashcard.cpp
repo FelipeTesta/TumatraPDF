@@ -26,6 +26,7 @@ extern "C" {
 #include "AppTools.h"
 #include "ProfileData.h"
 #include "Flashcard.h"
+#include "SidecarContainer.h"
 #include "Commands_Flashcard.h"
 
 // Stable card key: FNV-1a hash of page + quantized bounds. MuPDF can renumber
@@ -962,10 +963,6 @@ int FlashcardStudyPruneStates(FlashcardStudyDoc& doc, const Vec<Flashcard>& card
     return removed;
 }
 
-// dual-write gate: when false, skip writing the legacy per-book json file but
-// still stream the fresh states into the single-file profile store (unconditional)
-static bool kProfDualWriteSidecars = true;
-
 // Save flashcard study state to external JSON file (synchronous, used for
 // adopt/resync/load paths where the caller needs to wait for the write)
 void FlashcardStudySave(const char* filePath, const FlashcardStudyDoc& doc) {
@@ -979,47 +976,46 @@ void FlashcardStudySave(const char* filePath, const FlashcardStudyDoc& doc) {
         return;
     }
 
-    // Ensure directory exists
+    // Ensure directory exists (kept for the loose legacy dir; harmless).
     TempStr dir = path::GetDirTemp(Str(path));
     if (dir) {
         dir::CreateAll(Str(dir));
     }
 
-    // dual-write gate: legacy per-book json write is gated; profile upsert below is unconditional
-    if (kProfDualWriteSidecars) {
-        TempStr tmpPath = str::JoinTemp(path, StrL(".tmp"));
-        FILE* f = fopen(tmpPath.s, "wb");
-        if (!f) {
-            logf("[fc] FlashcardStudySave - ERROR: failed to open file %s\n", Str(filePath));
-            logf("FlashcardStudySave: failed to open '%s' for writing\n", tmpPath);
-            return;
-        }
+    // write the per-book study JSON to the .tmt container (canonical store);
+    // the loose legacy file stays a frozen backup — never written.
+    TempStr tmpPath = str::JoinTemp(path, StrL(".tmp"));
+    FILE* f = fopen(tmpPath.s, "wb");
+    if (!f) {
+        logf("[fc] FlashcardStudySave - ERROR: failed to open temp file %s\n", Str(tmpPath));
+        return;
+    }
 
-        Str docName = path::GetBaseNameTemp(Str(filePath));
-        Str docPath = Str(filePath);
-        bool okWrite = FlashcardStudyWriteJsonToFile(f, doc.version, docName, docPath, doc.states);
+    Str docName = path::GetBaseNameTemp(Str(filePath));
+    Str docPath = Str(filePath);
+    bool okWrite = FlashcardStudyWriteJsonToFile(f, doc.version, docName, docPath, doc.states);
 
-        fclose(f);
+    fclose(f);
 
-        if (!okWrite) {
-            logf("[fc] FlashcardStudySave - ERROR: write failed for '%s'\n", Str(path));
-            remove(tmpPath.s);
-            return;
-        }
+    if (!okWrite) {
+        logf("[fc] FlashcardStudySave - ERROR: write failed for '%s'\n", Str(path));
+        remove(tmpPath.s);
+        return;
+    }
 
-        // MOVEFILE_REPLACE_EXISTING makes the swap single-step; fall back to
-        // remove+rename if the replace fails (e.g. antivirus holding a handle)
-        WCHAR* tmpW = CWStrTemp(ToWStrTemp(tmpPath));
-        WCHAR* dstW = CWStrTemp(ToWStrTemp(Str(path)));
-        BOOL ok = MoveFileExW(tmpW, dstW, MOVEFILE_REPLACE_EXISTING);
-        if (!ok) {
-            remove(path.s);
-            ok = rename(tmpPath.s, path.s) == 0;
-        }
-        if (!ok) {
-            logf("[fc] FlashcardStudySave - ERROR: failed to replace '%s'\n", Str(path));
-            return;
-        }
+    // read the temp bytes and store them verbatim in the container under
+    // study/<md5>.json, then remove the temp (never touches the loose file).
+    Str jsonTemp = file::ReadFile(Str(tmpPath));
+    if (!jsonTemp.s) {
+        logf("[fc] FlashcardStudySave - ERROR: failed to read temp '%s'\n", Str(tmpPath));
+        remove(tmpPath.s);
+        return;
+    }
+    remove(tmpPath.s);
+
+    TempStr entryName = fmt("study/%s", FlashcardStudyFileNameTemp(filePath));
+    if (!sidecar::SidecarWrite(entryName.s, reinterpret_cast<const u8*>(jsonTemp.s), jsonTemp.len)) {
+        logf("[fc] FlashcardStudySave - ERROR: container write failed for '%s'\n", Str(entryName));
     }
 
     logf("[fc] FlashcardStudySave - saved %d entries\n", len(doc.states));
@@ -1441,7 +1437,19 @@ FlashcardStudyDoc FlashcardStudyLoad(const char* filePath) {
         return doc;
     }
 
-    Str json = file::ReadFile(Str(studyPath));
+    // entry name inside the .tmt container: study/<md5>.json
+    TempStr entryName = fmt("study/%s", FlashcardStudyFileNameTemp(filePath));
+
+    // 1) container wins (canonical store): read verbatim from the .tmt file.
+    Vec<u8> bytes;
+    Str json;
+    if (sidecar::SidecarRead(entryName.s, bytes)) {
+        json = Str(reinterpret_cast<const char*>(bytes.els), (int)bytes.len);
+    }
+    // 2) frozen loose legacy fallback (read-only, never written back).
+    if (!json) {
+        json = file::ReadFile(Str(studyPath));
+    }
     if (!json) {
         // s64-R9o: when the legacy override is unset, per-book files moved to
         // <root>\study — probe the OLD default location read-only as a

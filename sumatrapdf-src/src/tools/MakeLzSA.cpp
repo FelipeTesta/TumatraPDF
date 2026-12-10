@@ -4,12 +4,11 @@
 // MakeLzSA creates LzSA archives as described in utils/LzmaSimpleArchive.cpp
 // Such archives use LZMA compression with an x86 bytecode filter which produces
 // best results for installer payloads. See ../makefile.msvc for a use case.
+// The actual archive writer lives in src/base/LzmaSimpleArchive.cpp (WriteSimpleArchive);
+// this tool only reads files from disk and hands their contents to it.
 
 #define __STDC_LIMIT_MACROS
 #include "base/Base.h"
-#include <LzmaEnc.h>
-#include <Bra.h>
-#include <zlib.h> // for crc32
 #include "base/ByteReaderWriter.h"
 #include "base/CmdLineArgsIter.h"
 #include "base/File.h"
@@ -19,137 +18,12 @@
 
 namespace lzsa {
 
-struct ISzCrtAlloc : ISzAlloc {
-    static void* _Alloc(__unused void* p, size_t size) { return malloc(size); }
-    static void _Free(__unused void* p, void* ptr) { free(ptr); }
-
-    ISzCrtAlloc() {
-        this->Alloc = _Alloc;
-        this->Free = _Free;
-    }
-};
-
-#define LZMA_MAGIC_ID 0x41537a4c
-#define LZMA_HEADER_SIZE (1 + LZMA_PROPS_SIZE)
-
-static bool Compress(const char* uncompressed, size_t uncompressedSize, char* compressed, size_t* compressedSize) {
-    ReportIf(*compressedSize < uncompressedSize + 1);
-    if (*compressedSize < uncompressedSize + 1) return false;
-
-    size_t lzma_size = (size_t)-1;
-
-    if (*compressedSize >= LZMA_HEADER_SIZE) {
-        ISzCrtAlloc lzmaAlloc;
-        CLzmaEncProps props;
-        LzmaEncProps_Init(&props);
-
-        // always apply the BCJ filter for speed (else two or three compression passes would be required)
-        ScopedMem<u8> bcj_enc(AllocArray<u8>((int)uncompressedSize));
-        if (bcj_enc) {
-            memcpy(bcj_enc, uncompressed, uncompressedSize);
-            UInt32 x86State;
-            x86_Convert_Init(x86State);
-            x86_Convert(bcj_enc, uncompressedSize, 0, &x86State, 1);
-        }
-        compressed[0] = bcj_enc ? 1 : 0;
-
-        SizeT outSize = *compressedSize - LZMA_HEADER_SIZE;
-        SizeT propsSize = LZMA_PROPS_SIZE;
-        SRes res =
-            LzmaEncode((Byte*)compressed + LZMA_HEADER_SIZE, &outSize, bcj_enc ? bcj_enc : (const Byte*)uncompressed,
-                       uncompressedSize, &props, (Byte*)compressed + 1, &propsSize, TRUE /* add EOS marker */, nullptr,
-                       &lzmaAlloc, &lzmaAlloc);
-        if (SZ_OK == res && propsSize == LZMA_PROPS_SIZE) lzma_size = outSize + LZMA_HEADER_SIZE;
-    }
-
-    if (lzma_size <= uncompressedSize) {
-        *compressedSize = lzma_size;
-    } else {
-        compressed[0] = (char)(u8)-1;
-        memcpy(compressed + 1, uncompressed, uncompressedSize);
-        *compressedSize = uncompressedSize + 1;
-    }
-
-    return true;
-}
-
-static bool AppendEntry(str::Builder& data, str::Builder& content, Str filePath, Str inArchiveName,
-                        lzma::FileInfo* fi = nullptr) {
-    size_t nameLen = (size_t)inArchiveName.len;
-    ReportIf(nameLen > UINT32_MAX - 25);
-    u32 headerSize = 25 + (u32)nameLen;
-    FILETIME ft = file::GetModificationTime(filePath);
-
-    constexpr int kBufSize = 24;
-
-    if (fi && FileTimeEq(ft, fi->ftModified)) {
-    ReusePrevious:
-        ByteWriterLE meta(kBufSize);
-        meta.Write32(headerSize);
-        meta.Write32(fi->compressedSize);
-        meta.Write32(fi->uncompressedSize);
-        meta.Write32(fi->uncompressedCrc32);
-        meta.Write32(ft.dwLowDateTime);
-        meta.Write32(ft.dwHighDateTime);
-        ReportIf(meta.Size() != kBufSize);
-        data.Append(meta.AsByteSlice());
-        data.Append(inArchiveName);
-        data.AppendChar('\0');
-        return content.Append(Str((char*)fi->compressedData, (int)fi->compressedSize));
-    }
-
-    Str fileData = file::ReadFile(filePath);
-    if (!(u8*)fileData.s || (size_t)fileData.len >= UINT32_MAX) {
-        fprintf(stderr, "Failed to read \"%s\" for compression\n", filePath.s);
-        return false;
-    }
-    u32 fileDataCrc = crc32(0, (const u8*)fileData.s, (u32)fileData.len);
-    if (fi && fi->uncompressedCrc32 == fileDataCrc && fi->uncompressedSize == (size_t)fileData.len) goto ReusePrevious;
-
-    size_t compressedSize = (size_t)fileData.len + 1;
-    char* compressed = (char*)malloc(compressedSize);
-    AutoCall freeCompressed(free, (void*)compressed);
-    if (!compressed) {
-        return false;
-    }
-    if (!Compress((const char*)fileData.s, (size_t)fileData.len, compressed, &compressedSize)) {
-        return false;
-    }
-
-    ByteWriterLE meta(kBufSize);
-    meta.Write32(headerSize);
-    meta.Write32((u32)compressedSize);
-    meta.Write32((u32)fileData.len);
-    meta.Write32(fileDataCrc);
-    meta.Write32(ft.dwLowDateTime);
-    meta.Write32(ft.dwHighDateTime);
-    ReportIf(meta.Size() != kBufSize);
-    data.Append(meta.AsByteSlice());
-    data.Append(inArchiveName);
-    data.AppendChar('\0');
-    return content.Append(Str(compressed, (int)compressedSize));
-}
-
-// creates an archive from files (starting at index skipFiles);
-// file paths may be relative to the current directory or absolute and
-// may end in a colon followed by the desired path in the archive
-// (this is required for absolute paths)
+// reads each file in `files` (starting at skipFiles) into memory and writes an
+// LzSA archive with the given in-archive names. file paths may end in a colon
+// followed by the desired path in the archive (required for absolute paths).
 bool CreateArchive(Str archivePath, StrVec& files, size_t skipFiles = 0) {
-    Str prevData = file::ReadFile(archivePath);
-    lzma::SimpleArchive prevArchive;
-    if (!lzma::ParseSimpleArchive((const u8*)prevData.s, prevData.len, &prevArchive)) {
-        prevArchive.filesCount = 0;
-    }
-
-    str::Builder data;
-    str::Builder content;
-
-    constexpr int kBufSize = 8;
-    ByteWriterLE lzsaHeader(kBufSize);
-    lzsaHeader.Write32(LZMA_MAGIC_ID);
-    lzsaHeader.Write32((u32)(len(files) - (int)skipFiles));
-    ReportIf(lzsaHeader.Size() != kBufSize);
-    data.Append(lzsaHeader.AsByteSlice());
+    Vec<Str> names;
+    Vec<Vec<u8>> payloads;
 
     for (int i = (int)skipFiles; i < len(files); i++) {
         TempStr filePath = str::DupTemp(files[i]);
@@ -169,22 +43,18 @@ bool CreateArchive(Str archivePath, StrVec& files, size_t skipFiles = 0) {
             return false;
         }
 
-        int idx = GetIdxFromName(&prevArchive, utf8Name);
-        lzma::FileInfo* fi = nullptr;
-        if (idx != -1) fi = &prevArchive.files[idx];
-        if (!AppendEntry(data, content, filePath, utf8Name, fi)) return false;
+        Str fileData = file::ReadFile(filePath);
+        if (!(u8*)fileData.s) {
+            fprintf(stderr, "Failed to read \"%s\" for archiving\n", filePath.s);
+            return false;
+        }
+        Vec<u8> payload;
+        payload.Append(reinterpret_cast<const u8*>(fileData.s), fileData.len);
+        names.Append(utf8Name);
+        payloads.Append(payload);
     }
 
-    Str hdr = ToStr(data);
-    u32 headerCrc32 = crc32(0, (const u8*)hdr.s, (u32)hdr.len);
-    ByteWriterLE buf(4);
-    buf.Write32(headerCrc32);
-    ReportIf(buf.Size() != 4);
-    data.Append(buf.AsByteSlice());
-    if (!data.Append(ToStr(content))) return false;
-
-    Str d = ToStr(data);
-    return file::WriteFile(archivePath, d);
+    return lzma::WriteSimpleArchive(archivePath, names, payloads);
 }
 
 bool CreateArchiveFromDir(Str archivePath, Str dir) {
@@ -270,7 +140,6 @@ int main(__unused int argc, __unused char** argv) {
     auto exeName = path::GetBaseNameTemp(args[0]);
 
     int nArgs = len(args);
-    // first arg is exe path, the rest is
     if (nArgs < 2) {
         return printUsage(exeName);
     }

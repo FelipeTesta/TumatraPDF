@@ -34,6 +34,7 @@ extern "C" {
 #include "FlashcardSidebar.h"
 #include "FlashcardStats.h"
 #include "ProfileData.h"
+#include "SidecarContainer.h"
 #include "Canvas.h"   // kFlashcardStudyTimerID
 #include "Theme.h"    // ThemeWindowBackgroundColor, DpiScale
 #include "base/Dpi.h" // DpiScale
@@ -840,7 +841,8 @@ static void FcSaveEnqueue(const Vec<FlashcardStudyDoc::StateEntry>& states, cons
     SetEvent(gFcSaveSignal);
 }
 
-// Write the per-book JSON to disk (the legacy sidecar write from FlashcardStudySave).
+// Write the per-book JSON to the .tmt container (canonical store) instead of
+// the loose legacy file, which stays a frozen backup — never written.
 // This runs on the worker thread. Returns true on success, false on failure.
 static bool FcSaveWriteJob(FcSaveJob& job) {
     u64 t0 = GetTickCount64();
@@ -862,29 +864,27 @@ static bool FcSaveWriteJob(FcSaveJob& job) {
         return false;
     }
 
-    // Atomic replace
-    WCHAR* tmpW = CWStrTemp(ToWStrTemp(tmpPath));
-    WCHAR* dstW = CWStrTemp(ToWStrTemp(job.path));
-    BOOL replaceOk = MoveFileExW(tmpW, dstW, MOVEFILE_REPLACE_EXISTING);
-    if (!replaceOk) {
-        remove(job.path.s);
-        replaceOk = rename(tmpPath.s, job.path.s) == 0;
+    // read the temp bytes and store them verbatim in the container under
+    // study/<md5>.json, then remove the temp (never touches the loose file).
+    Str jsonTemp = file::ReadFile(Str(tmpPath));
+    remove(tmpPath.s);
+    if (!jsonTemp.s) {
+        logf("[fc][perf] save worker ERROR: failed to read temp '%s'\n", Str(tmpPath));
+        return false;
     }
-    if (!replaceOk) {
-        logf("[fc][perf] save worker ERROR: failed to replace '%s' (lastError=%u)\n", Str(job.path),
-             (unsigned)GetLastError());
+
+    // entry name inside the container: study/<md5>.json
+    TempStr baseName = path::GetBaseNameTemp(Str(job.path));
+    TempStr entryName = fmt("study/%s", Str(baseName));
+    bool wrote = sidecar::SidecarWrite(entryName.s, reinterpret_cast<const u8*>(jsonTemp.s), jsonTemp.len);
+    if (!wrote) {
+        logf("[fc][perf] save worker ERROR: container write failed for '%s'\n", Str(entryName));
         return false;
     }
 
     u64 t1 = GetTickCount64();
-    // Get file size for logging
-    WIN32_FILE_ATTRIBUTE_DATA fad{};
-    u64 bytes = 0;
-    if (GetFileAttributesExW(dstW, GetFileExInfoStandard, &fad)) {
-        bytes = ((u64)fad.nFileSizeHigh << 32) | fad.nFileSizeLow;
-    }
-    logf("[fc][perf] save worker: wrote '%s' %llu bytes in %llums ok=1\n", Str(job.path), (unsigned long long)bytes,
-         (unsigned long long)(t1 - t0));
+    logf("[fc][perf] save worker: wrote container entry '%s' %llu bytes in %llums ok=1\n", Str(entryName),
+         (unsigned long long)jsonTemp.len, (unsigned long long)(t1 - t0));
     return true;
 }
 
