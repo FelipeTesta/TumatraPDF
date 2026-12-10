@@ -1,12 +1,37 @@
+## 2026-12-10 (s87) — v1.0.24 release documentation
+
+### Added
+
+- BuildConfig.h: CURR_VERSION 1.0.24, CURR_VERSION_COMMA 1, 0, 24 (version bump for v1.0.24 release)
+- CHANGELOG.md: new v1.0.24 (2026-12-10) section above v1.0.23 — 13 user-facing bullets, bold lead-in + effect on user, no internal file names, no commit hashes; covers study freeze fix (~3.6 s → ~0 ms rerender, ~3.8 s → ~0.1 s rating), prewarmer real-tile warm (hit rate ~6% → ~90%), Focus button, floating chapter label + previous-chapter line (FlashcardChapterMaxChars=30, character-based shortening), study filter rework (doc selector + Session study, no Apply button), per-window study sessions, Two Columns annotation page fix, auto-scroll with flashcard toolbar, toolbar second row unclipped, update window buttons, unsaved-changes prompt + save/discard commands documented
+- Version-history.md: new v1.0.24 section — prose features/behavior changes (no bug fixes), New commands: CmdFlashcardFocus, New settings: FlashcardChapterMaxChars, New command-line arguments: (none)
+- README.md: added Focus button bullet (re-centre active card vertically), chapter label + previous-chapter line + FlashcardChapterMaxChars setting, faster/freeze-free study note on Study bullet
+- README.es.md: Spanish translation of the README.md additions (tool names untranslated, neutral Spanish), then readme-sync token updated (version=1.0.24, synced=2026-12-10)
+
+### Verified
+
+- bun scripts/readme-sync.ts → exit 0 (README.es.md in sync with README.md)
+- bun scripts/readme-sync.ts --update --version 1.0.24 → token rewritten OK
+- bun scripts/flow-sync.ts → FLOW maps OK (35 checked, 22 with known debt); --stamp updated 35 maps; --baseline written (22 maps, 79 refs, no debt growth)
+- git diff --stat → 6 intentional doc files + BuildConfig.h + 35 FLOW stamp date updates; nothing else touched
+
+### NOT VERIFIED
+
+- None
+
+---
+
 ## 2026-12-07 (s86) — Verification standard + gate script + CI release dry-run
 
 ### Added
+
 - AGENTS.md §6c "Verification standard — every implementation batch": gate command `bun scripts/verify-batch.ts` (repo root), required 11-point checklist derived from the 10 real regressions of the 2026-12-05/06 session, 12-file regression suite (names verified on disk), enforcement via handoff contract + CI dry-run.
 - scripts/verify-batch.ts (new): runnable gate — changed-files report; encoding check (BOM/UTF-16/U+FFFD); generated-file check (.vcxproj ClCompile count vs main + no `...\\` segment); clean build (out/ wiped + bun cmd/build-test.ts); bounded tests with silent-SKIP detection; fixture guard; flow-map check (report only, no auto-stamp); final step table, non-zero exit on any fail. Dependency-free (bun + node stdlib), Windows-safe, every step bounded timeout.
 - .github/workflows/verify.yml (new): release dry-run on push/PR to main — restores WebView2 nuget with -Force, builds Release x64, asserts out/rel64/InstallerData.dat and out/rel64/TumatraPDF.exe exist, fails otherwise. Catches lessons 2a/2b (release pack path + partially committed nuget).
 - Global playbooks/handoff.md: briefs must require the gate output in the artifact. Global AGENTS.md rule 13 added pointing at it.
 
 ### Rationale (10 lessons the standard prevents)
+
 1 feature hijacked another feature's window (chapter label reused autoscroll ETA HWND) → feature-isolation table
 2 CI-only release blockers reached the tag twice (out-dir pack path; partially committed nuget) → release dry-run before tag, -Force nuget restore
 3 vacuous green test (prewarm skipped assertion when budget 0) → fail-before + no silent skip
@@ -19,30 +44,36 @@
 10 unbounded shell commands hung agents → every shell call bounded (already in handoff playbook)
 
 ### Verified
+
 - bun scripts/verify-batch.ts --help → works
 - bun scripts/verify-batch.ts --skip-build --no-clean on current tree (parallel agent has in-flight edits under src/ — gate reports changed files, does not build or run tests) → output in scripts/tmp/verify-run.out
 - .github/workflows/verify.yml → valid YAML (indentation checked against sibling workflows; follows release.yml / static-analysis.yml patterns)
 
 ### NOT VERIFIED
+
 - Full green gate run with build + 12 tests (parallel agent owns src/**; build/test would touch its in-flight tree — left for the architect or the next session once src/ is stable)
 
 ## 2026-12-05 (s85) — Final verification of 8 flashcard/session/save batches
 
 ### Fixed
+
 - TC2 annotation page routing crash: pointer-driven annotation commands pass dm->VirtualToPhysical instead of virtual pageNo (src/SumatraPDF.cpp:12335, :12378); edit-mode image paste fixed (src/Commands_Edit.cpp:274-281); EngineMupdfCreateAnnotation guards null page (src/Annotation.cpp:1621-1623). Test tests/issue-tc2-annot-page.ts.
 - Autoscroll gated only by archTools.on || flashcard.studyMode (flashcard toolbar open alone keeps it enabled) (src/Toolbar.cpp:372-384); flashcard rebar band height tracks wrapped rows (src/FlashcardToolbar.cpp:280-305). NOTE: autoscroll rule (enabled with flashcard toolbar, disabled in study mode) already existed on main since s81; this entry documents the parity audit confirmation.
 
 ### Added
+
 - Session stats per window: rows keyed by (groupName, windowId); Home merges by group name (sum counters, max lastUsedTs). Control hooks 95-99 (TestSessionStatsDump, TestCreditReadingTime, TestCreditStudyTime, TestCreditFlashcardCard, TestSessionRenameAndDump). Test tests/ad-hoc-session-window-stats.ts.
 - Flashcard prewarmer cross-tab background scroll (src/Commands_Flashcard.cpp:363-399 FlashcardPrewarmWorker loads fz page of upcoming card in another tab + GetFzPageInfo for page/extraPages, enqueue :896-982; FlashcardApplyPendingBgScroll :618 applies the UI-thread viewport mutation gated by epoch/R6 + don't-yank R3, called from FlashcardStudyTick :2300; epoch/budget/cap :456-515). Under -for-testing, FlashcardPrewarmBudget() always returns >= 1 (skips memory-pressure / ewma>400 / tier-cap degrades) so the prewarm test is deterministic (see TASK 2). Test tests/ad-hoc-fc-prewarm-cross-tab.ts.
 - Flashcard filter dialog: session-doc selector, "Session study" switch, Apply button removed (src/FlashcardToolbar.cpp). Hooks 100-104. Test tests/ad-hoc-fc-filter-session-docs.ts.
 - Floating flashcard chapter label overlay (src/FlashcardChapterPath.cpp/.h new; src/Toolbar.cpp ETA overlay reuse; src/Canvas.cpp:5472); setting FlashcardChapterMaxChars=30 (cmd/gen-settings.ts + regenerated src/Settings.h). Hooks 105/106. Test tests/ad-hoc-fc-chapter-label.ts.
 
 ### Changed
+
 - Removed duplicate CmdSave (batch S added CmdSave=209, but CmdSaveAnnotations=273 already saves existing PDF in place). Removed HandleCmdSave/SaveCurrentFile from SumatraPDF.cpp + Commands_File.h/.cpp; regenerated src/Commands.h/cpp. Save tests use cmdId("CmdSaveAnnotations").
 - Save prompt: tests settle state (CmdDiscardChanges/CmdSaveAnnotations) before quit so modal never races; bounded timeouts + kill-on-hang. Test tests/ad-hoc-save-existing-pdf.ts.
 
 ### Verified
+
 - Build green (0 errors, 0 warnings) on TumatraPDF.exe.
 - issue-tc2-annot-page PASS; ad-hoc-session-window-stats PASS (Test 4 rename migration keeps counters over windowId=1,2); ad-hoc-fc-toolbar PASS (B1 autoscroll gating, B2 rebar band height); ad-hoc-fc-prewarm-cross-tab PASS (bg-scroll applied=1, deterministic under -for-testing); ad-hoc-fc-filter-session-docs PASS (incl. G3 mutation fail-before: hasApplyButton=1 -> FAILS "expected hasApplyButton=0", restored -> PASS); ad-hoc-fc-chapter-label PASS; ad-hoc-save-existing-pdf PASS (all phases incl. test-mode auto-answer no-hang + G5 mutation fail-before: save disabled -> FAILS "file did not grow", restored -> PASS).
 - ad-hoc-tab-session PASS; ad-hoc-tab-menu PASS.
@@ -51,10 +82,12 @@
 - G3/G5 mutation fail-before captured as mutation checks (fail -> restore -> pass).
 
 ### Pre-existing (NOT regressions — proven against base worktree t1-base-68755c6)
+
 - ad-hoc-tab-session-e2e: FAILS identically at base ("active is T1, expected GroupA") — tab-group activation bug present before this session; unrelated to save/control changes.
 - ad-hoc-fc-invariant-hermetic: hangs identically at base after "Rating card 2 (Good)..." — flashcard study-state write path; unrelated to save/control changes.
 
 ### NOT VERIFIED
+
 - Theme/dark-light UI verification NOT done (user instruction: no screenshots, no theme verification).
 - Real-book user validation of TC2 fix, session stats, filter dialog, prewarmer (per TODO: user live tests pending).
 - Work sits on feature/flashcard-study-perf (not merged into main).
@@ -62,6 +95,7 @@
 ## 2026-11-25 (s84) — Update dialog: paint + layout + probe FAIL->PASS (true root causes)
 
 ### Fixed
+
 - Update dialog ("New version available") showed the question but NO BUTTONS (user could not answer).
   - TRUE ROOT CAUSE 1 (paint): raw `TUMATRA_UPDATE_DIALOG` never handled `WM_DRAWITEM`. Owner-drawn buttons (BS_OWNERDRAW) require parent to paint them via `WM_DRAWITEM` -> `Button::PaintOwnerDrawn`. Missing case in `UpdateDialogWndProc` (UpdateCheck.cpp:690) -> buttons never painted -> user sees question with no buttons.
   - TRUE ROOT CAUSE 2 (layout): buttons laid out against computed `totalClientH` but `AdjustWindowRectEx` + DWM frame made real client area shorter -> buttons clipped at bottom. Fix: after `SetWindowPos`, re-read REAL client rect (`GetClientRect`), if shorter than needed, grow window (`SetWindowPos` again), then place buttons BOTTOM-ALIGNED in real client rect (`btnY = clientH - pad - btnH`).
@@ -70,6 +104,7 @@
   - Install failure feedback: caller shows `MessageBoxWarning` ("The update could not start. The downloaded file may be blocked by your antivirus - unblock it and try again.") instead of silent fail.
 
 ### Added
+
 - `WM_DRAWITEM` case in `UpdateDialogWndProc` (UpdateCheck.cpp:690) dispatching to `btnDontInstall->PaintOwnerDrawn` / `btnInstall->PaintOwnerDrawn` by `CtlID` (100/101).
 - Layout fix: after `SetWindowPos`, re-read client rect, grow if needed, place buttons bottom-aligned (`btnY = clientH - pad - btnH`).
 - `CreateButton` signature + calls: `ctrlId` param (100 = Don't install, 101 = Install).
@@ -81,11 +116,13 @@
 - Probe timeouts: bounded `Promise.race` on control pipe (15s) and quit (5s) -> no 21-min hangs.
 
 ### Changed
+
 - `CreateButton` signature in `wingui/WinGui.h:276` + `wingui/Button.cpp:198` -> `ctrlId` param (default 0).
 - `UpdateCheck.cpp`: WM_CREATE reorder, text measurement with real static width, bottom-aligned button layout, WM_DRAWITEM dispatch, WM_SETFONT to buttons.
 - `NotifyUserOfUpdate`: on `StartInstallerAutoUpgrade` fail -> `MessageBoxWarning` + return (no exit).
 
 ### Verified
+
 - Probe `ad-hoc-update-dialog.ts`: 3/3 runs PASS (was FAIL on original code - buttons unpainted + clipped). Per run ~4.2s (was 21-min hang).
 - Layout assertions: buttons fully inside client rect in CLIENT coords (`clientRect.bottom <= clientH`, `clientRect.top >= 0`).
 - PNG captures: `tests/tmp/update-dialog-probe-0.png` (Download update) + `update-dialog-probe-1.png` (Install and relaunch) show both buttons COMPLETE, not clipped.
@@ -95,6 +132,7 @@
 - WM_DRAWITEM sweep: checked all raw WndProcs hosting repo Buttons -> only UpdateCheck.cpp was missing the case (others: FlashcardToolbar, FlashcardSidebar, SumatraDialogs, SumatraPDF, Wnd framework).
 
 ### Notes
+
 - Only allowed files touched: UpdateCheck.cpp/h, WinGui.h, Button.cpp, ad-hoc-update-dialog.ts, before-release.ts, LOG.md, FLOW/DEBUG/update-dialog.dot.
 - No CHANGELOG/README/update.txt/FLASHCARD_ALGORITHM.md changes.
 - Commit 1: fix + probe + map. Commit 2: LOG.md.
@@ -102,25 +140,30 @@
 ## 2026-11-25 (s83) — SM-2 spec doc added; scheduler gap map; FLOW maps re-verified + re-stamped; flashcard maps now state SM-2 is lite variant
 
 ### Added
+
 - Root doc `FLASHCARD_ALGORITHM.md` = official SuperMemo/SM-2 spec (sources: canonical official article, official blogs, twenty rules) + our scheduler map (file:line) + completion plan P0-P6 (PROPOSAL, nothing implemented) + 8 owner decisions; registered in AGENTS.md hierarchy + caveman list.
 - Code audit of our scheduler (12 state writers, all preserving sorted-by-key invariant; settings surface = 3 fields and NOT ONE scheduler knob; missing deterministic clock seam -> reproducible scheduler test impossible until P0).
 
 ### Key spec findings vs ours (EF formula: `EF' = EF + 0.1 - (5-q)*(0.08+(5-q)*0.02)`, I(1)=1 / I(2)=6 / I(n)=I(n-1)*EF rounded up, failure reset MUST NOT change EF, same-day re-repeat until q>=4, rating mapping: Again->q=1/0, Hard->q=3, Good->q=4, Easy->q=5).
 
 ### Changed
+
 - `TODO.md` re-synced after v1.0.22 (open-work list only; SM-2 item now points at doc + real phases; flashcard bookmark-mirror covered by `ad-hoc-flashcard-filter-bookmarks.ts` probe).
 - FLOW maps re-verified + re-stamped (14 stale stamps) + flashcard maps now state SM-2 is lite variant with reference to `FLASHCARD_ALGORITHM.md`.
 
 ### Verified
+
 - `bun scripts/flow-sync.ts` passes (35 checked, 21 with known debt) + Graphviz exit 0 on all 15 touched maps; baseline 21 maps / 75 refs.
 - Doc corrections verified (7): citation traceability, rating mapping, repetition off-by-one, deterministic migration rule, EF formula delta table, failure reset EF change, round-up interval.
 
 ### Notes
+
 - SM-2 work NOT started (stays in TODO.md); first blocker is clock seam (P0); 8 owner decisions listed in doc section 9; user does visual validation.
 
 ## 2026-11-25 (s82) — Flashcard study freeze fixed; Home responsive + heatmap readable; Filter bookmarks first open; Auto-update install button fixed; Windows/AV compatibility; Ctrl+Alt separate rects
 
 ### Fixed
+
 - Flashcard study freeze: render cache queue used `PopAt(0)` (memmove on every tile) -> O(N^2) repaint cost on every rating. Paint now reads with index + sorts unprocessed part only (same order). Rating 13-46 ms instead of UI thread freeze.
 - Page navigation stutter with many cards: flashcard masks now paint only visible pages; speculative pre-render capped at 2 concurrent requests (no longer delays visible page). Avg nav ~32 ms (was ~65 ms).
 - Home "last read" card: now shows ACTIVE TAB book (was book with most accumulated time when two books read in same second).
@@ -130,16 +173,19 @@
 - Ctrl+Alt accumulation: drawing several rectangles now paints as separate rects (were merged into one union).
 
 ### Added
+
 - Home responsive layout: wide window -> study history beside heatmap; below half-screen -> stacks (study history -> heatmap -> recent books); study history never collapses/disappears.
 - Home heatmap readable: months alternate peru/silver in FILL (was border only); week spanning two months no longer mis-colors 36 days (border follows real month per day); cells square with more spacing; TODAY always white; narrow window shows most RECENT weeks (not 53 cols squeezed to 5px).
 - Home hover highlight fades 0.5 s after mouse leaves (was permanent); no flicker while moving inside field.
 - Flashcard study perf branch: per-book study file written on worker thread; bookkeeping deferred out of rating path; study-state index binary-searched; paint touches only visible pages; Lista panel updates incrementally.
 
 ### Changed
+
 - Autoscroll: button stays usable while flashcard toolbar open (was greyed); study mode stops autoscroll + disables button until study exit.
 - Build/CI: clean Release build script (`cmd/build-release.ts`); guard against tests polluting tracked repo files; GitHub Actions checkout bump to v7; flashcard/perf FLOW map updates; subagent handoff contract (R1..R7).
 
 ### Verified
+
 - Clean Release build x64 (the release binary): 0 errors; `out/rel64/TumatraPDF.exe` -> 11,276,288 bytes, sha256 `43B9FC13C42F3AAD50E9EDCB9C38D86E0D0AEBC2BE7D049D5A0B3DAFA6C9E4A8`, ProductVersion 1.0.22.
 - The 1.0.22 binary starts, runs 12 s, Bitdefender quarantine delta 0, Windows Error Reporting crash events delta 0, no Zone.Identifier stream.
 - The sha256 above is the LOCAL build; the published hashes are in the release notes (CI builds its own binary).
@@ -150,6 +196,7 @@
 - User validated visual result on portable build.
 
 ### Notes
+
 - Code signing documented in SECURITY.md and DEFERRED (SignPath Community = free path but needs application).
 - Release build MUST use `bun cmd/build-release.ts` (stale incremental build can crash at startup).
 - Debug build can carry stale MSVC PCH after header change (delete `out/<cfg>/obj/**/*.pch`).
@@ -157,6 +204,7 @@
 ## 2026-11-24 (s81) — Autoscroll stays usable with the flashcard toolbar; study mode stops it; CI action bump
 
 ### Fixed
+
 - Toolbar.cpp IsCmdEnabled: split the shared `case CmdViewportCropToggle / CmdAutoScrollToggle` so the two commands have independent conditions. CmdViewportCropToggle keeps clashing with arch tools AND flashcards (unchanged). CmdAutoScrollToggle now clashes only with arch tools; flashcard toolbar open no longer disables the autoscroll button/command; STUDY mode (`win->flashcard.studyMode`) disables it.
 - Commands_Flashcard.cpp CmdFlashcardStudy: entering study mode stops a running autoscroll (`if (win->autoScroll.active) AutoScrollToggle(win)` — guarded so a stopped autoscroll is not started); leaving study mode makes the command/button available again.
 - Commands_Flashcard.cpp CmdFlashcardStudy: calls `ToolbarUpdateStateForWindow(win, true)` so the main toolbar autoscroll button enable state refreshes immediately on study toggle.
@@ -164,26 +212,31 @@
 - Exposed `IsCmdEnabled` (Toolbar.h/Toolbar.cpp) and added `TestCommandEnabled <cmdId>` control-pipe command (cmd/control.ts + src/SumatraControl.cpp, enum 84 both sides, no orphan value) to report a command's enabled state.
 
 ### Changed
+
 - .github/workflows/{readme-sync,codeql,static-analysis,fuzz,release,tests}.yml: `actions/checkout@v4` -> `actions/checkout@v7` (node24 runtime, clears the deprecation annotation). oven-sh/setup-bun@v2 untouched. flow-sync.yml not present on main (6 files bumped).
 
 ### Verified
+
 - `bun cmd/build.ts` green.
 - Control-pipe: flashcard toolbar ON -> autoscroll command ENABLED; study mode ON -> DISABLED + autoscroll NOT running; study mode OFF -> ENABLED again (before/after outputs in the session).
 - All workflow YAML parse cleanly.
 
 ### Notes
+
 - CI annotation disappearance verified by the architect after the push (workflows run on GitHub, not locally).
 - HOLD behaviour untouched.
 
 ## 2026-11-23 (s80) — Flashcard study perf: save worker, flush ordering, hermetic invariant test
 
 ### Added
+
 - Async per-book study JSON write: worker thread `FlashcardSaveWorker` (`THREAD_PRIORITY_BELOW_NORMAL`) following prewarm pattern. UI thread resolves path, snapshots states vec, enqueues under `gFcSaveLock`; coalescing per path keeps newest snapshot. PROFILE write stays on UI thread: `gProfile` (ProfileData.cpp) has no locking (no CRITICAL_SECTION/mutex in that file) — mutated and written directly.
 - `TestFlashcardFlush` control command (id 88) to force bookkeeping flush.
 - `FlashcardStudyVerifySorted` runtime gate (debug builds only) at 4 boundaries of sorted-state invariant (load, parse, prune, insert).
 - Hermetic E2E `tests/ad-hoc-fc-invariant-hermetic.ts`: copies fixture into `tests/tmp/`, kills app instead of graceful quit, asserts study JSON on disk (one entry per rated key, rating/interval match, keys ascending, no dupes) plus fixture unchanged.
 
 ### Fixed
+
 - Close tab losing pending SM-2 state: `CloseTab` flushed AFTER save prompt; declining save dropped it (study state lives in per-book JSON, not PDF). Save-only flush (no prune) runs BEFORE `MaybeSaveAnnotations`; full flush (prune+save+sidebar) only after tab may close; same split in `CloseAllDocumentTabsForUnsync` and `CloseWindow`. Prune must not run when save declined (deleted-but-restored card would lose state).
 - Sorted-by-key invariant broken on load path: `FlashcardStudyLoad` sorted at end but EARLY RETURN for profile-only adopt (history exists only in profile store — cross-machine sync case) -> unsorted doc -> binary search missed states -> SM-2 progress looked "new" and duplicate key could be written into JSON. Every producer now sorts.
 - Async write wrote EMPTY `docName`/`docPath` (commit comment claimed unneeded — false): Config window lists books by name, moved/renamed sync markers read path, `FlashcardStudyAdoptByName` matches by base name so moved book's history could never be adopted. Snapshot now carries both (resolved on UI thread) and ONE shared writer `FlashcardStudyWriteJsonToFile` serves sync and async path so format cannot drift.
@@ -192,21 +245,25 @@
 - String ownership: job path released with `::free`; `str::Dup(Str)` released with `str::Free`.
 
 ### Changed
+
 - Render queue priority: `PageRenderRequest::speculative` (default false = visible). `GetNextRequest` serves visible request before speculative one (queue LIFO, prewarm tile could be served before tile of card on screen); full queue evicts speculative entry first.
 - Lista panel updates ONE row on rating (`FlashcardSidebarUpdateIncremental`) instead of rebuilding list; falls back to full rebuild (logged) when row cannot be identified.
 - Per-page text cache for list labels lives one populate only; incremental update does not extract text.
 
 ### Verified
+
 - Keypress->paint probe measures exactly one paint per rating (arm/consume): old gate used counter reset inside unrelated paint-cost log branch, fired every 240th paint, never saw first paint after rating. Probe also uses `PhysicalToVirtualForRect` (Navigate helper) — `PhysicalToVirtualPage` picks wrong page for card in RIGHT column under Two Columns v2.
 - Sync prefetch has own count (floor 1, max tier cap) so no longer collapses to 0 with prewarm budget — budget 0 when nav EWMA > 400 ms or tier cap 0, used to gate BOTH sync prefetch and async prewarm (mechanism disabled itself exactly when needed). EWMA now measures critical path.
 - Dead drain loop in `FlashcardPrewarmInvalidate` removed (condition false as soon as deadline passed); epoch filter already discards stale jobs.
 - Complexity claims checked vs code: state lookup O(log S) (sorted vec + binary search), prune O(C log C + S) (merge pass over sorted card keys, repo `VecSort`), sidebar and toolbar count O(C log S) per card.
 
 ### Notes
+
 - Branch not merged into main: user validates card-to-card jump with `[fc][perf] rate: ...` / `[fc][perf] paint: keypress->paint=...` logs first.
 - Sync `FlashcardStudySave` still used by delete and adopt/rename paths (they write synchronously).
 
 ### Added (paint perf phase)
+
 - Per-tab page index `FlashcardTabState::cardIndicesByPage` (physical page -> card indices, primary + extraPages) built by `FlashcardBuildPageIndex()` (Flashcard.cpp:305).
 - `PaintFlashcardMasks` (Canvas.cpp:4163) computes visible PHYSICAL pages from `dm->pagesInfo` (visibleRatio > 0), includes active card and Lista-selected card pages even when off-screen, iterates only indexed cards, falls back to full iteration when index missing.
 - Pure helper `FlashcardVisibleCardIndices()` (Flashcard.cpp:350) shares logic for testing and paint path.
@@ -214,22 +271,26 @@
 - Control command `TestFlashcardVisibleCardIndices` (id 89) runs hermetic index tests via control pipe.
 
 ### Fixed
+
 - Cross-page cloze on-screen extraPage painted when primary page off-screen (index maps extraPages).
 - Active study card and Lista-selected card painted even when page outside viewport.
 - Two Columns v2 right-column cards: visible test uses `dm->pagesInfo` virtual pages (each has physicalPageNo + cropColumn) -> physical page marked visible if ANY of its virtual pages has visibleRatio > 0.
 
 ### Verified
+
 - Build green (0 errors, 0 warnings).
 - Control test: `bun cmd/control.ts out\dbg64\TumatraPDF.exe test-flashcard-visible-card-indices` -> "OK all FlashcardBuildPageIndex tests passed".
 - Unit tests pass (`bun cmd/run-unit-tests.ts -dbg`).
 - FAIL->PASS regression check: temporarily disabled `FlashcardBuildPageIndex` -> test FAILs ("FAIL test1: expected index size 51, got 0"), restored -> PASS.
 
 ### Complexity before -> after
+
 - Before: `PaintFlashcardMasks` iterated ALL cards O(C x Q) where C = total cards, Q = avg quads/card (every rect converted + viewport cull).
 - After: candidate set = cards whose physical page has a visible virtual page. Index lookup O(1) per visible page, paint O(cards_on_visible_pages x Q). Worst case (all pages visible) = O(C x Q), typical autoscroll = O(cards_on_visible_pages x Q). Index build O(C) amortized over loads.
 - Real complexity: O(cards whose physical page has a visible virtual page). NOT O(1).
 
 ### NOT VERIFIED
+
 - Before/after paint-cost numbers from `[fc] paint: %d cards, %d rects drawn, %.3f ms/paint avg` instrumentation (Canvas.cpp:4246) — user manual run required.
 - TC2 right-column case verified by code inspection (visibleRatio per virtual page); not validated on real Two Columns v2 document.
 - Active-card-outside-viewport case verified by code (explicit inclusion); not validated on real scroll-away-then-rate flow.
@@ -238,25 +299,30 @@
 ## 2026-11-23 (s79) — Ctrl+Alt rectangle accumulation + test fixture guard
 
 ### Fixed
+
 - Ctrl+Alt+drag painted ONE union rectangle instead of the accumulated rectangles: `PaintSelection` (Selection.cpp) took the union branch (`GetRectangularSelectionScreenRect` -> `bounds.Union(r)`) whenever `IsRectangularSelection(win)` was true, and that predicate is true for a rectangle selection (no text glyphs -> `textSelection->result.len == 0`). The code comment already described the intended behaviour ("for accumulation, keep the per-page rects") — the code did the opposite.
 - `IsRectangularSelection()` now returns false while a Ctrl+Alt accumulation is active -> the per-rect paint path is used and the phantom move/resize handles and the resize cursor disappear (they used the same union). An explicit `isAccum` flag keeps the accumulated rectangles painted with sharp borders (after the drag the live selection is rebuilt from the accumulation, so `paintingAccum` alone was false). Plain Ctrl+drag unchanged.
 - The flashcard itself was already correct (N rects -> N quads via `CmdFlashcardAdd` -> `FlashcardCreateHighlightAnnot` -> `SetQuadPointsAsRect`); only the on-screen overlay and the handles were wrong.
 - The guard's CI check steps were broken twice and both are fixed: the guard step invoked `bun scripts/test-fixture-guard.ts` with `working-directory: sumatrapdf-src` while the script lives at the repo root (bun failed, `continue-on-error` swallowed it, no sentinel, the job passed silently) -> now `../scripts/test-fixture-guard.ts`; the check steps were bash (`[ -f`, `grep -q`) on a windows-2022 runner whose default shell is pwsh -> now PowerShell (`Test-Path` / `Select-String` on `$env:RUNNER_TEMP`).
 
 ### Added
+
 - `sumatrapdf-src/tests/util.ts`: `copyFixtureToTmp()` (copies a tracked fixture into `tests/tmp/`), `trackedFileFingerprint()`, `assertTrackedFileUnchanged()`.
 - `scripts/test-fixture-guard.ts`: runs a command, snapshots the tracked state before/after (status AND the `git diff HEAD` text, so a further edit to an already-modified file is caught), exits 1 with the `FIXTURE-GUARD-POLLUTION` marker plus optional `--sentinel`/`--log`; `--self-test` runs 5 cases (5 passed).
 - `.github/workflows/tests.yml`: runs the unit suite through the guard on windows-2022; two `if: always()` steps fail the job on real pollution only.
 - `AGENTS.md` §6: three rules — a test never opens a tracked repo file for writing; an annotation-creating test copies the fixture and never depends on a graceful quit (the modal "save changes?" prompt blocks the message loop); the fixture guard must pass.
 
 ### Changed
+
 - 5 tests that create annotations now copy the fixture (`ad-hoc-flashcard-{cloze,crosspage,filter,list,multiselect}.ts`); the read-only tests were left alone.
 
 ### Verified
+
 - The first CI run of the guard (run 45382257747) FAILED, and the cause was NOT pollution: the log-marker check step had `-and` inside the `Test-Path` argument list, which PowerShell parses as a parameter ("A parameter cannot be found that matches parameter name 'and'"). The guard step itself passed (script path fix works, the suite ran through the guard) and the sentinel check passed (no pollution in the unit suite). The check now wraps each cmdlet call in its own parentheses; verified by running the EXACT step body under pwsh: clean -> exit 0 (silent), polluted -> `::error::` + exit 1, log-without-marker -> exit 0.
 - Root cause of the class: a test that modifies a document can write into the repo — the flashcard E2E opened the tracked fixture `sumatrapdf-src/ext/a-zlib/zlib.3.pdf` in place and the save prompt wrote the test card into it (28222 -> 34803 bytes, `/Subtype/Highlight` + `TumatraPDF-Flashcard`). The tracked file was restored (the polluted copy is kept in `git stash@{0}`); no study data had leaked (the study dir was empty).
 
 ### Notes
+
 - The Ctrl+Alt fix has NO automated fail-then-pass check (a real Ctrl+Alt drag cannot be synthesised through the control pipe) — pending the user's visual validation.
 - 48+ test references pointed at tracked `ext/` paths; only the 5 annotation-creating tests were migrated in this round, the read-only ones are safe by construction.
 - Lesson recorded: verifying the pieces of an expression is not verifying the expression — run the exact string the runner executes, in the runner's shell.
@@ -264,20 +330,24 @@
 ## 2026-11-23 (s78) — Auto-update setting + silent install and restart
 
 ### Added
+
 - `AutoUpdate` advanced setting (default ON) in `cmd/gen-settings.ts`, `src/Settings.h`, `docs/md/Advanced-options-settings.md`.
 - Silent auto-install path in `src/UpdateCheck.cpp`: when `AutoUpdate=ON` and an automatic daily check finds an update, the app downloads it and installs silently with `-silent -fast-install` flags, then restarts — no dialog shown.
 - Unsaved-work guard: `AnyOpenDocumentHasUnsavedChanges()` checks all open tabs via `EngineHasUnsavedAnnotations` (EngineCreate.cpp:353) -> `EngineMupdfHasUnsavedAnnotations` (EngineMupdf.cpp:7951); if any doc has unsaved annotations/outline/page-geometry edits, falls back to the confirmation dialog.
 
 ### Changed
+
 - `StartInstallerAutoUpgrade()` now takes `silent` param; for installed unsigned builds it runs `"installer.exe -install -silent -fast-install"`; for portable it uses existing `SelfUpdateViaBatch` (already silent + self-restart).
 - Automatic check path (`NotifyUserOfUpdate`) now installs silently when `gGlobalPrefs->autoUpdate && updateCheckType==Automatic` and no unsaved changes; otherwise shows themed dialog (existing behavior).
 - Pre-release "Download and update" notification still uses `gUpdateAutoInstall` (non-silent).
 - Moved "You're not expected to change those manually" comment in `cmd/gen-settings.ts` to after `AutoUpdate` so the setting appears in the Advanced Settings dialog (was hidden by blanket `internalRest` flag).
 
 ### Fixed
+
 - Silent installed-app path now includes `-fast-install` so installer auto-starts install, relaunches app, and exits without showing any window (Installer.cpp:1543-1546, 1997, 1721).
 
 ### Verified
+
 - `bun cmd/gen-code.ts` regenerates `src/Settings.h` with `bool autoUpdate` (line 1083) and names blob entry `AutoUpdate` (line 2010); FieldInfo has 3 elements (no `internal=true`), so setting appears in Advanced Settings dialog.
 - `docs/md/Advanced-options-settings.md` contains `AutoUpdate = true` (line 1149).
 - Silent installed-app command line: before `installer.exe -install -silent` -> after `installer.exe -install -silent -fast-install` (UpdateCheck.cpp:304-307).
@@ -290,6 +360,7 @@
 - Build: 0 errors, 83 s, ProductVersion 1.0.21.
 
 ### Notes
+
 - Portable self-update (`SelfUpdateViaBatch`) already restarts the app — no change needed there.
 - The `-silent` flag is parsed in `Flags.cpp` and propagated in `Installer.cpp` (lines 1293-1294, 2205, 2287, 2339) for UAC elevation and installer UI suppression.
 - 50 ms caveat: unsaved-work check iterates all tabs; negligible overhead.
@@ -298,25 +369,30 @@
 ## 2026-11-23 (s77) — Windows 11 compatibility: SmartScreen warning, self-unblock, release checksums
 
 ### Added
+
 - `README.md` + `README.es.md`: "Windows may ask before running" subsection (unsigned build + Mark of the Web + SmartScreen; More info -> Run anyway / Properties -> Unblock / `Unblock-File`; installed warns once, portable from the second launch).
 - `SECURITY.md`: "Windows warnings and unsigned builds" section (unsigned builds, public source, SHA-256 in the release notes, what to do on a Defender quarantine).
 - release.yml: CI step appends the SHA-256 of both assets to the release notes (append, never replace; `gh release edit` with the GITHUB_TOKEN; step cannot fail the release).
 
 ### Changed
+
 - Startup: the portable removes the Zone.Identifier of its own executable (best-effort, user-writable locations only, silent) -> SmartScreen stops warning on every launch.
 - Update flow: the downloaded installer has its Mark of the Web removed before it is launched (defensive; the download path does not add it today).
 
 ### Verified
+
 - Published v1.0.21 assets are `NotSigned` (Get-AuthenticodeSignature) -> the warning is expected for an unsigned build, not a malware verdict.
 - The app makes exactly one network request of its own (the update check against raw.githubusercontent.com); no crash upload, no analytics.
 
 ### Notes
+
 - Signing the binaries with a code-signing certificate would remove the SmartScreen warning entirely; that needs a certificate decision (and its cost) — not done.
 - Runtime/visual validation of the startup self-unblock pending user manual test.
 
 ## 2026-11-23 (s76) — Flashcard study perf: phase timing + deferred bookkeeping
 
 ### Added
+
 - Per-phase timing of every rating (`[fc][perf] rate: scan=.. stats=.. toolbar=.. sidebarFlag=.. nav=.. rerender=.. total=..` plus cards/states counts) — critical-path only. Deferred work logged on its own line: `[fc][perf] deferred: prune=..ms save=..ms sidebar=..ms tabs=.. total=..ms` — shows what was moved out of the critical path and its real cost.
 - `pendingSaveTabs` vector in `FlashcardState` — remembers the owning tab of each rated card explicitly, avoiding data loss in global sessions (cross-document) and when the user presses Next between ratings. Duplicate consecutive ratings in the same tab are suppressed (one entry per tab per flush cycle).
 - Deferred bookkeeping: prune + per-book JSON/profile save + sidebar rebuild moved out of the critical path into a coalesced block (>= 50 ms) serviced by the existing study timer; explicit flush points (session stop, study toggle off, session timer expiry, tab switch, tab close, app exit) prevent losing pending work.
@@ -325,6 +401,7 @@
 - `FlashcardPrefetchCount(win)` (Commands_Flashcard.cpp:497-507): sync page-info prefetch gets its own count (1..tierCap, max 2) that never collapses to 0 — independent of EWMA/memory pressure. The tile prewarm still uses `FlashcardPrewarmBudget` (can be 0).
 
 ### Changed
+
 - `HandleFlashcardRate` order: state update + SM-2 + advance + prefetch + navigate + prewarm + stats + toolbar count + repaint happen first; prune -> save -> sidebar follow asynchronously.
 - Nav phase now correctly measures prefetch + navigate + prewarm (previously measured ~0 ms).
 - `FlashcardRunDeferredBookkeeping` now iterates `pendingSaveTabs` instead of deriving the tab from `currentCardIdx - 1` (which was wrong for global sessions and Next-between-ratings).
@@ -335,9 +412,11 @@
 - EWMA (`cardSwitchMsEwma`) now measures the CRITICAL path duration (`totalMs` from the rate: log) instead of just `FlashcardNavigateToEntryInner` time. Updated in `HandleFlashcardRate` (Commands_Flashcard.cpp:1027-1032) and `CmdFlashcardDeleteActive` (Commands_Flashcard.cpp:1548-1552). Smoothing 0.7/0.3 and 2000 ms clamp preserved.
 
 ### Fixed
+
 - Dead drain loop in `FlashcardPrewarmInvalidate` (Commands_Flashcard.cpp:549-556) removed — the condition `(int)(GetTickCount() - deadline) < 0` was false immediately (deadline = now+50). The epoch filter already discards stale jobs; no wait needed. Comment corrected to match actual behavior.
 
 ### Verified
+
 - Build green (0 errors, 0 warnings).
 - SM-2 content, 60 s per-card cap, owning-tab attribution and prune-before-save order unchanged (read back the diff).
 - Two new log lines per rating: critical-path line + deferred line (when deferred work runs).
@@ -346,6 +425,7 @@
 - EWMA now reacts to real user-visible cost.
 
 ### Notes
+
 - Up to 50 ms of study-state persistence can be lost if the process dies in that window; study-time credit is NOT deferred (it stays synchronous), so the statistics survive.
 - The true keypress->paint latency probe is now IMPLEMENTED (was out of scope previous round).
 - Budget split: sync prefetch floor=1..tierCap, async tile prewarm still gated by `FlashcardPrewarmBudget` (can be 0).

@@ -1,4 +1,4 @@
-// dot-sync: verified=2026-12-06 refs=96bfbbcf6723
+// dot-sync: verified=2026-12-10 refs=454761e170dc
 ﻿// dot-sync: verified=2026-12-06 refs=9178b8acdbf3
 digraph CommandSystem {
     rankdir=TB;

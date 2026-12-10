@@ -1,4 +1,4 @@
-// dot-sync: verified=2026-12-06 refs=a5991f24eabb
+// dot-sync: verified=2026-12-10 refs=dd359d269037
 ﻿// dot-sync: verified=2026-12-06 refs=fe8db7205b0b
 digraph ToolbarFunctionCallGraph {
     rankdir=LR;

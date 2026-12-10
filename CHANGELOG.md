@@ -4,6 +4,22 @@ Per-version changelog for TumatraPDF — new functions + bug fixes, newest first
 Feature details live in [README.md](README.md); full per-session development
 history in [LOG.md](LOG.md).
 
+## v1.0.24 (2026-12-10)
+
+- **Study no longer freezes while rating cards:** rating a card used to rebuild the whole page and throw away the rendered pages (cache invalidated on every keystroke). The rerender now costs ~0 ms instead of ~3.6 s, and a rating takes ~0.1 s instead of ~3.8 s.
+- **Next card's page is really warmed up:** the prewarmer now warms the actual tile the page painter asks for (before it warmed a full-page bitmap the painter could never find), warms the next card even when it is far away in the same document, and no longer loses a warm job when the renderer is busy — warm hit rate went from ~6% to ~90%.
+- **Focus button (new):** the flashcard toolbar now has a **Focus** button (between Study and Reveal) that re-centres the active card vertically — for a masked or a revealed card, with no side effect on the study state.
+- **Floating chapter label (new):** while the flashcard toolbar is open, a small overlay shows the chapter (and sub-chapter) you are in, shortened to a configurable length (setting `FlashcardChapterMaxChars`, default 30); a document without bookmarks shows no label; the label is drawn on its own overlay so it never hides the auto-scroll ETA.
+- **Previous chapter line (new):** the same overlay also shows the chapter you came from, on a second line above the current one.
+- **The chapter shown is the right one:** the label picks the chapter whose page range contains the current page (a card on page 49 belongs to "Chapter 1" when "Chapter 2" starts on page 50) and the shortening now counts characters, so accented titles are never cut in half.
+- **Study filter reworked:** the filter dialog lists the documents of the session (file name + how many cards each has), all checked by default so you just uncheck what you do not want, a **Session study** switch, and the useless Apply button is gone (every change applies immediately).
+- **Per-window study sessions:** two windows no longer mix reading/study time; the Home list still shows one line per session with totals summed.
+- **Two Columns annotation fix:** notes/stamps/drawings/pasted images created from the toolbar or menu now land on the page you clicked (they used to land on the wrong page and could crash near the end of the book).
+- **Auto-scroll stays available with the flashcard toolbar open** — only an active Study session disables it now.
+- **Flashcard toolbar second row no longer clipped** on narrow windows.
+- **Auto-update window has working buttons again** (visible, complete, and they act on the click), and the silent auto-install stays the default.
+- **"Unsaved changes" prompt no longer blocks automated runs**, and the save/discard commands are documented (`CmdSaveAnnotations` = save to the existing PDF, `CmdDiscardChanges` = discard).
+
 ## v1.0.23 (2026-12-06)
 
 - **Annotations now land on the page you clicked in Two Columns:** text note, stamp, drawing and pasted-image annotations created from the toolbar/menu used to land on the wrong page (and could crash near the end of the book); they now go to the page under the cursor.

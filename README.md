@@ -69,7 +69,7 @@ ___
 
 #### Chapter label
 
-- A floating label shows the chapter you are in (chapter/sub-chapter path), shortened to fit the window; the maximum length is a setting
+- A floating label shows the chapter you are in (chapter/sub-chapter path), shortened to fit the window; the maximum length is a setting (`FlashcardChapterMaxChars`, default 30 characters — accented titles are never cut in half). It also shows the chapter you came from on a second line above the current one. The label picks the chapter whose page range contains the current page, and it is drawn on its own overlay so it never hides the auto-scroll ETA. A document without bookmarks shows no label.
 ___
 ### FLASHCARDS
 Anki style cards made inside PDF documents.
@@ -82,7 +82,8 @@ Quickly create cards (cloze style) inside PDFs. Renders highlight mask over the 
 ___
 #### flashcards toolbar
 Secundary toolbar allows you to study the cards inside this PDF. SM-2 spaced repetition algorithm.
-- `Study`: Start rendering masks and evaluating process. Rate cards with keyboard `1-4` numbers.
+- `Study`: Start rendering masks and evaluating process. Rate cards with keyboard `1-4` numbers. Ratings are instant — no more freeze while the page rebuilds.
+- `Focus`: Re-centres the active card vertically in the viewport (masked or revealed). No side effect on study state.
 - `1`: Again | `2`: Hard | `3`: Good | `4`: Easy
 	- Evaluating cards change review time for next sessions.
 	- Search about `spaced repetition` and `Anki` is recomendable.

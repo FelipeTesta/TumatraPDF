@@ -1,4 +1,4 @@
-// dot-sync: verified=2026-12-06 refs=46652e4d672f
+// dot-sync: verified=2026-12-10 refs=2f6ad7b1fc1b
 ﻿// dot-sync: verified=2026-12-06 refs=2c86eb0753a4
 digraph TabWindowManagement {
     rankdir=TB;

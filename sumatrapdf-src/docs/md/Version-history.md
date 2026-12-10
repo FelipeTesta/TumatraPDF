@@ -8,6 +8,28 @@ TumatraPDF is a fork of SumatraPDF (~3.7-pre baseline) with custom features (fla
 - **Self-update**: the app checks the repo's `update.txt` daily and can download and replace itself with the latest GitHub Release build (unsigned portable exe — updated in place via a helper script).
 - **Removed commands:** `CmdContributeTranslation` (translations for the fork are not managed via apptranslator).
 
+**TumatraPDF 1.0.24 (2026-12-10)**
+
+Rating a card no longer freezes the study session — the rerender that used to cost ~3.6 s on every keystroke now costs ~0 ms, so a rating takes ~0.1 s instead of ~3.8 s. The prewarmer now warms the actual tile the page painter asks for (not a full-page bitmap the painter could never find), warms the next card even when it is far away in the same document, and no longer loses a warm job when the renderer is busy — warm hit rate went from ~6% to ~90%.
+
+The flashcard toolbar gains a **Focus** button (between Study and Reveal) that re-centres the active card vertically, for a masked or a revealed card, with no side effect on the study state. A floating chapter label shows the chapter (and sub-chapter) you are in while the toolbar is open, shortened to a configurable length (`FlashcardChapterMaxChars`, default 30 characters — accented titles are never cut in half); it also shows the chapter you came from on a second line above the current one. The label picks the chapter whose page range contains the current page, and it is drawn on its own overlay so it never hides the auto-scroll ETA. A document without bookmarks shows no label.
+
+The study filter now lists the session's documents (file name + card count), all checked by default so you just uncheck what you do not want, with a "Session study" switch that studies the whole session at once; the Apply button is gone, every change applies immediately. Each window keeps its own study session — two windows no longer mix reading and study time, and the Home list still shows one line per session with totals summed. Auto-scroll stays available while the flashcard toolbar is open; only an active Study session disables it.
+
+**New commands:**
+
+- `CmdFlashcardFocus` : "Focus" — recenter the active study card vertically in the viewport (works both masked and revealed; toolbar button placed before Reveal; palette-only, no default shortcut)
+
+**New settings:**
+
+- `FlashcardChapterMaxChars` : maximum length (characters) of the chapter label text shown in the flashcard toolbar overlay (default 30)
+
+**New command-line arguments:**
+
+(none)
+
+---
+
 **TumatraPDF 1.0.23 (2026-12-06)**
 
 Annotations created from the toolbar and menu now land on the page you clicked while Two Columns is on, instead of the wrong page (and a possible crash near the end of the book). Auto-scroll stays usable while the flashcard toolbar is open; only an active Study session disables it. The flashcard toolbar's second row is no longer clipped on narrow windows.

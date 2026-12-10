@@ -1,4 +1,4 @@
-// dot-sync: verified=2026-12-06 refs=22dda4e7e285
+// dot-sync: verified=2026-12-10 refs=0a237fea8ae4
 ﻿// dot-sync: verified=2026-12-06 refs=7e33e41590e1
 digraph StressTesting {
     rankdir=TB;

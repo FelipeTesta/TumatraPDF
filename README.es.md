@@ -1,7 +1,7 @@
 [English](README.md) · **Español**
 
 > **Última actualización:** 2026-11-23 · base: [README.md](README.md) `v1.0.20`
-<!-- readme-sync: source-blob=b717f126a663a3afa3d2b399eb341ea849e76b5c version=1.0.23 synced=2026-12-06 -->
+<!-- readme-sync: source-blob=947bb2875276fc496cf15660026cc706a17400df version=1.0.24 synced=2026-12-10 -->
 
 # TumatraPDF
 
@@ -69,7 +69,7 @@ También funciona junto con otras herramientas: `Two Columns:on` `Autoscroll:on`
 
 #### Etiqueta de capítulo flotante
 
-- Una etiqueta flotante muestra el capítulo en el que estás (ruta de capítulo/subcapítulo), acortada para que quepa en la ventana; el largo máximo es un ajuste
+- Una etiqueta flotante muestra el capítulo en el que estás (ruta de capítulo/subcapítulo), acortada para que quepa en la ventana; el largo máximo es un ajuste (`FlashcardChapterMaxChars`, predeterminado 30 caracteres — los títulos con acentos nunca se cortan a la mitad). También muestra el capítulo del que vienes en una segunda línea sobre la actual. La etiqueta elige el capítulo cuyo rango de páginas contiene la página actual, y se dibuja en su propia superposición para no ocultar la ETA del autodesplazamiento. Un documento sin marcadores no muestra etiqueta.
 ___
 ### FLASHCARDS
 Tarjetas estilo Anki creadas dentro de documentos PDF.
@@ -82,7 +82,8 @@ Crea tarjetas rápido (estilo cloze) dentro de PDFs. Dibuja una máscara de resa
 
 #### Barra de herramientas FLASHCARDS
 Barra secundaria que te permite estudiar las tarjetas dentro de este PDF. Algoritmo de repetición espaciada SM-2.
-- `Study`: inicia el renderizado de máscaras y el proceso de evaluación. Califica las tarjetas con los números `1-4`.
+- `Study`: inicia el renderizado de máscaras y el proceso de evaluación. Califica las tarjetas con los números `1-4`. Calificar es instantáneo — no hay más congelación mientras se reconstruye la página.
+- `Focus`: Re-centra la tarjeta activa verticalmente en el viewport (enmascarada o revelada). Sin efecto secundario en el estado de estudio.
 - `1`: Otra vez | `2`: Difícil | `3`: Bien | `4`: Fácil
 	- Calificar las tarjetas cambia el tiempo de repaso para las próximas sesiones.
 	- Es recomendable buscar información sobre `spaced repetition` y `Anki`.

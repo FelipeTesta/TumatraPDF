@@ -1,4 +1,4 @@
-// dot-sync: verified=2026-12-06 refs=6be3f3e6a051
+// dot-sync: verified=2026-12-10 refs=9df42eccb41e
 ﻿// dot-sync: verified=2026-12-06 refs=04f1e62c449d
 digraph RenderPipeline {
     rankdir=TB;

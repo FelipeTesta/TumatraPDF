@@ -1,4 +1,4 @@
-// dot-sync: verified=2026-12-06 refs=6c200bc8f776
+// dot-sync: verified=2026-12-10 refs=a0ee5e6d32e0
 ﻿// dot-sync: verified=2026-12-06 refs=a2039b8aa941
 digraph AnnotationEditFlow {
     rankdir=TB;
