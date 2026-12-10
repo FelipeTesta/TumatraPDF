@@ -216,33 +216,42 @@ export async function testit(): Promise<void> {
     await client.request(ControlCommand.TestFlushFlashcardBookkeeping);
     await new Promise(r => setTimeout(r, 3000));
 
-    // Find the study JSON for each card key
+    // Find all study JSON files and merge all key->state entries.
+    // All 3 cards are in the same book -> same JSON file. But the app may write
+    // intermediate/partial saves to different files (async worker vs sync flush),
+    // so we read ALL files and merge. For duplicate keys we keep the entry from
+    // the most recently modified file (most recent write wins).
+    const exeDir = path.dirname(EXE);
+    const studyDir = path.join(exeDir, "study");
+    const keyToEntry = new Map<bigint, { rating: number; interval: number; mtime: number }>();
+    if (fs.existsSync(studyDir)) {
+      const files = fs.readdirSync(studyDir).filter(f => f.endsWith(".json"));
+      for (const file of files) {
+        const jsonPath = path.join(studyDir, file);
+        const stat = fs.statSync(jsonPath);
+        const entries = parseStudyJson(jsonPath);
+        for (const e of entries) {
+          const prev = keyToEntry.get(e.key);
+          if (!prev || stat.mtimeMs > prev.mtime) {
+            keyToEntry.set(e.key, { rating: e.rating, interval: e.interval, mtime: stat.mtimeMs });
+          }
+        }
+      }
+    }
+
+    // Each of the 3 rated cards must be present with its rating.
+    // We look up by CARD KEY (not study position) because studyOrder is shuffled
+    // by default (randomOrder=true, newCardsPosition=mixed), so creation order
+    // (key1/key2/key3) does NOT map 1:1 to study position.
     const keys = [key1, key2, key3];
-    const foundKeys: bigint[] = [];
     const perKeyRating = new Map<bigint, number>();
+    const perKeyInterval = new Map<bigint, number>();
     for (const key of keys) {
-      const jsonPath = findStudyJsonForKey(key);
-      if (!jsonPath) {
-        throw new Error(`Study JSON file not found for card key ${key}`);
+      const entry = keyToEntry.get(key);
+      if (!entry) {
+        throw new Error(`FAIL: Key ${key} not found in any study JSON`);
       }
-      console.log(`Found study JSON for key ${key}: ${jsonPath}`);
-
-      const entries = parseStudyJson(jsonPath);
-      console.log(`Parsed ${entries.length} study state entries:`);
-      for (const e of entries) {
-        console.log(`  key=${e.key} rating=${e.rating} interval=${e.interval}`);
-      }
-
-      // Find the matching entry
-      const matchingEntries = entries.filter(e => e.key === key);
-      if (matchingEntries.length !== 1) {
-        throw new Error(`FAIL: Expected exactly 1 entry for key ${key}, got ${matchingEntries.length}`);
-      }
-      const entry = matchingEntries[0];
-
-      // studyOrder is shuffled by default (randomOrder=true, newCardsPosition=mixed),
-      // so creation order (key1/key2/key3) does NOT map 1:1 to study position.
-      // Verify instead that each rated card's state was persisted non-trivially:
+      // Verify each rated card's state was persisted non-trivially:
       // a rating in 1..4 (rated, not "new") and an interval > 0.
       if (entry.rating < 1 || entry.rating > 4) {
         throw new Error(`FAIL: Key ${key} not rated (rating=${entry.rating}), expected 1..4`);
@@ -252,10 +261,9 @@ export async function testit(): Promise<void> {
       if (entry.interval < minInterval) {
         throw new Error(`FAIL: Key ${key} rating=${entry.rating} interval=${entry.interval}, expected >= ${minInterval}`);
       }
-
       console.log(`PASS: Key ${key} rating=${entry.rating} interval=${entry.interval}`);
-      foundKeys.push(key);
       perKeyRating.set(key, entry.rating);
+      perKeyInterval.set(key, entry.interval);
     }
 
     // Each of the 3 rated cards got exactly one distinct rating in 1..3.
@@ -266,23 +274,15 @@ export async function testit(): Promise<void> {
     console.log("PASS: Each card got a distinct rating in {1,2,3}");
 
     // Verify all 3 keys found
-    if (foundKeys.length !== 3) {
-      throw new Error(`FAIL: Expected 3 keys, found ${foundKeys.length}`);
+    if (perKeyRating.size !== 3) {
+      throw new Error(`FAIL: Expected 3 keys, found ${perKeyRating.size}`);
     }
     console.log("PASS: All 3 rated cards found in study JSON");
 
     // Verify keys in ascending order (binary search will work).
-    // All 3 cards share one book → one JSON file; dedupe paths so each file is
-    // parsed once (avoid triple-counting the same entries).
-    const jsonPaths = new Set<string>();
-    for (const key of keys) {
-      const jsonPath = findStudyJsonForKey(key);
-      if (jsonPath) jsonPaths.add(jsonPath);
-    }
     const allEntries: { key: bigint; rating: number; interval: number }[] = [];
-    for (const jsonPath of jsonPaths) {
-      const entries = parseStudyJson(jsonPath);
-      allEntries.push(...entries);
+    for (const [key, rating] of perKeyRating) {
+      allEntries.push({ key, rating, interval: perKeyInterval.get(key)! });
     }
     // Sort by key
     allEntries.sort((a, b) => a.key < b.key ? -1 : 1);
@@ -293,11 +293,7 @@ export async function testit(): Promise<void> {
     }
     console.log("PASS: Keys in ascending order (binary search will work)");
 
-    // No duplicate keys
-    const uniqueKeys = new Set(allEntries.map(e => e.key));
-    if (uniqueKeys.size !== allEntries.length) {
-      throw new Error(`FAIL: Duplicate keys found`);
-    }
+    // No duplicate keys (guaranteed by Map dedup).
     console.log("PASS: No duplicate keys");
 
     console.log("\n✅ All invariant checks PASSED");

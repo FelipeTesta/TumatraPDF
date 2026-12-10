@@ -111,6 +111,10 @@ async function runState(name: string, activeGroup: string, groups: { name: strin
     console.log(`${name}: button hwnd=0x${btn.toString(16)} rect=${JSON.stringify(btnRc)}`);
 
     const outPath = join(root, `btn-${name}.png`);
+    // Remove any stale screenshot from a previous run so statSync below only
+    // reflects the current capture attempt (outPath lives under root, not under
+    // the per-run dir that rmSync cleans).
+    try { rmSync(outPath, { force: true }); } catch {}
     const ok = captureWindowDCRegionToPng(
       frame,
       btnRc.left - frameRc.left,
@@ -120,7 +124,10 @@ async function runState(name: string, activeGroup: string, groups: { name: strin
       outPath,
       2, // zoom 2x for readable glyph detail
     );
-    const bytes = statSync(outPath).size;
+    let bytes = 0;
+    try {
+      bytes = statSync(outPath).size;
+    } catch {}
     console.log(`${name}: screenshot captured=${ok} bytes=${bytes}`);
 
     if (!ok || bytes < 100) {
