@@ -491,9 +491,12 @@ ${changed.map((f) => `  ${f}`).join("\n")}`,
   );
   const guardSuite = suite.filter((t) => !hangingTests.has(t));
   const excludedTests = suite.filter((t) => hangingTests.has(t));
-  const testBatch = guardSuite
-    .map((t) => `bun "${join(TESTS, t)}"`)
-    .join(" & ");
+  // Run the batch with cwd = sumatrapdf-src so that tests using relative
+  // fixture paths (e.g. path.join("ext", "a-zlib", "zlib.3.pdf")) resolve
+  // correctly. Git reports paths relative to the repo root from any
+  // subdirectory, so the guard's before/after snapshot still covers the whole
+  // repo.
+  const testBatch = guardSuite.map((t) => `bun "tests/${t}"`).join(" & ");
   if (excludedTests.length > 0) {
     console.log(
       `step 5 fixture-guard: excluding hanging tests from batch: ${excludedTests.join(", ")} (baseline "hangs": true)`,
@@ -509,13 +512,13 @@ ${changed.map((f) => `  ${f}`).join("\n")}`,
     "node",
     [
       "--experimental-strip-types",
-      "scripts/test-fixture-guard.ts",
+      "../scripts/test-fixture-guard.ts",
       "--",
       "cmd",
       "/c",
       testBatch,
     ],
-    { cwd: ROOT, timeoutMs: 900000, inheritIO: false },
+    { cwd: SRC, timeoutMs: 900000, inheritIO: false },
   ); // 15 min
   const started = r5.code !== null || r5.timedOut; // code null + !timedOut = spawn never started
   // The guard's EXIT CODE reflects the INNER TEST COMMAND (known test failures),
