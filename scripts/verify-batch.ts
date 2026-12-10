@@ -35,32 +35,28 @@
 // or runs tests unlocked. Released in a finally-like fashion (after step 4).
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync, unlinkSync, mkdirSync, existsSync } from "node:fs";
+import {
+  readFileSync,
+  writeFileSync,
+  unlinkSync,
+  mkdirSync,
+  existsSync,
+} from "node:fs";
 import { join, sep } from "node:path";
 
 const ROOT = process.cwd();
 const SRC = join(ROOT, "sumatrapdf-src");
 const TESTS = join(SRC, "tests");
 
-// Default regression suite (names VERIFIED on disk 2026-12-07; gate reports
-// any that do not exist instead of silently skipping them).
-const DEFAULT_SUITE = [
-  "ad-hoc-fc-invariant-hermetic.ts",
-  "ad-hoc-tab-session.ts",
-  "ad-hoc-tab-session-e2e.ts",
-  "ad-hoc-tab-menu.ts",
-  "ad-hoc-update-dialog.ts",
-  "issue-tc2-annot-page.ts",
-  "ad-hoc-fc-toolbar.ts",
-  "ad-hoc-session-window-stats.ts",
-  "ad-hoc-fc-prewarm-cross-tab.ts",
-  "ad-hoc-fc-prewarm-latency.ts",
-  "ad-hoc-fc-filter-session-docs.ts",
-  "ad-hoc-fc-chapter-label.ts",
-  "ad-hoc-fc-focus-button.ts",
-  "ad-hoc-save-existing-pdf.ts",
-  "ad-hoc-eta-vs-chapter-overlay.ts",
-];
+// Import SUITES from manifest (single source of truth for gate suite)
+if (!existsSync(join(ROOT, "sumatrapdf-src", "tests", "manifest.ts"))) {
+  console.error(
+    "ERROR: run verify-batch.ts from the repo root (sumatrapdf-src/tests/manifest.ts not found)",
+  );
+  process.exit(1);
+}
+const manifest = await import("../sumatrapdf-src/tests/manifest.ts");
+const GATE_SUITE: string[] = manifest.SUITES.gate ?? [];
 
 type Step = {
   name: string;
@@ -116,7 +112,8 @@ function runBounded(
 }
 
 // ---------- build lock ----------
-const BUILD_LOCK = "C:\\Users\\Testa\\AppData\\Local\\Temp\\opencode\\t1-build.lock";
+const BUILD_LOCK =
+  "C:\\Users\\Testa\\AppData\\Local\\Temp\\opencode\\t1-build.lock";
 let lockAcquired = false;
 
 function acquireBuildLock(timeoutMs: number): boolean {
@@ -281,7 +278,7 @@ handoff artifact.
   const skipBuild = args.includes("--skip-build") || fastMode;
   const noClean = args.includes("--no-clean");
   // Normalize: accept both bare names ("ad-hoc-fc-focus-button.ts") and
-  // paths ("tests/ad-hoc-fc-focus-button.ts"). DEFAULT_SUITE uses bare names.
+  // paths ("tests/ad-hoc-fc-focus-button.ts"). GATE_SUITE uses bare names.
   const testFiles = args
     .filter((a) => !a.startsWith("--"))
     .map((a) => (a.startsWith("tests/") ? a.slice("tests/".length) : a));
@@ -299,7 +296,27 @@ handoff artifact.
     );
     process.exit(1);
   }
-  const suite = testFiles.length > 0 ? testFiles : DEFAULT_SUITE;
+  const suite = testFiles.length > 0 ? testFiles : GATE_SUITE;
+
+  // If any gate test is missing from disk, fail explicitly (no silent skip)
+  if (!fastMode || testFiles.length === 0) {
+    const missingGate = GATE_SUITE.filter((t) => {
+      try {
+        readFileSync(join(TESTS, t));
+        return false;
+      } catch {
+        return true;
+      }
+    });
+    if (missingGate.length > 0) {
+      note(
+        "4 tests",
+        "FAIL",
+        `gate test(s) missing from disk:\n${missingGate.map((t) => `  ${t}`).join("\n")}`,
+      );
+      failed++;
+    }
+  }
 
   console.log("=== TumatraPDF verification gate ===");
   console.log(`mode: ${fastMode ? "FAST" : "FULL"}`);
@@ -407,7 +424,13 @@ ${changed.map((f) => `  ${f}`).join("\n")}`,
           execFileSync("rm", ["-rf", join(SRC, "out")], { cwd: ROOT });
         } catch {}
       }
-      const r = runBounded("3 build", "bun", ["cmd/build-test.ts"], 900000, SRC); // 15 min build
+      const r = runBounded(
+        "3 build",
+        "bun",
+        ["cmd/build-test.ts"],
+        900000,
+        SRC,
+      ); // 15 min build
       note(
         "3 build",
         r.code === 0 && !r.timedOut ? "PASS" : "FAIL",
@@ -533,9 +556,9 @@ ${changed.map((f) => `  ${f}`).join("\n")}`,
     }
     // RATCHET: step PASS only if every failing test is in the baseline
     const stepPass = newFailures.length === 0;
-    const header = baselineNames.size
+    const header = existsSync(BASELINE_PATH)
       ? `baseline: ${baselineNames.size} known pre-existing failure(s), ${knownWarns.length} reported as WARN`
-      : "no baseline file";
+      : "baseline file missing (treated as no known failures)";
     const tailLine = newFailures.length
       ? `NEW FAILURES: ${newFailures.join(", ")}`
       : `NEW FAILURES: none (${passedCount} passed${knownWarns.length ? `, ${knownWarns.length} known` : ""})`;
@@ -588,11 +611,11 @@ ${changed.map((f) => `  ${f}`).join("\n")}`,
       `pollution subset file(s) not on disk:\n${missingSubset.map((t) => `  ${t}`).join("\n")}`,
     );
   } else {
-    const guardSuite = POLLUTION_SUBSET.filter(
-      (t) => !hangingTests.has(t),
-    );
+    const guardSuite = POLLUTION_SUBSET.filter((t) => !hangingTests.has(t));
     const excludedTests = POLLUTION_SUBSET.filter((t) => hangingTests.has(t));
-    const testBatch = guardSuite.map((t) => `bun "sumatrapdf-src/tests/${t}"`).join(" & ");
+    const testBatch = guardSuite
+      .map((t) => `bun "sumatrapdf-src/tests/${t}"`)
+      .join(" & ");
     if (excludedTests.length > 0) {
       console.log(
         `step 5 fixture-guard: excluding hanging tests from batch: ${excludedTests.join(", ")} (baseline "hangs": true)`,
@@ -640,10 +663,11 @@ ${changed.map((f) => `  ${f}`).join("\n")}`,
       .filter(Boolean)
       .slice(-8)
       .join("\n");
-    const tailDetail = tailLines ? `\n  last output:\n${tailLines
-      .split("\n")
-      .map((l) => `    ${l}`)
-      .join("\n")}`
+    const tailDetail = tailLines
+      ? `\n  last output:\n${tailLines
+          .split("\n")
+          .map((l) => `    ${l}`)
+          .join("\n")}`
       : "";
 
     // The guard's EXIT CODE reflects the INNER TEST COMMAND (known test failures),

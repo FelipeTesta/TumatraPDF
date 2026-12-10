@@ -146,16 +146,20 @@ export async function runTest(name: string, fn: () => void | Promise<void>, opts
   try {
     await fn();
     unmute();
-    const elapsed = formatDuration(performance.now() - t0);
+    const ms = Math.round(performance.now() - t0);
+    const elapsed = formatDuration(ms);
     if (silent) {
       console.log(`== ${name} in ${elapsed}`);
     } else {
       console.log(`✅ ${name} passed in ${elapsed}`);
     }
+    console.log(`RESULT|PASS|${name}|${ms}`);
   } catch (e) {
     unmute();
     const msg = (e as Error)?.message ?? e;
-    throw new Error(`${name} failed after ${formatDuration(performance.now() - t0)}: ${msg}`);
+    const ms = Math.round(performance.now() - t0);
+    console.log(`RESULT|FAIL|${name}|${ms}|${msg}`);
+    throw new Error(`${name} failed after ${formatDuration(ms)}: ${msg}`);
   }
 }
 

@@ -1,3 +1,40 @@
+## 2026-12-10 (s88) — Test architecture T1: manifest, runner, isolated harness
+
+### Added
+
+- `sumatrapdf-src/tests/manifest.ts`: single source of truth — 222 entries classified (legacy=59, component=126, ui=19, perf=3, tool=15), suites smoke=7/regression=80/release=119/gate=15/nightly=25; metadata only (never imports test files), auto-discovers `.ts` + `OVERRIDES` for edge cases.
+- `tests/lint-manifest.ts`: validates disk↔entries, duplicates, suite refs, testit/main blocks, legacy-in-suite; WARNs unregistered `issue-*` (T2 will make it FAIL).
+- `tests/run.ts`: suite runner with dynamic imports; writes `out/test-results/<suite>.json`; emits `RESULT|PASS/FAIL|name|ms`; throws on any FAIL when used as a library; honors declared `skip`; forwards `--no-build`.
+- `tests/harness/app.ts` (`launchApp`): unique control pipe, `-for-testing`, isolated `-appdata` dir unless the caller env-isolates, 30s graceful close then kill; never builds (build owns `runStandalone`/`run.ts`).
+- `tests/harness/expect.ts`: `expect`, `expectEq`, `expectEventually`.
+- `TESTING.md`: layers L0–L4 with budgets, manifest how-to, isolation rules, result contract, suite/CI table, do/don't.
+
+### Changed
+
+- `tests/all.ts` / `tests/before-release.ts`: delegate to `runSuite("regression"|"release")` — 78 static imports and the double build removed.
+- `tests/util.ts`: `runTest` emits `RESULT|PASS|name|ms` / `RESULT|FAIL|name|ms|msg` (same throw semantics).
+- `cmd/control.ts`: `withControlledSumatra` reimplemented atop `launchApp` (same signature + `isolate` opt-out; fn error wins over close error; 30s exit cap).
+- `scripts/verify-batch.ts`: gate suite read from `SUITES.gate` only (hardcoded fallback removed), repo-root guard, truthful baseline header.
+- `.github/workflows/tests.yml`: unit step no longer `continue-on-error`; new manifest-lint + component-smoke jobs.
+- `AGENTS.md`: §6c gate list replaced by a `SUITES.gate` pointer + `TESTING.md`.
+
+### Fixed
+
+- Harness `-log <path>`: `-log` is not a command-line flag — `Flags.cpp:381` collects unknown args as FILES TO OPEN, so the modal error blocked document loading (5 gate tests failed "document did not load in time"). Debug builds already log to `<exeDir>/sumlog.txt` (`SumatraStartup.cpp:2318-2327`).
+
+### Verified
+
+- `bun tests/lint-manifest.ts` → PASS, 222 entries (smoke=7, regression=80, release=119, gate=15, nightly=25).
+- FULL gate `bun scripts/verify-batch.ts` (repo root) → GATE GREEN: encoding, generated, clean build, 15/15 gate tests, fixture-guard, flow-map.
+- Fail-before/after: `RESULT|FAIL|ad-hoc-eta-vs-chapter-overlay|15763|document did not load in time` → PASS in 9.1s after the `-log` removal.
+
+### Notes
+
+- T2 (orphan triage ~89 files, scratch → `tests/tmp/`, feature-candidate registration) deferred — separate agent owns it.
+- Pre-existing debt, not T1: verify-batch step 5 joins the pollution subset with `" & "` (concurrent runs; prewarm-latency flakes there) and a stray `)` in the last path; pollution verdict unaffected.
+
+---
+
 ## 2026-12-10 (s87) — v1.0.24 release documentation
 
 ### Added

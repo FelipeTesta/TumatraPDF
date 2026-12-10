@@ -30,9 +30,8 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
 
-      - name: Run unit tests through fixture guard (non-blocking on test failures)
+      - name: Run unit tests through fixture guard
         id: guard
-        continue-on-error: true
         working-directory: sumatrapdf-src
         run: |
           bun ../scripts/test-fixture-guard.ts --sentinel "${{ runner.temp }}/fixture-guard.polluted" --log "${{ runner.temp }}/fixture-guard.log" -- bun cmd/run-unit-tests.ts -dbg
@@ -52,3 +51,43 @@ jobs:
             echo "::error::Fixture pollution detected — FIXTURE-GUARD-POLLUTION marker found in log"
             exit 1
           }
+
+  manifest-lint:
+    name: Manifest Lint
+    runs-on: windows-2022
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Run manifest lint
+        working-directory: sumatrapdf-src
+        run: bun tests/lint-manifest.ts
+
+  component-smoke:
+    name: Component Smoke Tests
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Build app
+        working-directory: sumatrapdf-src
+        run: bun cmd/build.ts
+
+      - name: Run smoke suite
+        working-directory: sumatrapdf-src
+        run: bun tests/run.ts --suite smoke --no-build
+
+      - name: Upload test results
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: sumatrapdf-src/out/test-results/
+          retention-days: 7

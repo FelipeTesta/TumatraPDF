@@ -164,6 +164,8 @@ TumatraPDF/                   # repo root
 
 # 6. Testing
 
+See `TESTING.md` for complete test architecture (manifest, suites, isolation, result contract, CI).
+
 ## Which tests to run
 
 - Named issue fix → `bun tests/issue-<number>.ts`
@@ -227,20 +229,7 @@ Derived from the 10 real regressions of the 2026-12-05/06 session (each lesson c
 
 ## REGRESSION SUITES (always run)
 
-Concrete test files (names verified on disk 2026-12-07; gate reports any that do not exist instead of silently skipping):
-
-- `sumatrapdf-src/tests/ad-hoc-fc-invariant-hermetic.ts`
-- `sumatrapdf-src/tests/ad-hoc-tab-session.ts`
-- `sumatrapdf-src/tests/ad-hoc-tab-session-e2e.ts`
-- `sumatrapdf-src/tests/ad-hoc-tab-menu.ts`
-- `sumatrapdf-src/tests/ad-hoc-update-dialog.ts`
-- `sumatrapdf-src/tests/issue-tc2-annot-page.ts`
-- `sumatrapdf-src/tests/ad-hoc-fc-toolbar.ts`
-- `sumatrapdf-src/tests/ad-hoc-session-window-stats.ts`
-- `sumatrapdf-src/tests/ad-hoc-fc-prewarm-cross-tab.ts`
-- `sumatrapdf-src/tests/ad-hoc-fc-filter-session-docs.ts`
-- `sumatrapdf-src/tests/ad-hoc-fc-chapter-label.ts`
-- `sumatrapdf-src/tests/ad-hoc-save-existing-pdf.ts`
+The gate suite is `SUITES.gate` in `sumatrapdf-src/tests/manifest.ts`. Do not duplicate the list here.
 
 ## ENFORCEMENT
 

@@ -476,6 +476,7 @@ export const DEBUG_REPORT_EXIT_CODE = 105;
 
 // fn also gets the spawned process so a test can combine control commands with
 // real window messages (its pid is what finds the app's windows)
+// Reimplemented atop launchApp from tests/harness/app.ts for isolation.
 export async function withControlledSumatra<T>(
   exe: string,
   fn: (client: ControlClient, proc: Bun.Subprocess) => Promise<T>,
@@ -486,71 +487,38 @@ export async function withControlledSumatra<T>(
     connectTimeoutMs?: number;
     /** extra NON-ZERO process exit codes treated as a normal shutdown (the app exits 5 on a graceful Quit with a document open — pre-existing, verified by a zero-interaction probe) */
     allowedExitCodes?: number[];
+    /** if true (default), create isolated appdata dir and log file */
+    isolate?: boolean;
   } = {},
 ): Promise<T> {
-  const pipeName = uniquePipeName();
-  // stderr is piped: on a debug report the app writes the report text there
-  // before terminating, and we surface it in the failure below
-  const proc = Bun.spawn([exe, "-for-testing", "-dbg-control", pipeName, ...extraArgs], {
-    stdout: "ignore",
-    stderr: "pipe",
+  const { launchApp } = await import("../tests/harness/app.ts");
+  const app = await launchApp({
+    args: extraArgs,
+    isolate: options.isolate ?? true,
     cwd: options.cwd,
-    env: cleanEnv(options.env),
+    env: options.env,
+    allowedExitCodes: options.allowedExitCodes,
+    exe,
+    connectTimeoutMs: options.connectTimeoutMs,
   });
-  let client: ControlClient | undefined;
-  let killed = false;
+
   let result: T | undefined;
   let fnErr: unknown;
   let fnOk = false;
   try {
-    client = await ControlClient.connect(pipeName, options.connectTimeoutMs ?? 10000);
-    result = await fn(client, proc);
+    result = await fn(app.client, app.proc);
     fnOk = true;
   } catch (e) {
     fnErr = e;
-  } finally {
-    if (client) {
-      try {
-        await client.quit();
-      } catch {
-        proc.kill();
-        killed = true;
-      }
-      client.close();
-    } else {
-      proc.kill();
-      killed = true;
-    }
   }
-  // quit is graceful (CmdExit) and could in theory be blocked by a dialog;
-  // don't let a test hang forever waiting for the process to go away
-  let exitTimer: ReturnType<typeof setTimeout> | undefined;
-  const exitCode = await Promise.race([
-    proc.exited,
-    new Promise<"timeout">((resolve) => {
-      exitTimer = setTimeout(() => resolve("timeout"), 30_000);
-    }),
-  ]);
-  clearTimeout(exitTimer);
-  if (exitCode === "timeout") {
-    proc.kill();
-    await proc.exited;
-    throw new Error("SumatraPDF did not exit within 30s of Quit");
+  try {
+    await app.close();
+  } catch (e) {
+    if (fnOk) throw e;
+    // fn already failed: surface close error as context, keep fnErr
+    console.error(String((e as Error)?.message ?? e));
   }
-  const stderrText = proc.stderr ? (await new Response(proc.stderr).text()).trim() : "";
-  if (!fnOk) {
-    if (stderrText) {
-      console.error(stderrText);
-    }
-    throw fnErr;
-  }
-  // a debug report (ReportIf) or crash during the run / shutdown must fail the test
-  const allowed = options.allowedExitCodes ?? [];
-  if (!killed && exitCode !== 0 && !allowed.includes(exitCode)) {
-    const what = exitCode === DEBUG_REPORT_EXIT_CODE ? "debug report (ReportIf) fired" : `exit code ${exitCode}`;
-    const details = stderrText ? `\n${stderrText}` : "";
-    throw new Error(`SumatraPDF: ${what}${details}`);
-  }
+  if (fnErr) throw fnErr;
   return result as T;
 }
 
