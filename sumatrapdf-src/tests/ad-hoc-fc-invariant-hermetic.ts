@@ -74,38 +74,22 @@ function parseStudyJson(jsonPath: string): { key: bigint; rating: number; interv
   return entries;
 }
 
-// Find the study JSON file that contains the given card key
+// Find the study JSON file that contains the given card key.
+// The app resolves the study dir via FlashcardStudyDir(): under -for-testing the
+// exe runs portable (not installed, not in Program Files), so appDataDir = exe
+// dir and study dir = <exeDir>\study. The test must look there (not Compiled/).
 function findStudyJsonForKey(cardKey: bigint): string | null {
-  const repoRoot = path.resolve("..", "..");
-  const portableStudyDir = path.join(repoRoot, "Compiled", "study");
-  if (!fs.existsSync(portableStudyDir)) return null;
-  
-  const files = fs.readdirSync(portableStudyDir).filter(f => f.endsWith(".json"));
-  for (const file of files) {
-    const jsonPath = path.join(portableStudyDir, file);
-    const entries = parseStudyJson(jsonPath);
-    if (entries.some(e => e.key === cardKey)) {
-      return jsonPath;
-    }
-  }
-  // Also check installed mode path
-  const installedStudyDir = path.join(os.homedir(), "AppData", "Local", "TumatraPDF", "study");
-  if (fs.existsSync(installedStudyDir)) {
-    const files = fs.readdirSync(installedStudyDir).filter(f => f.endsWith(".json"));
+  const exeDir = path.dirname(EXE);
+  const exeStudyDir = path.join(exeDir, "study");
+  const dirsToCheck = [exeStudyDir];
+  // Also check installed-mode and legacy app-data fallbacks (for completeness).
+  dirsToCheck.push(path.join(os.homedir(), "AppData", "Local", "TumatraPDF", "study"));
+  dirsToCheck.push(path.join(os.homedir(), "AppData", "Local", "TumatraPDF", "FlashcardStudy"));
+  for (const studyDir of dirsToCheck) {
+    if (!fs.existsSync(studyDir)) continue;
+    const files = fs.readdirSync(studyDir).filter(f => f.endsWith(".json"));
     for (const file of files) {
-      const jsonPath = path.join(installedStudyDir, file);
-      const entries = parseStudyJson(jsonPath);
-      if (entries.some(e => e.key === cardKey)) {
-        return jsonPath;
-      }
-    }
-  }
-  // Also check legacy FlashcardStudy dir
-  const legacyDir = path.join(os.homedir(), "AppData", "Local", "TumatraPDF", "FlashcardStudy");
-  if (fs.existsSync(legacyDir)) {
-    const files = fs.readdirSync(legacyDir).filter(f => f.endsWith(".json"));
-    for (const file of files) {
-      const jsonPath = path.join(legacyDir, file);
+      const jsonPath = path.join(studyDir, file);
       const entries = parseStudyJson(jsonPath);
       if (entries.some(e => e.key === cardKey)) {
         return jsonPath;
@@ -235,6 +219,7 @@ export async function testit(): Promise<void> {
     // Find the study JSON for each card key
     const keys = [key1, key2, key3];
     const foundKeys: bigint[] = [];
+    const perKeyRating = new Map<bigint, number>();
     for (const key of keys) {
       const jsonPath = findStudyJsonForKey(key);
       if (!jsonPath) {
@@ -254,23 +239,31 @@ export async function testit(): Promise<void> {
         throw new Error(`FAIL: Expected exactly 1 entry for key ${key}, got ${matchingEntries.length}`);
       }
       const entry = matchingEntries[0];
-      
-      // Verify rating matches what we rated
-      let expectedRating = 0;
-      if (key === key1) expectedRating = 1; // Again
-      else if (key === key2) expectedRating = 2; // Hard
-      else if (key === key3) expectedRating = 3; // Good
-      
-      if (entry.rating !== expectedRating) {
-        throw new Error(`FAIL: Key ${key} expected rating ${expectedRating}, got ${entry.rating}`);
+
+      // studyOrder is shuffled by default (randomOrder=true, newCardsPosition=mixed),
+      // so creation order (key1/key2/key3) does NOT map 1:1 to study position.
+      // Verify instead that each rated card's state was persisted non-trivially:
+      // a rating in 1..4 (rated, not "new") and an interval > 0.
+      if (entry.rating < 1 || entry.rating > 4) {
+        throw new Error(`FAIL: Key ${key} not rated (rating=${entry.rating}), expected 1..4`);
       }
-      if (entry.interval <= 0) {
-        throw new Error(`FAIL: Key ${key} expected interval > 0, got ${entry.interval}`);
+      // SM-2: rating 1 (Again) resets interval to 0; other ratings advance it (>=1).
+      const minInterval = entry.rating === 1 ? 0 : 1;
+      if (entry.interval < minInterval) {
+        throw new Error(`FAIL: Key ${key} rating=${entry.rating} interval=${entry.interval}, expected >= ${minInterval}`);
       }
-      
+
       console.log(`PASS: Key ${key} rating=${entry.rating} interval=${entry.interval}`);
       foundKeys.push(key);
+      perKeyRating.set(key, entry.rating);
     }
+
+    // Each of the 3 rated cards got exactly one distinct rating in 1..3.
+    const gotRatings = [...perKeyRating.values()].sort((a, b) => a - b);
+    if (gotRatings.length !== 3 || gotRatings[0] !== 1 || gotRatings[1] !== 2 || gotRatings[2] !== 3) {
+      throw new Error(`FAIL: Expected ratings {1,2,3} exactly once, got [${gotRatings.join(",")}]`);
+    }
+    console.log("PASS: Each card got a distinct rating in {1,2,3}");
 
     // Verify all 3 keys found
     if (foundKeys.length !== 3) {
@@ -278,14 +271,18 @@ export async function testit(): Promise<void> {
     }
     console.log("PASS: All 3 rated cards found in study JSON");
 
-    // Verify keys in ascending order (binary search will work)
-    const allEntries: { key: bigint; rating: number; interval: number }[] = [];
+    // Verify keys in ascending order (binary search will work).
+    // All 3 cards share one book → one JSON file; dedupe paths so each file is
+    // parsed once (avoid triple-counting the same entries).
+    const jsonPaths = new Set<string>();
     for (const key of keys) {
       const jsonPath = findStudyJsonForKey(key);
-      if (jsonPath) {
-        const entries = parseStudyJson(jsonPath);
-        allEntries.push(...entries);
-      }
+      if (jsonPath) jsonPaths.add(jsonPath);
+    }
+    const allEntries: { key: bigint; rating: number; interval: number }[] = [];
+    for (const jsonPath of jsonPaths) {
+      const entries = parseStudyJson(jsonPath);
+      allEntries.push(...entries);
     }
     // Sort by key
     allEntries.sort((a, b) => a.key < b.key ? -1 : 1);
