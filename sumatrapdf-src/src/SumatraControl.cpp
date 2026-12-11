@@ -3217,15 +3217,24 @@ static void ExecuteControlRequest(ControlRequest* req) {
 
         case ControlCmd::TestGetTabState: {
             // Get tab state for a specific tab index in the window's tab list.
-            // Request: int32 tabIndex (0-based)
+            // Request: int32 tabIndex (0-based), int32 cardIndex (card index into
+            // tab->flashcard.cards; -1 = no card)
             // Response: int32 ok, int32 virtualPageNo, int32 yOffset,
             // int32 vpX, int32 vpY, int32 vpX2, int32 vpY2,
-            // int32 ppX, int32 ppY, int32 ppX2, int32 ppY2
-            // (pageOnScreen is the page rect in viewport coords for the current virtual page)
+            // int32 ppX, int32 ppY, int32 ppX2, int32 ppY2,
+            // int32 cardPhysicalPageNo, int32 cardVirtualPage,
+            // int32 cardX, int32 cardY, int32 cardX2, int32 cardY2
+            // (pageOnScreen is the page rect in viewport coords for the current virtual page;
+            // cardX..cardY2 are the card's rect in VIEWPORT coords, computed as
+            // dm->CvtToScreen(cardVirtualPage, card.bounds))
             i32 tabIndex = 0;
+            i32 cardIndex = -1;
             if (!IntArg(req, 0, tabIndex)) {
                 AppendError(req, "TestGetTabState expects int tabIndex");
                 break;
+            }
+            if (len(req->args) > 1) {
+                IntArg(req, 1, cardIndex);
             }
             if (len(gWindows) == 0) {
                 AppendError(req, "TestGetTabState no-window");
@@ -3254,6 +3263,31 @@ static void ExecuteControlRequest(ControlRequest* req) {
                 ppX2 = pi->pageOnScreen.x + pi->pageOnScreen.dx;
                 ppY2 = pi->pageOnScreen.y + pi->pageOnScreen.dy;
             }
+            // Card fields (default 0)
+            int cardPhysPage = 0;
+            int cardVPage = 0;
+            int cardX = 0, cardY = 0, cardX2 = 0, cardY2 = 0;
+            if (cardIndex >= 0) {
+                int nCards = len(tab->flashcard.cards);
+                if (cardIndex >= nCards) {
+                    AppendError(req, "TestGetTabState cardIndex out of range");
+                    break;
+                }
+                if (nCards == 0) {
+                    AppendError(req, "TestGetTabState tab has no cards");
+                    break;
+                }
+                Flashcard& card = tab->flashcard.cards[cardIndex];
+                cardPhysPage = card.pageNo;
+                cardVPage = dm->PhysicalToVirtualPage(card.pageNo, card.bounds);
+                if (dm->ValidPageNo(cardVPage)) {
+                    Rect screenRect = dm->CvtToScreen(cardVPage, card.bounds);
+                    cardX = screenRect.x;
+                    cardY = screenRect.y;
+                    cardX2 = screenRect.x + screenRect.dx;
+                    cardY2 = screenRect.y + screenRect.dy;
+                }
+            }
             AppendArgInt(req->results, 1); // ok
             AppendArgInt(req->results, vPage);
             AppendArgInt(req->results, yOffset);
@@ -3265,6 +3299,13 @@ static void ExecuteControlRequest(ControlRequest* req) {
             AppendArgInt(req->results, ppY);
             AppendArgInt(req->results, ppX2);
             AppendArgInt(req->results, ppY2);
+            // Card fields (appended after existing fields)
+            AppendArgInt(req->results, cardPhysPage);
+            AppendArgInt(req->results, cardVPage);
+            AppendArgInt(req->results, cardX);
+            AppendArgInt(req->results, cardY);
+            AppendArgInt(req->results, cardX2);
+            AppendArgInt(req->results, cardY2);
             AppendArgEnd(req->results);
             break;
         }

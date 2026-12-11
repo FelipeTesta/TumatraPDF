@@ -193,10 +193,16 @@ export enum ControlCommand {
   // Response: int32 exitCode, string result.
   TestSidecarContainer = 119,
   // Get tab state for a specific tab index in the window's tab list.
-  // Request: int32 tabIndex (0-based)
-  // Response: int32 ok, int32 virtualPageNo, int32 yOffset, int32 vpX, int32 vpY,
-  // int32 vpX2, int32 vpY2, int32 ppX, int32 ppY, int32 ppX2, int32 ppY2
-  // (pageOnScreen is the page rect in viewport coords for the current virtual page)
+  // Request: int32 tabIndex (0-based), int32 cardIndex (card index into
+  // tab->flashcard.cards; -1 = no card)
+  // Response: int32 ok, int32 virtualPageNo, int32 yOffset,
+  // int32 vpX, int32 vpY, int32 vpX2, int32 vpY2,
+  // int32 ppX, int32 ppY, int32 ppX2, int32 ppY2,
+  // int32 cardPhysicalPageNo, int32 cardVirtualPage,
+  // int32 cardX, int32 cardY, int32 cardX2, int32 cardY2
+  // (pageOnScreen is the page rect in viewport coords for the current virtual page;
+  // cardX..cardY2 are the card's rect in VIEWPORT coords, computed as
+  // dm->CvtToScreen(cardVirtualPage, card.bounds))
   TestGetTabState = 120,
 }
 
