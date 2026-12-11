@@ -192,6 +192,12 @@ export enum ControlCommand {
   // Request: string mode ("path"|"migrate"|"exists"|"read"|"roundtrip") [, string name [, string payload]].
   // Response: int32 exitCode, string result.
   TestSidecarContainer = 119,
+  // Get tab state for a specific tab index in the window's tab list.
+  // Request: int32 tabIndex (0-based)
+  // Response: int32 ok, int32 virtualPageNo, int32 yOffset, int32 vpX, int32 vpY,
+  // int32 vpX2, int32 vpY2, int32 ppX, int32 ppY, int32 ppX2, int32 ppY2
+  // (pageOnScreen is the page rect in viewport coords for the current virtual page)
+  TestGetTabState = 120,
 }
 
 export type ControlArg = number | string | Uint8Array | ControlArg[];

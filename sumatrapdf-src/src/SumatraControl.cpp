@@ -561,6 +561,12 @@ enum class ControlCmd : u16 {
     // Request: none
     // Response: int32 ok, int32 handle, int32 visible, int32 left, int32 top, int32 right, int32 bottom, string caption
     TestGetChapterOverlayState = 113,
+    // Get tab state for a specific tab index in the window's tab list.
+    // Request: int32 tabIndex (0-based)
+    // Response: int32 ok, int32 virtualPageNo, int32 yOffset, int32 vpX, int32 vpY,
+    // int32 vpX2, int32 vpY2, int32 ppX, int32 ppY, int32 ppX2, int32 ppY2
+    // (pageOnScreen is the page rect in viewport coords for the current virtual page)
+    TestGetTabState = 120,
 };
 
 enum class ControlArgType : u16 {
@@ -3205,6 +3211,60 @@ static void ExecuteControlRequest(ControlRequest* req) {
                 AppendArgInt(req->results, 0);
                 AppendArgString(req->results, StrL(""));
             }
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestGetTabState: {
+            // Get tab state for a specific tab index in the window's tab list.
+            // Request: int32 tabIndex (0-based)
+            // Response: int32 ok, int32 virtualPageNo, int32 yOffset,
+            // int32 vpX, int32 vpY, int32 vpX2, int32 vpY2,
+            // int32 ppX, int32 ppY, int32 ppX2, int32 ppY2
+            // (pageOnScreen is the page rect in viewport coords for the current virtual page)
+            i32 tabIndex = 0;
+            if (!IntArg(req, 0, tabIndex)) {
+                AppendError(req, "TestGetTabState expects int tabIndex");
+                break;
+            }
+            if (len(gWindows) == 0) {
+                AppendError(req, "TestGetTabState no-window");
+                break;
+            }
+            MainWindow* win = gWindows[0];
+            auto tabs = win->Tabs();
+            if (tabIndex < 0 || tabIndex >= len(tabs)) {
+                AppendError(req, "TestGetTabState tabIndex out of range");
+                break;
+            }
+            WindowTab* tab = tabs[tabIndex];
+            DisplayModel* dm = tab->AsFixed();
+            if (!dm) {
+                AppendError(req, "TestGetTabState tab has no DisplayModel");
+                break;
+            }
+            int vPage = dm->CurrentPageNo();
+            int yOffset = dm->yOffset();
+            Rect vp = dm->viewPort;
+            PageInfo* pi = dm->GetPageInfo(vPage);
+            int ppX = 0, ppY = 0, ppX2 = 0, ppY2 = 0;
+            if (pi) {
+                ppX = pi->pageOnScreen.x;
+                ppY = pi->pageOnScreen.y;
+                ppX2 = pi->pageOnScreen.x + pi->pageOnScreen.dx;
+                ppY2 = pi->pageOnScreen.y + pi->pageOnScreen.dy;
+            }
+            AppendArgInt(req->results, 1); // ok
+            AppendArgInt(req->results, vPage);
+            AppendArgInt(req->results, yOffset);
+            AppendArgInt(req->results, vp.x);
+            AppendArgInt(req->results, vp.y);
+            AppendArgInt(req->results, vp.x + vp.dx);
+            AppendArgInt(req->results, vp.y + vp.dy);
+            AppendArgInt(req->results, ppX);
+            AppendArgInt(req->results, ppY);
+            AppendArgInt(req->results, ppX2);
+            AppendArgInt(req->results, ppY2);
             AppendArgEnd(req->results);
             break;
         }

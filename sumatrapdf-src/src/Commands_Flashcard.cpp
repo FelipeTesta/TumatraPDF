@@ -683,6 +683,9 @@ static void FlashcardApplyPendingBgScroll(MainWindow* win) {
         win->flashcard.bgScrollApplied = false;
         return;
     }
+    // Switch the background tab's DisplayModel to the card's virtual page
+    // (does NOT activate the tab — only mutates this tab's internal page state)
+    dm->GoToPage(vPage, false);  // addNavPoint=false: don't pollute nav history
     Rect screenRect = dm->CvtToScreen(vPage, win->flashcard.bgScrollAnchor);
     int dy = screenRect.y + screenRect.dy / 2 - dm->viewPort.dy / 2;
     if (dy != 0) {
