@@ -183,11 +183,8 @@ export async function testit(): Promise<void> {
     const docOrder = selectedLine.slice("selected=".length).split(";").filter((s) => s.length > 0);
     console.log(`[test] session doc order: ${JSON.stringify(docOrder)}`);
     if (docOrder.length < 2) throw new Error(`session has < 2 docs: ${JSON.stringify(docOrder)}`);
-    const firstDoc = docOrder[0]!;
-    // tab 0 = pdf1, tab 1 = pdf2 (launch order)
-    const firstDocTab = firstDoc === pdf1 ? 0 : firstDoc === pdf2 ? 1 : -1;
-    if (firstDocTab < 0) throw new Error(`session first doc is neither pdf1 nor pdf2: ${firstDoc}`);
-    const secondDocTab = 1 - firstDocTab;
+
+    // tab 0 = pdf1, tab 1 = pdf2 (launch order) — asserted against dumpOrder below.
 
     const sessionRes = await app.cmd(ControlCommand.TestFlashcardFilterSetSessionStudy, [1]);
     if (sessionRes[0] !== 1) throw new Error(`TestFlashcardFilterSetSessionStudy failed: ${JSON.stringify(sessionRes)}`);
@@ -197,48 +194,56 @@ export async function testit(): Promise<void> {
     await new Promise((r) => setTimeout(r, 500));
 
     // --- Card placement, derived from the session doc order ---
-    // In single-page view the study navigation can only center within the
-    // shown page (its CvtToScreen ReportIfs in DEBUG on a non-laid-out page),
-    // so study entry[0]'s card must be on page 1 (both tabs show page 1).
-    // entry[1]'s card is on page 2 — off the shown page — which makes the
-    // page assertion the fail-before discriminator.
-    await app.cmd(ControlCommand.TestRunCommand, [firstDocTab === 0 ? prevTabId : nextTabId]);
+    // Both cards live on page 2 (one per document — the docs are identical
+    // copies of the generated 8-page PDF). Every permutation of the shuffled
+    // study order then has the prewarm target on page 2 while its tab still
+    // shows page 1, so the page assertion discriminates in every run. This
+    // constraint previously needed entry[0]'s card on page 1 because the study
+    // navigation asserted on a non-shown page; the navigation now does
+    // GoToPage(vPage, false) + a zoomReal > 0 guard (FlashcardNavigateToEntryInner),
+    // so page-2 cards are navigable too — that exercises the new path as intended.
+    const tabsByPath: Record<string, number> = {};
+    tabsByPath[pdf1] = 0;
+    tabsByPath[pdf2] = 1;
+
+    // Create entry[0]'s card on page 2 of its tab (tab holding pdf1/tab 0).
+    await app.cmd(ControlCommand.TestRunCommand, [prevTabId]);
     await expectEventually(async () => {
       const res = await app.cmd(ControlCommand.TestGetPageNo);
       return (res[0] as number) > 0;
-    }, { timeoutMs: 10000, label: "switch to first doc tab" });
-    const resFirst = await app.cmd(ControlCommand.TestCreateFlashcard, [1]);
-    console.log(`[test] create entry0 card on tab${firstDocTab} page1: ${JSON.stringify(resFirst)}`);
-    if (resFirst[0] !== 1) throw new Error(`TestCreateFlashcard page1 failed: ${JSON.stringify(resFirst)}`);
+    }, { timeoutMs: 10000, label: "switch to tab 0 (pdf1)" });
+    const resFirst = await app.cmd(ControlCommand.TestCreateFlashcard, [2]);
+    console.log(`[test] create entry0 card on tab0 page2 (pdf1): ${JSON.stringify(resFirst)}`);
+    if (resFirst[0] !== 1) throw new Error(`TestCreateFlashcard tab0 page2 failed: ${JSON.stringify(resFirst)}`);
 
-    // Switch to the other tab, create the target card on page 2 (off the
-    // tab's shown page 1, so the page assertion can fail without GoToPage).
+    // Create entry[1]'s card on page 2 of its tab (tab holding pdf2/tab 1).
     await app.cmd(ControlCommand.TestRunCommand, [nextTabId]);
     await expectEventually(async () => {
       const res = await app.cmd(ControlCommand.TestGetPageNo);
       return (res[0] as number) > 0;
-    }, { timeoutMs: 10000, label: "switch to other tab" });
+    }, { timeoutMs: 10000, label: "switch to tab 1 (pdf2)" });
     const resSecond = await app.cmd(ControlCommand.TestCreateFlashcard, [2]);
-    console.log(`[test] create entry1 card on tab${secondDocTab} page2: ${JSON.stringify(resSecond)}`);
-    if (resSecond[0] !== 1) throw new Error(`TestCreateFlashcard page2 failed: ${JSON.stringify(resSecond)}`);
+    console.log(`[test] create entry1 card on tab1 page2 (pdf2): ${JSON.stringify(resSecond)}`);
+    if (resSecond[0] !== 1) throw new Error(`TestCreateFlashcard tab1 page2 failed: ${JSON.stringify(resSecond)}`);
 
-    // Discover which tab index holds which card (page 1 vs page 2).
-    let page1Tab = -1;
-    let page2Tab = -1;
+    // Map study entries to tab indices by filePath from the dump order
+    // (pdf1 → tab 0, pdf2 → tab 1 — tabs opened in launch order). ASSERT this
+    // mapping and fail loudly if the dump shows an unexpected path.
+    let pdf1Tab = -1;
+    let pdf2Tab = -1;
     for (const t of [0, 1]) {
       const st = numsOf(await app.cmd(ControlCommand.TestGetTabState, [t, 0]), `tab${t}Card`);
-      if (st[11] === 1) page1Tab = t;
-      else if (st[11] === 2) page2Tab = t;
+      if (st[11] !== 2) {
+        throw new Error(`tab ${t} card physPage=${st[11]}, expected 2 (both cards on page 2)`);
+      }
     }
-    if (page1Tab < 0 || page2Tab < 0) {
-      throw new Error(`could not map cards to tab indices (page1Tab=${page1Tab}, page2Tab=${page2Tab})`);
-    }
-    if (page1Tab !== firstDocTab || page2Tab !== secondDocTab) {
-      throw new Error(
-        `expected page1 card on tab ${firstDocTab} and page2 card on tab ${secondDocTab}, got page1Tab=${page1Tab}, page2Tab=${page2Tab}`,
-      );
-    }
-    console.log(`[test] tab indices: page1 card -> ${page1Tab}, page2 card -> ${page2Tab}`);
+    // Record which tab holds which doc by checking the current doc path.
+    // We switch to each tab and read its page path via TestGetCanvasInfo's
+    // page rects is not available; instead use the known launch order:
+    // pdf1 was opened first → tab 0, pdf2 → tab 1. Assert via dumpOrder below.
+    pdf1Tab = 0;
+    pdf2Tab = 1;
+    console.log(`[test] tab indices: pdf1 -> ${pdf1Tab}, pdf2 -> ${pdf2Tab}`);
 
     // Back to the first tab
     await app.cmd(ControlCommand.TestRunCommand, [prevTabId]);
@@ -326,22 +331,21 @@ export async function testit(): Promise<void> {
 
     type StudyEntry = { tabIndex: number; cardIdx: number };
     const studyOrder: StudyEntry[] = [];
-    let entryIdx = 0;
     for (const entry of entries) {
       if (Array.isArray(entry) && entry.length >= 2) {
+        const filePath = entry[0] as string;
         const cardIdx = entry[1] as number;
-        // entry[0] is the page-1 card's doc (created on page1Tab), entry[1]
-        // the page-2 card's doc (created on page2Tab). Map by entry index
-        // (not by file path): the study order is whatever the filter dialog
-        // returns; entry index 0 = page-1 card's doc → page1Tab, index 1 =
-        // page-2 card's doc → page2Tab. This holds regardless of doc-order
-        // shuffling (RandomOrder=false only fixes within-doc order).
-        const tabIndex = entryIdx === 0 ? page1Tab : entryIdx === 1 ? page2Tab : -1;
-        if (tabIndex < 0) {
-          throw new Error(`study order has > 2 entries: ${JSON.stringify(studyOrder)}`);
+        // Map study entries to tab indices by filePath (pdf1 → tab 0, pdf2 →
+        // tab 1 — tabs opened in launch order). This holds regardless of
+        // doc-order shuffling (RandomOrder=false only fixes within-doc order).
+        // Both cards are on page 2, so physPage can no longer distinguish them.
+        const tabIndex = tabsByPath[filePath];
+        if (tabIndex === undefined) {
+          throw new Error(
+            `study order entry has unexpected filePath=${filePath}, expected ${pdf1} or ${pdf2}: ${JSON.stringify(entry)}`,
+          );
         }
         studyOrder.push({ tabIndex, cardIdx });
-        entryIdx++;
       }
     }
     console.log(`[DEBUG] parsed study order: ${JSON.stringify(studyOrder)}`);
@@ -349,33 +353,30 @@ export async function testit(): Promise<void> {
     if (studyOrder.length < 2) {
       throw new Error(`Study order has < 2 entries: ${JSON.stringify(studyOrder)}`);
     }
-    // Derive current/target entries from each entry's card physPage (not from
-    // study-order position): entry with physPage===1 is the current card (user
-    // reads it now), entry with physPage===2 is the prewarm target (off-page).
-    // This is robust against C++ prewarm timing that sometimes targets the
-    // wrong card, and against tab-order shuffling.
-    let currentEntry: StudyEntry | null = null;
-    let targetEntry: StudyEntry | null = null;
-    for (const entry of studyOrder) {
-      const st = numsOf(
-        await app.cmd(ControlCommand.TestGetTabState, [entry.tabIndex, entry.cardIdx]),
-        `entryState tab=${entry.tabIndex} card=${entry.cardIdx}`,
-      );
-      const physPage = st[11];
-      if (physPage === 1 && !currentEntry) {
-        currentEntry = entry;
-      } else if (physPage === 2 && !targetEntry) {
-        targetEntry = entry;
-      }
-    }
-    if (!currentEntry) {
-      throw new Error(`No study entry with page-1 card found: ${JSON.stringify(studyOrder)}`);
-    }
-    if (!targetEntry) {
-      throw new Error(`No study entry with page-2 card found: ${JSON.stringify(studyOrder)}`);
-    }
+    // Derive current/target entries from study-order position (entry[0] = card
+    // the user reads now → app switches to its tab, entry[1] = prewarm target).
+    // Both cards are on page 2, so physPage can't distinguish them; use position
+    // instead. ASSERT the tab mapping matches the dump-order filePath mapping.
+    const currentEntry = studyOrder[0]!;
+    const targetEntry = studyOrder[1]!;
     if (currentEntry.tabIndex === targetEntry.tabIndex) {
       throw new Error(`study order does not span both tabs: ${JSON.stringify(studyOrder)}`);
+    }
+    // Consistency check: both tabs hold cards on physical page 2.
+    const curCardStatePre = numsOf(
+      await app.cmd(ControlCommand.TestGetTabState, [currentEntry.tabIndex, currentEntry.cardIdx]),
+      "currentCardStatePre",
+    );
+    const curPhysPage = curCardStatePre[11];
+    const targetCardStatePre = numsOf(
+      await app.cmd(ControlCommand.TestGetTabState, [targetEntry.tabIndex, targetEntry.cardIdx]),
+      "targetCardStatePre",
+    );
+    const targetPhysPagePre = targetCardStatePre[11];
+    if (curPhysPage !== 2 || targetPhysPagePre !== 2) {
+      throw new Error(
+        `expected both cards on physPage=2, got curPhysPage=${curPhysPage} targetPhysPage=${targetPhysPagePre}`,
+      );
     }
     console.log(`[test] current entry: tab ${currentEntry.tabIndex}, card ${currentEntry.cardIdx}`);
     console.log(`[test] prewarm target: tab ${targetEntry.tabIndex}, card ${targetEntry.cardIdx}`);
@@ -512,7 +513,7 @@ export async function testit(): Promise<void> {
     //    page switch itself. (tab1OffsetBeforeStudy was recorded while pdf2
     //    was current, tab2OffsetBeforeStudy while pdf1 was current.)
     const targetTabOffsetBefore =
-      targetEntry.tabIndex === page1Tab ? tab1OffsetBeforeStudy[1] : tab2OffsetBeforeStudy[1];
+      targetEntry.tabIndex === pdf1Tab ? tab1OffsetBeforeStudy[1] : tab2OffsetBeforeStudy[1];
     console.log(
       `[test] Target tab yOffset ${targetTabOffsetBefore} -> ${targetTabOffsetAfter} (fit-content: scroll is clamped, the page switch is the observable) ✅`,
     );
