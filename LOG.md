@@ -1,3 +1,17 @@
+## 2026-12-11 (s91) — Toolbar wrap: each standalone button wraps on its own
+
+### Fixed
+
+- The main toolbar still split `Contrast` from its own `-`/`+`, and `Invert` … `Edit` were all packed in one block. Root cause in `PackToolbarGroupsByWidth` (`src/Toolbar.cpp`): the current button's width was added to the pending group BEFORE the group-closing decision, so (a) a standalone button never closed the pending group (they all collapsed into one block) and (b) every group absorbed the first button of the next group. The boundary is now decided before the button joins the pending group: a `groupId == 0` separator trails the group, a standalone button closes the group and starts its own, a different non-zero `groupId` closes the group first.
+- Group table (declared via `groupId` on `gToolbarButtons`): 1 = Autoscroll + its `-`/`+`; 2 = Contrast + its `-`/`+`; 3 = Trim + Trim Config (the only pair that stays together); `Invert`, `Scan Mode`, `Two Columns`, `Hold`, `Flashcard`, `Arch Tools`, `Edit` stay independent, so each can wrap on its own.
+
+### Verified
+
+- `tests/ad-hoc-toolbar-wrap.ts`: fail-before (old code, width 500: `Flashcard` and `Arch Tools` landed on the SAME row) → pass-after (all widths 1400/900/700/500/380: `Trim` and `Trim Config` always share a row; at width 500 `Flashcard` r3 ≠ `Arch Tools` r4).
+- `bun cmd/build-test.ts` → 0 errors, 0 warnings. `bun scripts/verify-batch.ts --fast ad-hoc-toolbar-wrap.ts` → GATE GREEN. `bun tests/run.ts --suite gate --no-build` → 17 passed, 0 failed. `bun tests/lint-manifest.ts` → PASS.
+
+---
+
 ## 2026-12-11 (s90) — The prewarmer positions the background tab at the next card
 
 ### Fixed
