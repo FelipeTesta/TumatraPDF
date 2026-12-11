@@ -1,3 +1,28 @@
+## 2026-12-11 (s92) — The .tmt container carries the profile; Trim Config becomes a gear
+
+### Added
+- The profile JSON now lives inside the container as `profile/tumatraPDF-data_1.json` (imported copy-only — the loose file stays a FROZEN backup, the `backup/<slot>/` copies stay loose).
+
+### Fixed
+- P1 recursion: `ProfileDataEnsureLoaded` called `SidecarMigrateLegacy` directly while `SidecarWrite` → `EnsureMigrated` re-entered it → the nested migration created the container and the outer one overwrote the merged data → `stats/flashcard-stats.txt` never reached the container. `gMigrated` is now set at the start of the migration.
+- P2 merge: the stats were first-existing-wins (the other data root's rows were lost). Now every known loose location is read, the day rows are SUM-merged per date key and the sessions are UNION-ed by (book, ts); the canonical root stays primary.
+- P3 profile: the read prefers the container (loose file as fallback), the save writes the container too, a dirty-guard (memcmp) skips the atomic LzSA rewrite when the bytes are unchanged, and a failed container write is logged — it never aborts the save.
+- Stale-profile hole: if a container write failed (a synced Drive folder can refuse the atomic replace), the container kept the OLD profile while the loose file was NEWER and the read showed the rolled-back copy. The read now compares the mtimes (loose profile vs container file): the newer one wins and the other is re-imported into the container (the dirty-guard makes it a no-op when the bytes match). The container wins ties.
+
+### Changed
+- The `Trim Config` toolbar button is now a gear icon (`TbIcon::Settings`, the tabler `settings.svg`, same stroke family as the other icons), right next to `Trim`; the text label stays as the tooltip and the pair keeps its wrap group. The gear is scaled 0.75 and centred (raw 18.00x18.00 → 13.50x13.50 in the 24x24 box, below the biggest neighbour at 18.00) because the tabler gear fills the whole box and read too big.
+
+### Verified
+- `tests/ad-hoc-sidecar-container.ts` phases A–G: fail-before (phase G returned the stale container copy) → pass-after (the newer loose profile wins and the container catches up); the loose files stay byte/mtime identical, the migration is idempotent, no temp files, never touches `G:`.
+- `bun cmd/build-test.ts` → 0 errors, 0 warnings. FULL gate `bun scripts/verify-batch.ts` → GATE GREEN (17/17). `bun tests/lint-manifest.ts` → PASS.
+
+### Notes
+- The container file mtime is the freshness proxy for the profile entry: a LATER successful write of another entry bumps it and can mask a failed profile write. Acceptable approximation — the profile is rewritten on every save.
+- Two data roots: the installed app uses the configured `DriveSyncFiles` root, the portable copy uses its own → the bridge between the instances is the Profile Sync.
+- The loose files stay the FROZEN source of truth (copy-only migration) → the container is derived and can be deleted and rebuilt.
+
+---
+
 ## 2026-12-11 (s91) — Toolbar wrap: each standalone button wraps on its own
 
 ### Fixed
