@@ -73,7 +73,7 @@ static void LoosePathsTemp(Str name, Vec<TempStr>& out) {
     TempStr root = ProfileDataGetDataRootTemp();
     if (str::StartsWith(name, StrL("stats/"))) {
         out.Append(path::JoinTemp(root, name));
-        if (str::Eq(name, StrL("stats/reading-stats.txt")) || str::Eq(name, StrL("stats/flashcard-stats.txt"))) {
+        if (str::Eq(name, StrL("stats/reading-stats.txt")) || str::Eq(name, StrL("stats/flashcard-stats.txt")) || str::Eq(name, StrL("stats/study-sessions.txt"))) {
             TempStr settingsPath = GetSettingsPathTemp();
             TempStr sideDir = path::GetDirTemp(Str(settingsPath));
             Str base(name.s + 6, len(name) - 6); // skip "stats/"
@@ -184,6 +184,12 @@ bool SidecarWrite(const char* name, const u8* data, size_t len) {
     }
     Vec<u8> payload;
     payload.Append(data, (int)len);
+    // dirty-guard: skip the atomic rewrite if the entry already holds identical
+    // bytes (e.g. profile saved with no actual change). Avoids churn on the
+    // synced Drive folder and never aborts the caller's action on failure.
+    if (idx >= 0 && payloads[idx].len == (int)len && memcmp(payloads[idx].els, data, len) == 0) {
+        return true;
+    }
     if (idx >= 0) {
         names[idx] = nm;
         payloads[idx] = payload;
@@ -218,18 +224,102 @@ bool SidecarWrite(const char* name, const u8* data, size_t len) {
     return true;
 }
 
+// Per-day stat row: "YYYYMMDD <sec> [<cards>]" (flashcard has the cards field).
+struct DayStat {
+    int dateKey;
+    int sec;
+    int cards;
+};
+
+// Parse stats text into DayStat entries. isFlashcard => 3 fields per row.
+// Same parsing contract as ProfImportSidecar (ProfileData.cpp).
+static void ParseStatsRows(Str text, Vec<DayStat>& out, bool isFlashcard) {
+    StrVec lines;
+    Split(&lines, text, StrL("\n"), true);
+    for (int i = 0; i < len(lines); i++) {
+        Str line = lines[i];
+        if (len(line) < 9) {
+            continue;
+        }
+        char buf[64]{};
+        int n = std::min(len(line), (int)(dimof(buf) - 1));
+        memcpy(buf, line.s, (size_t)n);
+        char* p1 = nullptr;
+        long dateKeyL = strtol(buf, &p1, 10);
+        if (p1 == buf || dateKeyL <= 19000101) {
+            continue;
+        }
+        long secL = 0;
+        char* p2 = p1;
+        secL = strtol(p2, &p2, 10);
+        if (p2 == p1 || secL < 0) {
+            continue;
+        }
+        long cardsL = 0;
+        if (isFlashcard) {
+            char* p3 = p2;
+            cardsL = strtol(p3, &p3, 10);
+        }
+        DayStat e;
+        e.dateKey = (int)dateKeyL;
+        e.sec = (int)secL;
+        e.cards = isFlashcard ? (int)cardsL : 0;
+        out.Append(e);
+    }
+}
+
+// Merge `added` into `existing`: SUM sec/cards per dateKey, append new keys.
+static void MergeStats(Vec<DayStat>& existing, Vec<DayStat>& added) {
+    for (int i = 0; i < len(added); i++) {
+        bool found = false;
+        for (int j = 0; j < len(existing); j++) {
+            if (existing[j].dateKey == added[i].dateKey) {
+                existing[j].sec += added[i].sec;
+                existing[j].cards += added[i].cards;
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            existing.Append(added[i]);
+        }
+    }
+}
+
+// Format DayStat entries back to stats text (CRLF line endings, matching the app's writers).
+static Str FormatStatsRows(Vec<DayStat>& daily, bool isFlashcard) {
+    str::Builder sb;
+    for (int i = 0; i < len(daily); i++) {
+        if (isFlashcard) {
+            sb.Append(fmt("%d %d %d\r\n", daily[i].dateKey, daily[i].sec, daily[i].cards));
+        } else {
+            sb.Append(fmt("%d %d\r\n", daily[i].dateKey, daily[i].sec));
+        }
+    }
+    return sb.TakeStr();
+}
+
 int SidecarMigrateLegacy() {
     TempStr containerPath = SidecarContainerPathTemp();
     if (file::Exists(Str(containerPath))) {
         return 0; // already migrated
     }
+    // Prevent recursion: SidecarWrite() calls EnsureMigrated() which would
+    // re-enter SidecarMigrateLegacy() before the container is written. Setting
+    // gMigrated here makes EnsureMigrated() a no-op during migration, so each
+    // SidecarWrite simply appends/replaces without nested migration.
+    gMigrated = true;
     int imported = 0;
 
-    // the two stats sidecars: stats/reading-stats.txt, stats/flashcard-stats.txt
+    // the two stats sidecars: read from ALL loose locations, SUM-merge per day.
+    // Canonical data root is primary; settings-dir fallback values are ADDED
+    // (not max, not last-wins) because day rows accumulate per day.
     const char* statsNames[] = {"stats/reading-stats.txt", "stats/flashcard-stats.txt"};
     for (int i = 0; i < 2; i++) {
+        bool isFlashcard = (i == 1);
         Vec<TempStr> paths;
-        LoosePathsTemp(StrL(statsNames[i]), paths);
+        LoosePathsTemp(Str(statsNames[i]), paths);
+        Vec<DayStat> merged;
         for (int j = 0; j < len(paths); j++) {
             Str p = Str(paths[j]);
             if (!file::Exists(p)) {
@@ -239,17 +329,26 @@ int SidecarMigrateLegacy() {
             if (!ReadFileBytes(p, data) || len(data) == 0) {
                 continue;
             }
-            if (SidecarWrite(statsNames[i], data.els, len(data))) {
+            Str text(reinterpret_cast<const char*>(data.els), (int)data.len);
+            Vec<DayStat> parsed;
+            ParseStatsRows(text, parsed, isFlashcard);
+            MergeStats(merged, parsed);
+        }
+        if (len(merged) > 0) {
+            Str text = FormatStatsRows(merged, isFlashcard);
+            if (SidecarWrite(statsNames[i], reinterpret_cast<const u8*>(text.s), text.len)) {
                 imported++;
             }
-            break; // import from first existing loose location
         }
     }
 
-    // study-sessions.txt: stats/study-sessions.txt
+    // study-sessions.txt: UNION across all loose locations, dedup exact lines.
+    // Rows are <book>\t<sec>\t<min>\t<cards>\t<ts>\t<flag>; key = (book, ts).
     {
         Vec<TempStr> paths;
         LoosePathsTemp(StrL("stats/study-sessions.txt"), paths);
+        StrVec seenLines;
+        str::Builder sb;
         for (int j = 0; j < len(paths); j++) {
             Str p = Str(paths[j]);
             if (!file::Exists(p)) {
@@ -259,10 +358,33 @@ int SidecarMigrateLegacy() {
             if (!ReadFileBytes(p, data) || len(data) == 0) {
                 continue;
             }
-            if (SidecarWrite("stats/study-sessions.txt", data.els, len(data))) {
+            Str text(reinterpret_cast<const char*>(data.els), (int)data.len);
+            StrVec lines;
+            Split(&lines, text, StrL("\n"), true);
+            for (int k = 0; k < len(lines); k++) {
+                Str line = lines[k];
+                if (len(line) < 9) {
+                    continue;
+                }
+                bool dup = false;
+                for (int m = 0; m < len(seenLines); m++) {
+                    if (str::Eq(line, seenLines[m])) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (!dup) {
+                    seenLines.Append(line);
+                    sb.Append(Str(line.s, (int)line.len));
+                    sb.AppendChar('\n');
+                }
+            }
+        }
+        if (len(seenLines) > 0) {
+            Str text = sb.TakeStr();
+            if (SidecarWrite("stats/study-sessions.txt", reinterpret_cast<const u8*>(text.s), text.len)) {
                 imported++;
             }
-            break;
         }
     }
 
@@ -289,6 +411,19 @@ int SidecarMigrateLegacy() {
                 }
             } while (FindNextFileW(h, &fd));
             FindClose(h);
+        }
+    }
+
+    // P3: profile JSON (tumatraPDF-data_1.json) goes inside the container,
+    // copy-only; the loose file stays as a frozen backup.
+    {
+        TempStr root = ProfileDataGetDataRootTemp();
+        TempStr profilePath = path::JoinTemp(root, StrL("tumatraPDF-data_1.json"));
+        Vec<u8> data;
+        if (ReadFileBytes(Str(profilePath), data) && len(data) > 0) {
+            if (SidecarWrite("profile/tumatraPDF-data_1.json", data.els, len(data))) {
+                imported++;
+            }
         }
     }
 

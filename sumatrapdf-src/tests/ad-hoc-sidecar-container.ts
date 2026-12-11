@@ -1,5 +1,7 @@
 // Ad-hoc test for the .tmt sidecar container (T1 phase 1).
-// Register ONLY in tests/before-release.ts (not tests/all.ts).
+// Register ONLY in tests/manifest.ts (gate suite) via tests/before-release.ts.
+// Never touches the user's real Drive roots (G:\...) — runs against a TEMP
+// app-data dir only.
 //
 // Covers:
 //  1. write+read round-trip of a container entry
@@ -12,6 +14,11 @@
 //     loose files (no crash)
 //  7. fail-before: with the container absent, container-file-exists
 //     assertion fails before first launch; after migration it holds
+//  8. P1: stats/flashcard-stats.txt is imported into the container
+//  9. P2: day rows are SUM-merged across all known loose roots (canonical
+//     root primary); sessions are UNION-ed by (book, ts)
+//  10. P3: profile JSON tumatraPDF-data_1.json is carried inside the
+//      container (entry profile/tumatraPDF-data_1.json)
 //
 // Run: bun tests/ad-hoc-sidecar-container.ts [--no-build]
 
@@ -26,6 +33,15 @@ const ENTRY_READING = "stats/reading-stats.txt";
 const ENTRY_FLASHCARD = "stats/flashcard-stats.txt";
 const ENTRY_SESSIONS = "stats/study-sessions.txt";
 const ENTRY_STUDY = "study/dummyhash.json";
+const ENTRY_PROFILE = "profile/tumatraPDF-data_1.json";
+
+// Sanity: this test must never touch the user's real Drive roots.
+const FORBIDDEN_PREFIX = "G:\\";
+const appdataCheck = (p: string) => {
+  if (p.startsWith(FORBIDDEN_PREFIX)) {
+    throw new Error(`Probe must not touch G:\ real data root: ${p}`);
+  }
+};
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
@@ -115,10 +131,12 @@ function countTempFiles(dir: string): number {
 
 export async function testit(): Promise<void> {
   const root = tmpPath("ad-hoc-sidecar-container");
+  appdataCheck(root);
   rmSync(root, { recursive: true, force: true });
   mkdirSync(root, { recursive: true });
 
   const appdataDir = join(root, "appdata");
+  appdataCheck(appdataDir);
   mkdirSync(appdataDir, { recursive: true });
 
   // =====================================================================
@@ -135,16 +153,35 @@ export async function testit(): Promise<void> {
   const sessionsContent = "GroupA\t10\t20\t3\t1000\t0\n";
   const studyContent = '{"version":1,"docName":"x","docPath":"y","states":{}}';
 
+  // P2 seed: canonical root (data root/stats/) + settings-dir fallback (data root/).
+  // settings-dir reading-stats has a day the canonical lacks (20261211) and a
+  // different value for a shared day (20261209: 50 vs 120). Expected merge:
+  // SUM per dateKey -> 20261209: 170, 20261210: 45, 20261211: 300.
+  const settingsReadingContent = "20261209 50\n20261211 300\n";
+  const settingsFlashcardContent = "20261209 10 2\n";
+  const settingsSessionsContent = "GroupB\t5\t10\t2\t2000\t0\n";
+
+  // P3 seed: profile JSON loose file (must end up inside the container).
+  const profileContent = '{"version":1,"books":[],"lastWriteTs":1796903765}';
+
   writeFileSync(join(statsDir, "reading-stats.txt"), readingContent);
   writeFileSync(join(statsDir, "flashcard-stats.txt"), flashcardContent);
   writeFileSync(join(statsDir, "study-sessions.txt"), sessionsContent);
   writeFileSync(join(studyDir, "dummyhash.json"), studyContent);
+  // settings-dir fallback files (LoosePathsTemp checks these for stats files).
+  // settingsDir = GetDirTemp(GetSettingsPathTemp()) = appdataDir in test mode.
+  writeFileSync(join(appdataDir, "reading-stats.txt"), settingsReadingContent);
+  writeFileSync(join(appdataDir, "flashcard-stats.txt"), settingsFlashcardContent);
+  writeFileSync(join(appdataDir, "study-sessions.txt"), settingsSessionsContent);
+  // profile loose file (data root, not under stats/).
+  writeFileSync(join(appdataDir, "tumatraPDF-data_1.json"), profileContent);
 
   // Fingerprints of the ORIGINAL loose files (must stay identical = frozen backup).
   const beforeReading = fileFingerprint(join(statsDir, "reading-stats.txt"))!;
   const beforeFlashcard = fileFingerprint(join(statsDir, "flashcard-stats.txt"))!;
   const beforeSessions = fileFingerprint(join(statsDir, "study-sessions.txt"))!;
   const beforeStudy = fileFingerprint(join(studyDir, "dummyhash.json"))!;
+  const beforeProfile = fileFingerprint(join(appdataDir, "tumatraPDF-data_1.json"))!;
 
   // Repo-relative fixture (was a hardcoded absolute path -> ENOENT in CI)
   const pdfAbs = PDF;
@@ -187,13 +224,48 @@ export async function testit(): Promise<void> {
       console.log("container file:", containerPath, "size=", containerFp.size);
 
       // Round-trip read of migrated content.
+      // After migration, the container holds SUM-merged, CRLF-normalized stats.
+      const expectedMerged = "20261209 170\r\n20261210 45\r\n20261211 300\r\n";
       const readRes = await scRequest(client, "read", ENTRY_READING);
-      if (readRes.text !== readingContent) {
+      if (readRes.text !== expectedMerged) {
         throw new Error(`Phase B: migrated reading-stats mismatch: ${JSON.stringify(readRes.text)}`);
       }
 
-      // Loose files untouched (frozen backup) — all four.
+      // P1: flashcard-stats must be in the container (merged: 90+10=100 sec, 5+2=7 cards).
+      const expectedMergedFc = "20261209 100 7\r\n";
+      const fcRes = await scRequest(client, "read", ENTRY_FLASHCARD);
+      if (fcRes.text !== expectedMergedFc) {
+        throw new Error(`P1 FAIL: flashcard-stats not in container: ${JSON.stringify(fcRes.text)}`);
+      }
+
+      // P2: day rows must be SUM-merged across canonical root + settings dir.
+      // Expected: 20261209: 120+50=170, 20261210: 45, 20261211: 300.
+      const mergedReading = await scRequest(client, "read", ENTRY_READING);
+      if (mergedReading.text !== expectedMerged) {
+        throw new Error(`P2 FAIL: merged reading-stats mismatch: ${JSON.stringify(mergedReading.text)} expected ${JSON.stringify(expectedMerged)}`);
+      }
+
+      // P2: flashcard-stats also merged (SUM): 20261209: 90+10=100 sec, 5+2=7 cards.
+      const mergedFlashcard = await scRequest(client, "read", ENTRY_FLASHCARD);
+      if (mergedFlashcard.text !== expectedMergedFc) {
+        throw new Error(`P2 FAIL: merged flashcard-stats mismatch: ${JSON.stringify(mergedFlashcard.text)} expected ${JSON.stringify(expectedMergedFc)}`);
+      }
+
+      // P2: sessions UNION by (book, ts): GroupA + GroupB both present.
+      const mergedSessions = await scRequest(client, "read", ENTRY_SESSIONS);
+      if (!mergedSessions.text.includes("GroupA") || !mergedSessions.text.includes("GroupB")) {
+        throw new Error(`P2 FAIL: sessions not union-ed: ${JSON.stringify(mergedSessions.text)}`);
+      }
+
+      // P3: profile JSON must be inside the container.
+      const profRes = await scRequest(client, "read", ENTRY_PROFILE);
+      if (profRes.text !== profileContent) {
+        throw new Error(`P3 FAIL: profile JSON not in container: ${JSON.stringify(profRes.text)}`);
+      }
+
+      // Loose files untouched (frozen backup) — all six + profile.
       const checkLoose = (label: string, before: { size: number; mtimeMs: number; hash: string }, path: string) => {
+        appdataCheck(path);
         const after = fileFingerprint(path)!;
         if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.hash !== before.hash) {
           throw new Error(`Phase B: ${label} loose file was modified`);
@@ -203,7 +275,11 @@ export async function testit(): Promise<void> {
       checkLoose("flashcard-stats.txt", beforeFlashcard, join(statsDir, "flashcard-stats.txt"));
       checkLoose("study-sessions.txt", beforeSessions, join(statsDir, "study-sessions.txt"));
       checkLoose("dummyhash.json", beforeStudy, join(studyDir, "dummyhash.json"));
-      console.log("Phase B passed (migration copy-only, all loose files frozen)");
+      checkLoose("reading-stats.txt (settings)", fileFingerprint(join(appdataDir, "reading-stats.txt"))!, join(appdataDir, "reading-stats.txt"));
+      checkLoose("flashcard-stats.txt (settings)", fileFingerprint(join(appdataDir, "flashcard-stats.txt"))!, join(appdataDir, "flashcard-stats.txt"));
+      checkLoose("study-sessions.txt (settings)", fileFingerprint(join(appdataDir, "study-sessions.txt"))!, join(appdataDir, "study-sessions.txt"));
+      checkLoose("tumatraPDF-data_1.json", beforeProfile, join(appdataDir, "tumatraPDF-data_1.json"));
+      console.log("Phase B passed (P1 flashcard, P2 merged, P3 profile, all loose files frozen)");
     } finally {
       await quitBounded(client, proc);
     }

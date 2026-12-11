@@ -1924,7 +1924,18 @@ static void ProfileDataEnsureLoaded() {
     // test runs: tests point the app at a temp app-data dir via -appdata.
     sidecar::SidecarMigrateLegacy();
     logf("[profile] loading %s\n", Str(path));
-    Str json = file::ReadFile(Str(path));
+    // P3: read profile from the container first, fall back to the loose file.
+    Vec<u8> profileBytes;
+    Str json;
+    TempStr containerPath = sidecar::SidecarContainerPathTemp();
+    if (file::Exists(Str(containerPath))) {
+        if (sidecar::SidecarRead("profile/tumatraPDF-data_1.json", profileBytes) && profileBytes.els) {
+            json = Str(reinterpret_cast<const char*>(profileBytes.els), (int)profileBytes.len);
+        }
+    }
+    if (!json) {
+        json = file::ReadFile(Str(path));
+    }
     bool primaryParsedOk = json && ProfBlockInterior(json);
     // F7: integrity checksum verification (only when checksum token present).
     // Absent/empty checksum token (old-format files) => skip verify, log once.
@@ -2685,6 +2696,21 @@ void ProfileDataSaveNow() {
     }
     ProfMaybeBackup();
     gProfile.dirty = false;
+
+    // P3: also persist the profile into the .tmt container (dirty-guard makes
+    // it a no-op when bytes unchanged). A failed container write is logged but
+    // never aborts the profile save.
+    {
+        TempStr path = ProfileDataPathTemp();
+        Str profileJson = file::ReadFile(Str(path));
+        if (profileJson) {
+            bool wrote = sidecar::SidecarWrite("profile/tumatraPDF-data_1.json",
+                                               reinterpret_cast<const u8*>(profileJson.s), profileJson.len);
+            if (!wrote) {
+                logfa("[profile] save ERROR: failed to write profile to sidecar container\n");
+            }
+        }
+    }
 }
 
 // ---- rolling backups: 9 slots x 8h (generalized from the flashcards' 3x1d) ----
