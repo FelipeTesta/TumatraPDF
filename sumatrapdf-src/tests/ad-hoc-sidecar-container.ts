@@ -22,7 +22,7 @@
 //
 // Run: bun tests/ad-hoc-sidecar-container.ts [--no-build]
 
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync, readdirSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { EXE, runStandalone, tmpPath, cmdId } from "./util.ts";
@@ -368,6 +368,54 @@ export async function testit(): Promise<void> {
         throw new Error(`Phase F: expected 0 imports (idempotent), got '${migrateRes.text}'`);
       }
       console.log("Phase F passed (idempotent migration)");
+    } finally {
+      await quitBounded(client, proc);
+    }
+  }
+
+  // =====================================================================
+  // Phase G: stale container profile — loose newer than container → prefer
+  // loose + re-import.
+  // Simulates: a previous container write failed (e.g. Drive-synced folder
+  // refused atomic replace), so the container holds an OLD profile while the
+  // loose file is NEWER. On next launch the read must prefer the loose file
+  // and re-import it into the container so the container catches up.
+  // Fail-before (pre-fix): container always wins → stale content returned.
+  // Pass-after (fixed): newer loose wins → container re-imported.
+  // =====================================================================
+  console.log("Phase G: newer loose profile wins over stale container");
+  {
+    const oldProfile = '{"version":0,"books":[],"lastWriteTs":1000000}';
+    const newProfile = '{"version":2,"books":["BookA"],"lastWriteTs":9999999999}';
+
+    // 1. Launch once, put OLD profile into container entry via roundtrip.
+    const { client: c1, proc: p1 } = await launch(appdataDir, pdfAbs);
+    try {
+      const rtOld = await scRequest(c1, "roundtrip", ENTRY_PROFILE, oldProfile);
+      if (rtOld.text !== "OK") {
+        throw new Error(`Phase G: roundtrip old profile failed: ${rtOld.text}`);
+      }
+    } finally {
+      await quitBounded(c1, p1);
+    }
+
+    // 2. Put NEWER profile into loose file.
+    writeFileSync(join(appdataDir, "tumatraPDF-data_1.json"), newProfile);
+
+    // 3. Make loose mtime NEWER than container file mtime.
+    const containerStat = statSync(containerPath);
+    const newerMtime = new Date(containerStat.mtimeMs + 60000); // +1 min
+    utimesSync(join(appdataDir, "tumatraPDF-data_1.json"), newerMtime, newerMtime);
+
+    // 4. Relaunch app — ProfileDataEnsureLoaded should prefer loose and
+    //    re-import into container (dirty-guard no-op if bytes already match).
+    const { client, proc } = await launch(appdataDir, pdfAbs);
+    try {
+      const profRes = await scRequest(client, "read", ENTRY_PROFILE);
+      if (profRes.text !== newProfile) {
+        throw new Error(`Phase G: expected newer loose profile caught up in container, got ${JSON.stringify(profRes.text)}`);
+      }
+      console.log("Phase G passed (newer loose profile caught up container)");
     } finally {
       await quitBounded(client, proc);
     }

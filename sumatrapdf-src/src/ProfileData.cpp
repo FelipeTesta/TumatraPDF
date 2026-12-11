@@ -1925,16 +1925,37 @@ static void ProfileDataEnsureLoaded() {
     sidecar::SidecarMigrateLegacy();
     logf("[profile] loading %s\n", Str(path));
     // P3: read profile from the container first, fall back to the loose file.
+    // If the loose profile is newer than the container file (e.g. a previous
+    // container write failed on a synced Drive folder), prefer the loose file
+    // and re-import it into the container so the container catches up.
     Vec<u8> profileBytes;
     Str json;
     TempStr containerPath = sidecar::SidecarContainerPathTemp();
+    TempStr loosePath = Str(path);
+    bool readFromContainer = false;
     if (file::Exists(Str(containerPath))) {
+        if (file::Exists(Str(loosePath))) {
+            // Both exist: newer wins. Container wins ties.
+            FILETIME looseMtime = file::GetModificationTime(Str(loosePath));
+            FILETIME containerMtime = file::GetModificationTime(Str(containerPath));
+            if (FileTimeDiffInSecs(containerMtime, looseMtime) >= 0) {
+                readFromContainer = true; // container is at least as new
+            }
+        } else {
+            readFromContainer = true; // only container exists
+        }
+    }
+    if (readFromContainer) {
         if (sidecar::SidecarRead("profile/tumatraPDF-data_1.json", profileBytes) && profileBytes.els) {
             json = Str(reinterpret_cast<const char*>(profileBytes.els), (int)profileBytes.len);
         }
     }
     if (!json) {
-        json = file::ReadFile(Str(path));
+        json = file::ReadFile(Str(loosePath));
+        if (json) {
+            // Re-import into container (dirty-guard makes it a no-op if bytes match)
+            sidecar::SidecarWrite("profile/tumatraPDF-data_1.json", reinterpret_cast<const u8*>(json.s), json.len);
+        }
     }
     bool primaryParsedOk = json && ProfBlockInterior(json);
     // F7: integrity checksum verification (only when checksum token present).

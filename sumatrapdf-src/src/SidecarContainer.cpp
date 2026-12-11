@@ -103,11 +103,32 @@ static bool ReadFromLoose(Str name, Vec<u8>& out) {
     return false;
 }
 
-// read an entry: container wins (LzSA), else loose loose fallback (read-only).
 bool SidecarRead(const char* name, Vec<u8>& out) {
     EnsureMigrated();
     Str nm(name);
     TempStr containerPath = SidecarContainerPathTemp();
+
+    // P3 staleness check: when reading the profile entry, if the loose profile
+    // is newer than the container file (e.g. a previous container write failed
+    // on a synced Drive folder), prefer the loose file and re-import it into
+    // the container so the container catches up.
+    if (str::Eq(nm, StrL("profile/tumatraPDF-data_1.json"))) {
+        TempStr loosePath = ProfileDataPathTemp();
+        if (file::Exists(Str(containerPath)) && file::Exists(Str(loosePath))) {
+            FILETIME looseMtime = file::GetModificationTime(Str(loosePath));
+            FILETIME containerMtime = file::GetModificationTime(Str(containerPath));
+            if (FileTimeDiffInSecs(containerMtime, looseMtime) < 0) {
+                // Loose is newer: read loose bytes, re-import into container
+                Str looseJson = file::ReadFile(Str(loosePath));
+                if (looseJson.s) {
+                    out.Append(reinterpret_cast<const u8*>(looseJson.s), looseJson.len);
+                    sidecar::SidecarWrite("profile/tumatraPDF-data_1.json", reinterpret_cast<const u8*>(looseJson.s), looseJson.len);
+                    return true;
+                }
+            }
+        }
+    }
+
     Str container = file::ReadFile(Str(containerPath));
     if (container.s) {
         lzma::SimpleArchive archive;
