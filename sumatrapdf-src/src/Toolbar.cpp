@@ -115,8 +115,8 @@ static ToolbarButtonInfo gToolbarButtons[] = {
     {TbIcon::Text, CmdInvertColors, _TRN("Invert")}, // standalone group (groupId 0)
     {TbIcon::Text, CmdViewportCropToggle, _TRN("Scan Mode")},
     {TbIcon::Text, CmdViewportCropV2Toggle, _TRN("Two Columns")},
-    {TbIcon::Text, CmdMarginTrimToggle, _TRN("Trim")},
-    {TbIcon::Text, CmdTrimConfig, _TRN("Trim Config")},
+    {TbIcon::Text, CmdMarginTrimToggle, _TRN("Trim"), {}, 3},  // Trim + Trim Config stay together (groupId 3)
+    {TbIcon::Text, CmdTrimConfig, _TRN("Trim Config"), {}, 3}, // Trim + Trim Config stay together (groupId 3)
     {TbIcon::Text, CmdPageHoldToggle, _TRN("Hold")},
     {TbIcon::None, 0, nullptr}, // separator
     {TbIcon::Text, CmdFlashcardToggle, _TRN("Flashcard")},
@@ -1369,27 +1369,26 @@ static bool PackToolbarGroupsByWidth(HWND hwndToolbar, int nBtns, int availDx, b
         int groupId = got ? (int)tbb.dwData : 0; // dwData carries the button's groupId
         RECT rc{};
         bool vis = SendMessageW(hwndToolbar, TB_GETITEMRECT, (WPARAM)i, (LPARAM)&rc) && rc.right > rc.left;
-        if (vis) {
-            gDx += rc.right - rc.left;
-            gLastVis = i;
-            if (!isSep) {
-                gLastVisNonSep = i;
-            }
-        }
+        // Decide the group boundary BEFORE this button joins the pending group.
         bool closeGroup = false;
+        bool hadContent = (gLastVis >= 0); // pending group already has visible content
         if (isSep && groupId == 0) {
-            // real boundary separator -> closes the current group
-            closeGroup = true;
-        } else if (!isSep && groupId == 0 && curGroupId != 0 && gLastVis >= 0) {
-            // standalone button after a non-empty group -> close the group, this
-            // button starts its own singleton group
-            closeGroup = true;
-        } else if (!isSep && groupId != 0 && groupId != curGroupId && curGroupId != 0 && gLastVis >= 0) {
-            // different group id -> close current group, start a new one
-            closeGroup = true;
-        } else if (i == nBtns - 1 && gLastVis >= 0) {
-            closeGroup = true;
+            // real boundary separator trails the current group: its width joins
+            // the group, then the group closes.
+            closeGroup = hadContent;
+            if (closeGroup && vis) {
+                gDx += rc.right - rc.left;
+                gLastVis = i; // separator is the group's last visible member
+            }
+        } else if (!isSep && groupId == 0) {
+            // standalone button: close the pending group first, then this button
+            // starts its own singleton group.
+            closeGroup = hadContent;
+        } else if (!isSep && groupId != 0 && groupId != curGroupId && curGroupId != 0) {
+            // different non-zero group id: close the current group first.
+            closeGroup = hadContent;
         }
+
         if (closeGroup) {
             groups[nGroups++] = {gLastVis, gLastVisNonSep, gDx};
             gDx = 0;
@@ -1397,9 +1396,22 @@ static bool PackToolbarGroupsByWidth(HWND hwndToolbar, int nBtns, int availDx, b
             gLastVisNonSep = -1;
             curGroupId = 0;
         }
+
+        // join the (new or continuing) pending group
+        if (vis && !(isSep && groupId == 0)) { // trailing separator already added above
+            gDx += rc.right - rc.left;
+            gLastVis = i;
+            if (!isSep) {
+                gLastVisNonSep = i;
+            }
+        }
         if (!isSep && groupId != 0) {
             curGroupId = groupId;
         }
+    }
+    // close the last pending group
+    if (gLastVis >= 0) {
+        groups[nGroups++] = {gLastVis, gLastVisNonSep, gDx};
     }
     // greedy pack: break before a group that doesn't fit (never when the row
     // is still empty — an oversized group overflows its own row). The break

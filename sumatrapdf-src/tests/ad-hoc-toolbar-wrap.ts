@@ -132,6 +132,14 @@ const NAMES: Record<number, string> = {
   [cmdId("CmdContrastDecrease")]: "Contrast-",
   [cmdId("CmdContrastIncrease")]: "Contrast+",
   [cmdId("CmdInvertColors")]: "Invert",
+  [cmdId("CmdViewportCropToggle")]: "Scan Mode",
+  [cmdId("CmdViewportCropV2Toggle")]: "Two Columns",
+  [cmdId("CmdMarginTrimToggle")]: "Trim",
+  [cmdId("CmdTrimConfig")]: "Trim Config",
+  [cmdId("CmdPageHoldToggle")]: "Hold",
+  [cmdId("CmdFlashcardToggle")]: "Flashcard",
+  [cmdId("CmdArchToolsToggle")]: "Arch Tools",
+  [cmdId("CmdEditToolsToggle")]: "Edit",
 };
 const GROUP_CMDS = Object.keys(NAMES).map(Number);
 
@@ -206,6 +214,26 @@ export async function testit(): Promise<void> {
       if (contrast && invert && rowOf.get(contrast.idx) === rowOf.get(invert.idx)) {
         // Contrast and Invert sharing a row is OK only if Contrast is NOT split from its −/+.
         // The real check is (b) above; this is just informational.
+      }
+      // (e) Trim + Trim Config stay together (the only pair the user wants glued).
+      const trim = byCmd.get(cmdId("CmdMarginTrimToggle"));
+      const trimConfig = byCmd.get(cmdId("CmdTrimConfig"));
+      if (trim && trimConfig && rowOf.get(trim.idx) !== rowOf.get(trimConfig.idx)) {
+        failures.push(`width=${w}: Trim SPLIT from Trim Config across rows ${JSON.stringify([rowOf.get(trim.idx), rowOf.get(trimConfig.idx)])}`);
+      }
+      // (f) standalone buttons are INDEPENDENT: at width 500 the pack must break
+      //     BETWEEN standalone buttons (they are NOT one block). On OLD code all
+      //     standalones collapse into row3 (Flashcard+Arch Tools+Edit together);
+      //     on FIXED code the break between Flashcard and Arch Tools puts them on
+      //     different rows.
+      if (w === 500) {
+        const flashcard = byCmd.get(cmdId("CmdFlashcardToggle"));
+        const archTools = byCmd.get(cmdId("CmdArchToolsToggle"));
+        const fr = flashcard ? rowOf.get(flashcard.idx) : undefined;
+        const ar = archTools ? rowOf.get(archTools.idx) : undefined;
+        if (fr !== undefined && ar !== undefined && fr === ar) {
+          failures.push(`width=500: standalone Flashcard and Arch Tools on the SAME row ${fr} — they must be independent`);
+        }
       }
     }
     return "";
