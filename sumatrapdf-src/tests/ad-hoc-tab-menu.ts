@@ -70,20 +70,8 @@ async function runState(name: string, activeGroup: string, groups: { name: strin
   const appdata = join(dir, "run1");
   mkdirSync(appdata, { recursive: true });
 
-  const pdfAbs = join(
-    "D:",
-    "1 Principal",
-    "4 Trabalhos",
-    "1 Projetos",
-    "00 EXECUTANDO",
-    "APPS",
-    "PDF Tools",
-    "TumatraPDF",
-    "sumatrapdf-src",
-    "ext",
-    "a-zlib",
-    "zlib.3.pdf",
-  );
+  // Repo-relative fixture (was a hardcoded absolute path -> ENOENT in CI)
+  const pdfAbs = PDF;
 
   writeFileSync(join(appdata, "TumatraPDF-settings.txt"), settingsText(activeGroup, groups), "utf8");
 
@@ -185,20 +173,8 @@ async function runFlash(client: ControlClient, frame: number, btn: number, root:
 }
 
 export async function testit(): Promise<void> {
-  const pdfAbs = join(
-    "D:",
-    "1 Principal",
-    "4 Trabalhos",
-    "1 Projetos",
-    "00 EXECUTANDO",
-    "APPS",
-    "PDF Tools",
-    "TumatraPDF",
-    "sumatrapdf-src",
-    "ext",
-    "a-zlib",
-    "zlib.3.pdf",
-  );
+  // Repo-relative fixture (was a hardcoded absolute path -> ENOENT in CI)
+  const pdfAbs = PDF;
 
   // Run 1: SYNCED - ActiveTabGroup=Alpha, group Alpha with PDF
   await runState("synced", "Alpha", [{ name: "Alpha", paths: [pdfAbs] }]);

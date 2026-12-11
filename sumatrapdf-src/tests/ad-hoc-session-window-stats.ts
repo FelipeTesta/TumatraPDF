@@ -95,7 +95,8 @@ export async function testit(): Promise<void> {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
 
-  const pdfAbs = join("D:", "1 Principal", "4 Trabalhos", "1 Projetos", "00 EXECUTANDO", "APPS", "PDF Tools", "TumatraPDF", "sumatrapdf-src", "ext", "a-zlib", "zlib.3.pdf");
+  // Repo-relative fixture (was a hardcoded absolute path -> ENOENT in CI)
+  const pdfAbs = PDF;
 
   // ============================================================
   // Test 1: First window adopts legacy row (windowId=1)

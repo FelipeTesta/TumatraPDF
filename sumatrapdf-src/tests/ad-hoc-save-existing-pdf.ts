@@ -84,20 +84,9 @@ export async function testit(): Promise<void> {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
 
-  const pdfAbs = join(
-    "D:",
-    "1 Principal",
-    "4 Trabalhos",
-    "1 Projetos",
-    "00 EXECUTANDO",
-    "APPS",
-    "PDF Tools",
-    "TumatraPDF",
-    "sumatrapdf-src",
-    "ext",
-    "a-zlib",
-    "zlib.3.pdf",
-  );
+  // Repo-relative fixture (cwd = sumatrapdf-src): a hardcoded absolute path
+  // broke the copy in CI with ENOENT while passing on the dev machine.
+  const pdfAbs = PDF;
 
   // =====================================================================
   // Phase 0: baseline open + quit (no changes) — must exit cleanly

@@ -146,8 +146,8 @@ export async function testit(): Promise<void> {
   const beforeSessions = fileFingerprint(join(statsDir, "study-sessions.txt"))!;
   const beforeStudy = fileFingerprint(join(studyDir, "dummyhash.json"))!;
 
-  const pdfAbs = join("D:", "1 Principal", "4 Trabalhos", "1 Projetos", "00 EXECUTANDO",
-    "APPS", "PDF Tools", "TumatraPDF", "sumatrapdf-src", PDF);
+  // Repo-relative fixture (was a hardcoded absolute path -> ENOENT in CI)
+  const pdfAbs = PDF;
 
   const containerPath = join(appdataDir, "tumatraPDF-sidecar.tmt");
 

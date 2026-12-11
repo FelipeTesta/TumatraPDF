@@ -45,7 +45,8 @@ export async function testit(): Promise<void> {
   const appdata = join(dir, "run1");
   mkdirSync(appdata, { recursive: true });
 
-  const pdfAbs = join("D:", "1 Principal", "4 Trabalhos", "1 Projetos", "00 EXECUTANDO", "APPS", "PDF Tools", "TumatraPDF", "sumatrapdf-src", "ext", "a-zlib", "zlib.3.pdf");
+  // Repo-relative fixture (was a hardcoded absolute path -> ENOENT in CI)
+  const pdfAbs = PDF;
 
   // write settings: activeTabGroup = TestA, group TestA contains the PDF
   writeFileSync(
