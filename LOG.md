@@ -1,3 +1,49 @@
+## 2026-12-11 (s90) — The prewarmer positions the background tab at the next card
+
+### Fixed
+- `FlashcardApplyPendingBgScroll` only scrolled the target tab (`dm->ScrollYBy`) without switching it to the card's page. `dm->CvtToScreen(vPage, anchor)` is only meaningful when `vPage` IS the tab's current page (it adds `pageInfo->pageOnScreen`, the page's position in the viewport) → the background tab stayed on the wrong page. Now `dm->GoToPage(vPage, false)` runs before the rect math (no nav-history point, no tab activation, no focus change).
+- The same defect in the current-tab path: `FlashcardNavigateToEntryInner` never switched the tab to the card's page → the card's rect was computed against a stale/zero `pageOnScreen` → in a DEBUG build `getZoomSafe` fired ReportIf (the app died) and in release the scroll delta was wrong. Now the same `GoToPage` plus a `zoomReal > 0` guard before `CvtToScreen`.
+- The prewarmer targeted "the first other-tab card in iteration order" → now it targets the immediate next card (`order[fromIdx+1]`), which is the original scope: when the next card lives in another document, pre-load that document's position in the background while the user reads the current card.
+
+### Changed
+- `src/SumatraControl.cpp` + `cmd/control.ts`: test-only control hook `TestGetTabState` (id 120) returns a tab's virtual page, yOffset, viewport, pageOnScreen and, for a card index, the card's physical page, virtual page and viewport rect. `TestCreateFlashcard` now creates a valid mid-page annotation rect (the old one was inverted, so a card could never be centered).
+
+### Verified
+- Fail-before: without the `GoToPage` line the probe crashes — `SumatraPDF: debug report (ReportIf) fired / Cond: true @ DisplayModel.cpp:1838 (getZoomSafe)` — reproduced in BOTH study-order permutations (the study order is shuffled).
+- Pass-after: 3/3 runs; the target tab's virtual page equals the target card's virtual page; the current tab's page and yOffset stay unchanged while the prewarm runs.
+- FULL gate `bun scripts/verify-batch.ts` → GATE GREEN, 17/17. `ad-hoc-fc-chapter-label`, `ad-hoc-fc-focus-button`, `ad-hoc-fc-invariant-hermetic` PASS. The prewarm latency probe: rerender p50 = 0 ms.
+
+### Notes
+- The probe itself had to be rewritten: the hook response was destructured off by two (so `cardY2` was undefined and the centering assertion passed on NaN), the cards were created on page 1 (so the page assertion could never fail), the R3 check compared across the study start, the current/target tabs were assumed instead of derived from the shuffled study order, and a stale leftover file in `tests/tmp/` broke the card creation. A leftover fixture in `tests/tmp/` must never be trusted — generate your own.
+
+---
+
+## 2026-12-11 (s89) — History sidecars in one .tmt container; toolbar group wrap; CI gate repairs
+
+### Added
+- `src/base/LzmaSimpleArchive.{h,cpp}`: `lzma::WriteSimpleArchive()` — the runtime LzSA writer, factored out of `src/tools/MakeLzSA.cpp` (no encoder duplication).
+- `src/SidecarContainer.{h,cpp}`: `sidecar::SidecarRead/Write/Exists/MigrateLegacy` + `SidecarContainerPathTemp()`.
+- Container file `<configured data root>\tumatraPDF-sidecar.tmt`, in the repo's own LzSA format (magic `0x41537A4C` + file count + header CRC32 + per-entry name/sizes/CRC/mtime + payloads). Entries are relative paths: `stats/reading-stats.txt`, `stats/flashcard-stats.txt`, `stats/study-sessions.txt`, `study/<md5>.json`. The profile JSON `tumatraPDF-data_1.json` is NOT in the container yet.
+- `tests/ad-hoc-sidecar-container.ts` (6 phases) and `tests/ad-hoc-toolbar-wrap.ts` (toolbar geometry probe).
+
+### Changed
+- Sidecar storage wired at `ProfileData.cpp`, `ReadingStats.cpp`, `FlashcardStats.cpp`, `Flashcard.cpp`, `Commands_Flashcard.cpp`: the container wins once it exists; the loose files stay a FROZEN backup (migration is copy-only — byte/mtime/sha identical); writes are atomic (temp file + `MoveFileExW` REPLACE_EXISTING|WRITE_THROUGH); a corrupt container (CRC fail) falls back to the loose files; a failed container write must never abort the user action.
+- `src/Toolbar.cpp`: toolbar groups declared with `groupId` on `gToolbarButtons` (the Autoscroll speed trio = group 1, Contrast together with its own -/+ = group 2, the separators between groups = 0); the wrap breaks only BETWEEN groups.
+
+### Fixed
+- The install and the portable copy kept separate histories (the user lost history when switching): the history sidecars now live in the configured data root.
+- The toolbar split Contrast from its own -/+ buttons when the window narrowed (the probe failed at widths 700/500/380).
+- CI: `cmd/run-unit-tests.ts` looked for the exe under `sumatrapdf-src\out\`, but `vs2022/test_util.vcxproj` writes it to the REPO-ROOT `out\` → in a clean tree the script died with ENOENT and the C++ unit tests NEVER ran in CI (the old workflow masked it with `continue-on-error`); locally a stale exe made the run look green. Fixed with an explicit `/p:OutDir=` override.
+- CI: `tests.yml` had no WebView2 nuget restore → the app build died with `error C1083: Cannot open include file: 'WebView2EnvironmentOptions.h'`. Added the `Restore WebView2 nuget (-Force)` step (mirrors `verify.yml`).
+- CI: 6 probes in the smoke/gate suites resolved their fixture from a hardcoded absolute path of the dev machine (`D:\1 Principal\...`) → ENOENT in CI while passing locally. Now repo-relative.
+
+### Verified
+- FULL gate `bun scripts/verify-batch.ts` → GATE GREEN, 17/17 gate tests.
+- `bun cmd/run-unit-tests.ts -dbg` → exit 0, `Passed all 102786 tests`.
+- CI on the landed commit: `Tests` success + `Release dry-run` success.
+
+---
+
 ## 2026-12-10 (s88) — Test architecture T1: manifest, runner, isolated harness
 
 ### Added
