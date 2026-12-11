@@ -52,6 +52,14 @@ jobs:
             exit 1
           }
 
+      - name: Upload unit test output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-output
+          path: sumatrapdf-src/out/dbg64/unit-tests-dbg.txt
+          retention-days: 7
+
   manifest-lint:
     name: Manifest Lint
     runs-on: windows-2022
@@ -76,6 +84,10 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
+
+      - name: Restore WebView2 nuget (-Force)
+        working-directory: sumatrapdf-src
+        run: nuget install Microsoft.Web.WebView2 -Version 1.0.4022.49 -OutputDirectory packages -NonInteractive -Force
 
       - name: Build app
         working-directory: sumatrapdf-src

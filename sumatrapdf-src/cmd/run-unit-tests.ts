@@ -104,11 +104,19 @@ async function main() {
   // unresolved externals). The committed vs2022/ projects are used as-is.
   // Regenerate with premake only when adding/removing source files, and re-add
   // the fork sources to the generated projects (or premake5.lua) afterwards.
+  // The committed vs2022/test_util.vcxproj sets OutDir to the REPO-ROOT out\
+  // ($(ProjectDir)..\..\out\dbg64\), but this script runs from sumatrapdf-src
+  // and expects the exe under sumatrapdf-src\out\<cfg>\ (the same convention as
+  // cmd/build.ts). Without the override MSBuild writes elsewhere, the script
+  // finds no exe (ENOENT) and the CI unit tests never run - and locally a
+  // STALE exe from a previous build made the run look green.
+  const msbuildOutDir = join(process.cwd(), outDir) + "\\";
   await runLogged(msbuildPath, [
     String.raw`vs2022\TumatraPDF.sln`,
     // Nested under the "tools" solution folder → MSBuild target is tools\test_util
     String.raw`/t:tools\test_util:Rebuild`,
     `/p:Configuration=${config};Platform=${platform}`,
+    `/p:OutDir=${msbuildOutDir}`,
     "/m",
   ]);
   if (kind === "asan") {
