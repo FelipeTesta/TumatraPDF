@@ -2169,9 +2169,12 @@ static void ExecuteControlRequest(ControlRequest* req) {
                 break;
             }
             // Create a simple highlight annotation at a fixed position on the page
-            // Use a fixed rect that won't conflict with existing annotations
+            // Use a fixed rect that won't conflict with existing annotations.
+            // Mid-page (not top-left): with a page taller than the viewport a
+            // top-of-page card can never be centered, which would make centering
+            // assertions impossible.
             static int sTestCardOffset = 0;
-            RectF rect(100.0f + sTestCardOffset * 10.0f, 100.0f + sTestCardOffset * 10.0f, 200.0f, 50.0f);
+            RectF rect(200.0f + sTestCardOffset * 10.0f, 400.0f + sTestCardOffset * 10.0f, 300.0f + sTestCardOffset * 10.0f, 450.0f + sTestCardOffset * 10.0f);
             sTestCardOffset++;
             Vec<RectF> rects;
             rects.Append(rect);
@@ -3281,11 +3284,18 @@ static void ExecuteControlRequest(ControlRequest* req) {
                 cardPhysPage = card.pageNo;
                 cardVPage = dm->PhysicalToVirtualPage(card.pageNo, card.bounds);
                 if (dm->ValidPageNo(cardVPage)) {
-                    Rect screenRect = dm->CvtToScreen(cardVPage, card.bounds);
-                    cardX = screenRect.x;
-                    cardY = screenRect.y;
-                    cardX2 = screenRect.x + screenRect.dx;
-                    cardY2 = screenRect.y + screenRect.dy;
+                    // Only compute the rect when the page has been laid out
+                    // (zoomReal > 0): in single-page view a non-displayed page
+                    // has zoomReal == 0 and CvtToScreen would hit the
+                    // getZoomSafe ReportIf in DEBUG builds.
+                    PageInfo* cpi = dm->GetPageInfo(cardVPage);
+                    if (cpi && cpi->zoomReal > 0) {
+                        Rect screenRect = dm->CvtToScreen(cardVPage, card.bounds);
+                        cardX = screenRect.x;
+                        cardY = screenRect.y;
+                        cardX2 = screenRect.x + screenRect.dx;
+                        cardY2 = screenRect.y + screenRect.dy;
+                    }
                 }
             }
             AppendArgInt(req->results, 1); // ok

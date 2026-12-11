@@ -1085,12 +1085,27 @@ static void FlashcardPrewarmEnqueue(MainWindow* win, int fromIdx) {
         for (int k = 0; k < nExtra; k++) {
             job.extraPages.Append(card.extraPages[k].pageNo);
         }
-        // Background scroll target (R1/R2): when the card lives in another tab,
-        // mark the job for bg scroll and capture the scroll position at queue
-        // time (UI thread, safe to read dm). The first other-tab card in the d2
-        // window becomes the pending target; the UI thread applies it later
-        // via FlashcardApplyPendingBgScroll (never mutate dm from the worker).
-        if (!sameTab) {
+        // Background scroll target (R1/R2): scroll the immediate next card's tab
+        // to its page (only when the next card lives in another tab). Targeting
+        // order[fromIdx+1] specifically — rather than "first other-tab card in
+        // iteration order" — makes the target deterministic regardless of
+        // win->Tabs() order. The UI thread applies it later via
+        // FlashcardApplyPendingBgScroll (never mutate dm from the worker).
+        if (fromIdx + 1 < len(order)) {
+            FlashcardQueueEntry& next = order[fromIdx + 1];
+            if (next.tab && next.tab != win->CurrentTab() && !win->flashcard.bgScrollTab) {
+                Flashcard& nextCard = next.tab->flashcard.cards[next.cardIdx];
+                DisplayModel* nextDm = next.tab->AsFixed();
+                job.wantBgScroll = true;
+                job.scrollYAtQueue = nextDm->yOffset();
+                win->flashcard.bgScrollTab = next.tab;
+                win->flashcard.bgScrollEpoch = gFcWarmEpoch;
+                win->flashcard.bgScrollPageNo = nextCard.pageNo;
+                win->flashcard.bgScrollAnchor = nextCard.bounds;
+                win->flashcard.bgScrollYAtQueue = nextDm->yOffset();
+                win->flashcard.bgScrollApplied = false;
+            }
+        } else if (!sameTab) {
             job.wantBgScroll = true;
             job.scrollYAtQueue = dm->yOffset();
             if (!win->flashcard.bgScrollTab) { // first other-tab card wins
@@ -1297,16 +1312,24 @@ static void FlashcardNavigateToEntryInner(MainWindow* win, const FlashcardQueueE
     // CvtToScreen returns VIEWPORT-RELATIVE coords (it adds pageOnScreen,
     // which moves with the scroll). Same idiom as ScrollScreenToRect: compute
     // the delta from the current view and scroll by it (ScrollYBy clamps).
-    Rect screenRect = dm->CvtToScreen(vPage, vr);
-    if (!centerVertically) {
-        return;
-    }
-    int dy = screenRect.y + screenRect.dy / 2 - dm->viewPort.dy / 2;
-    logf("[fc] NavigateToEntry - card %d '%s' vPage=%d screen=(%d,%d %dx%d) vpdy=%d dy=%d\n", e.cardIdx,
-         FlashcardTabLogName(e.tab), vPage, screenRect.x, screenRect.y, screenRect.dx, screenRect.dy, dm->viewPort.dy,
-         dy);
-    if (dy != 0) {
-        dm->ScrollYBy(dy, false);
+    // Switch to the card's virtual page first (GoToPage doesn't pollute nav
+    // history with addNavPoint=false), then CvtToScreen only when the page is
+    // laid out (pageInfo->zoomReal > 0): a non-displayed page has zoomReal == 0
+    // and CvtToScreen would hit the getZoomSafe ReportIf in DEBUG builds.
+    dm->GoToPage(vPage, false);
+    PageInfo* cpi = dm->GetPageInfo(vPage);
+    if (cpi && cpi->zoomReal > 0) {
+        Rect screenRect = dm->CvtToScreen(vPage, vr);
+        if (!centerVertically) {
+            return;
+        }
+        int dy = screenRect.y + screenRect.dy / 2 - dm->viewPort.dy / 2;
+        logf("[fc] NavigateToEntry - card %d '%s' vPage=%d screen=(%d,%d %dx%d) vpdy=%d dy=%d\n", e.cardIdx,
+             FlashcardTabLogName(e.tab), vPage, screenRect.x, screenRect.y, screenRect.dx, screenRect.dy, dm->viewPort.dy,
+             dy);
+        if (dy != 0) {
+            dm->ScrollYBy(dy, false);
+        }
     }
 }
 

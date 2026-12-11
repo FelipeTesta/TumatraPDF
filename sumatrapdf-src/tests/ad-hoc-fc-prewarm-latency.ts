@@ -94,41 +94,45 @@ function argStr(name: string, dflt: string): string {
   return process.argv[i + 1];
 }
 
-// ---- many-page PDF fixture: reuse tests/tmp/save-timing.pdf if present
-// (annotation-capable, 384 pages, matches the probe baseline), otherwise
-// generate a blank-page many-page PDF ----
+// ---- many-page PDF fixture: ALWAYS generate our own at our own tmp path ----
+// Never trust a leftover file in tests/tmp/ (a stale save-timing.pdf there once
+// made TestCreateFlashcard fail with "failed to create annotation") and never
+// fall back to a 1-page fixture: the probe needs many pages to spread cards.
 function fixturePdf(): string {
-  const fixed = path.join("tests", "tmp", "save-timing.pdf");
-  if (fs.existsSync(fixed)) return path.resolve(fixed);
-  const zlibPdf = path.join("ext", "a-zlib", "zlib.3.pdf");
-  if (fs.existsSync(zlibPdf)) return path.resolve(zlibPdf);
-  const generated = tmpPath(`fc-prewarm-${PDFPAGES}p-${process.pid}.pdf`);
+  const generated = tmpPath(`fc-prewarm-latency-${PDFPAGES}p-${process.pid}-${Date.now().toString(36)}.pdf`);
   fs.writeFileSync(generated, makeManyPagePdf(PDFPAGES));
+  if (!fs.existsSync(generated) || fs.statSync(generated).size < 1000) {
+    throw new Error(`failed to generate multi-page fixture ${generated}`);
+  }
   return generated;
 }
 
 // ---- generate a many-page PDF fixture (blank pages with content streams,
-// mupdf-loadable) ----
-function makeManyPagePdf(pageCount: number): Buffer {
+// mupdf-loadable) — exported so other fc prewarm probes can generate their own
+// fixtures instead of trusting shared files ----
+export function makeManyPagePdf(pageCount: number): Buffer {
   const enc = (s: string) => Buffer.from(s, "latin1");
   const objs: string[] = [];
-  objs.push(`<< /Type /Catalog /Pages 2 0 R >>`);
+  objs.push(`<< /Type /Catalog /Pages 2 0 R >>`); // object 1
   const kids: number[] = [];
-  // object layout: 1=catalog, 2=pages, then per page: content stream, page dict
-  let objNo = 3;
+  // object layout: 1=catalog, 2=pages, 3=font, then per page: page dict, content stream
+  let objNo = 4;
   for (let i = 0; i < pageCount; i++) {
-    kids.push(objNo + 1); // page dict obj number
-    const contentObj = objNo;
-    const pageObj = objNo + 1;
-    objs.push(`<< /Length 5 >> stream\nBT ET\nendstream`); // content stream (contentObj)
+    kids.push(objNo); // page dict obj number
+    const contentObj = objNo + 1;
     objs.push(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${contentObj} 0 R /Annots [] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>`,
-    ); // page dict (pageObj)
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentObj} 0 R >>`,
+    ); // page dict
+    const text = `BT /F1 12 Tf 50 700 Td (Page ${i + 1}) Tj ET`;
+    objs.push(`<< /Length ${text.length} >> stream\n${text}\nendstream`); // content stream
     objNo += 2;
   }
-  objs.splice(1, 0, `<< /Type /Pages /Kids [${kids.join(" ")}] /Count ${pageCount} >>`); // object 2
+  objs.splice(1, 0, `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(" ")}] /Count ${pageCount} >>`); // object 2
+  objs.splice(2, 0, `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>`); // object 3
 
-  const parts: Buffer[] = [enc("%PDF-1.7\n")];
+  // binary comment line after the header: without it mupdf rejects the page
+  // tree ("non-page object in page tree") and later fails to create annotations
+  const parts: Buffer[] = [enc("%PDF-1.7\n%\xE2\xE3\xCF\xD3\n")];
   const offsets: number[] = [];
   let pos = parts[0]!.length;
   for (let i = 0; i < objs.length; i++) {
@@ -141,6 +145,7 @@ function makeManyPagePdf(pageCount: number): Buffer {
   for (const off of offsets) {
     xref += `${String(off).padStart(10, "0")} 00000 n \n`;
   }
+  parts.push(enc(xref)); // the xref table itself — was built but never written (startxref pointed at "trailer")
   parts.push(enc(`trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${pos}\n%%EOF\n`));
   return Buffer.concat(parts);
 }
