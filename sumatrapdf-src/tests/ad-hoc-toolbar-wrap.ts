@@ -147,6 +147,8 @@ export async function testit(): Promise<void> {
   const pdf = join(ROOT, "ext", "a-zlib", "zlib.3.pdf");
   const failures: string[] = [];
   const reportLines: string[] = [];
+  // widths where the standalone Flashcard and Arch Tools share a row (check (f))
+  const standaloneSameRow: number[] = [];
 
   const res = await withControlledSumatra(EXE, async (client) => {
     for (const w of WIDTHS) {
@@ -215,24 +217,33 @@ export async function testit(): Promise<void> {
         // Contrast and Invert sharing a row is OK only if Contrast is NOT split from its −/+.
         // The real check is (b) above; this is just informational.
       }
-      // (e) Trim + Trim Config stay together (the only pair the user wants glued).
+      // (e) Trim + Trim Config stay together (the only pair the user wants glued):
+      //     ADJACENT in button order (Trim Config sits right of Trim) AND on the
+      //     SAME row at every probed width (groupId 3 keeps them wrapping together).
       const trim = byCmd.get(cmdId("CmdMarginTrimToggle"));
       const trimConfig = byCmd.get(cmdId("CmdTrimConfig"));
-      if (trim && trimConfig && rowOf.get(trim.idx) !== rowOf.get(trimConfig.idx)) {
-        failures.push(`width=${w}: Trim SPLIT from Trim Config across rows ${JSON.stringify([rowOf.get(trim.idx), rowOf.get(trimConfig.idx)])}`);
+      if (trim && trimConfig) {
+        if (trimConfig.idx !== trim.idx + 1) {
+          failures.push(`width=${w}: Trim Config NOT adjacent right of Trim (idx ${trim.idx} vs ${trimConfig.idx})`);
+        }
+        if (rowOf.get(trim.idx) !== rowOf.get(trimConfig.idx)) {
+          failures.push(`width=${w}: Trim SPLIT from Trim Config across rows ${JSON.stringify([rowOf.get(trim.idx), rowOf.get(trimConfig.idx)])}`);
+        }
       }
-      // (f) standalone buttons are INDEPENDENT: at width 500 the pack must break
-      //     BETWEEN standalone buttons (they are NOT one block). On OLD code all
-      //     standalones collapse into row3 (Flashcard+Arch Tools+Edit together);
-      //     on FIXED code the break between Flashcard and Arch Tools puts them on
-      //     different rows.
-      if (w === 500) {
+      // (f) standalone buttons are INDEPENDENT: they are NOT one block, so the
+      //     pack must break BETWEEN them at some probed width. (Width-agnostic:
+      //     on OLD code all standalones collapse onto one row at EVERY width;
+      //     on FIXED code the break lands between Flashcard and Arch Tools.
+      //     The exact width where it lands depends on the other buttons' widths —
+      //     e.g. the Trim Config gear icon narrows its button — so we require the
+      //     break at AT LEAST ONE width, not at a hard-coded one.)
+      {
         const flashcard = byCmd.get(cmdId("CmdFlashcardToggle"));
         const archTools = byCmd.get(cmdId("CmdArchToolsToggle"));
         const fr = flashcard ? rowOf.get(flashcard.idx) : undefined;
         const ar = archTools ? rowOf.get(archTools.idx) : undefined;
         if (fr !== undefined && ar !== undefined && fr === ar) {
-          failures.push(`width=500: standalone Flashcard and Arch Tools on the SAME row ${fr} — they must be independent`);
+          standaloneSameRow.push(w);
         }
       }
     }
@@ -241,6 +252,11 @@ export async function testit(): Promise<void> {
 
   // print the before/after table
   console.log(reportLines.join("\n"));
+
+  // (f) fails only when Flashcard and Arch Tools share a row at EVERY probed width
+  if (standaloneSameRow.length === WIDTHS.length) {
+    failures.push(`standalone Flashcard and Arch Tools on the SAME row at ALL widths ${JSON.stringify(standaloneSameRow)} — they must be independent`);
+  }
 
   if (failures.length > 0) {
     throw new Error("Contrast wrap defect present:\n" + failures.join("\n"));

@@ -115,8 +115,8 @@ static ToolbarButtonInfo gToolbarButtons[] = {
     {TbIcon::Text, CmdInvertColors, _TRN("Invert")}, // standalone group (groupId 0)
     {TbIcon::Text, CmdViewportCropToggle, _TRN("Scan Mode")},
     {TbIcon::Text, CmdViewportCropV2Toggle, _TRN("Two Columns")},
-    {TbIcon::Text, CmdMarginTrimToggle, _TRN("Trim"), {}, 3},  // Trim + Trim Config stay together (groupId 3)
-    {TbIcon::Text, CmdTrimConfig, _TRN("Trim Config"), {}, 3}, // Trim + Trim Config stay together (groupId 3)
+    {TbIcon::Text, CmdMarginTrimToggle, _TRN("Trim"), {}, 3},      // Trim + Trim Config stay together (groupId 3)
+    {TbIcon::Settings, CmdTrimConfig, _TRN("Trim Config"), {}, 3}, // Trim + Trim Config stay together (groupId 3)
     {TbIcon::Text, CmdPageHoldToggle, _TRN("Hold")},
     {TbIcon::None, 0, nullptr}, // separator
     {TbIcon::Text, CmdFlashcardToggle, _TRN("Flashcard")},
