@@ -327,7 +327,7 @@ static bool LzsaCompress(const char* uncompressed, size_t uncompressedSize, char
     return true;
 }
 
-bool WriteSimpleArchive(Str archivePath, Vec<Str>& names, Vec<Vec<u8>>& payloads) {
+bool WriteSimpleArchive(Str archivePath, Vec<Str>& names, Vec<Vec<u8>>& payloads, const FILETIME* entryTimes) {
     if (len(names) != len(payloads) || len(names) > MAX_LZMA_ARCHIVE_FILES) {
         return false;
     }
@@ -350,9 +350,13 @@ bool WriteSimpleArchive(Str archivePath, Vec<Str>& names, Vec<Vec<u8>>& payloads
         size_t nameLen = (size_t)name.len;
         u32 headerSize = 25 + (u32)nameLen; // 4+4+4+4+8+name
 
-        // FILETIME: current time
+        // FILETIME: caller-preserved per-entry time when available, else now
         FILETIME ft;
-        GetSystemTimeAsFileTime(&ft);
+        if (entryTimes) {
+            ft = entryTimes[i];
+        } else {
+            GetSystemTimeAsFileTime(&ft);
+        }
 
         size_t compressedSize = payload.len + 1;
         char* compressed = (char*)malloc(compressedSize);

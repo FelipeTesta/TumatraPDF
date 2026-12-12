@@ -73,7 +73,8 @@ static void LoosePathsTemp(Str name, Vec<TempStr>& out) {
     TempStr root = ProfileDataGetDataRootTemp();
     if (str::StartsWith(name, StrL("stats/"))) {
         out.Append(path::JoinTemp(root, name));
-        if (str::Eq(name, StrL("stats/reading-stats.txt")) || str::Eq(name, StrL("stats/flashcard-stats.txt")) || str::Eq(name, StrL("stats/study-sessions.txt"))) {
+        if (str::Eq(name, StrL("stats/reading-stats.txt")) || str::Eq(name, StrL("stats/flashcard-stats.txt")) ||
+            str::Eq(name, StrL("stats/study-sessions.txt"))) {
             TempStr settingsPath = GetSettingsPathTemp();
             TempStr sideDir = path::GetDirTemp(Str(settingsPath));
             Str base(name.s + 6, len(name) - 6); // skip "stats/"
@@ -103,26 +104,67 @@ static bool ReadFromLoose(Str name, Vec<u8>& out) {
     return false;
 }
 
+bool SidecarEntryModifiedTime(const char* name, FILETIME* out) {
+    if (out) {
+        out->dwLowDateTime = 0;
+        out->dwHighDateTime = 0;
+    }
+    TempStr containerPath = SidecarContainerPathTemp();
+    Str container = file::ReadFile(Str(containerPath));
+    if (!container.s) {
+        return false;
+    }
+    lzma::SimpleArchive archive;
+    if (!lzma::ParseSimpleArchive((const u8*)container.s, container.len, &archive)) {
+        return false;
+    }
+    int idx = lzma::GetIdxFromName(&archive, Str(name));
+    if (idx < 0) {
+        return false;
+    }
+    if (out) {
+        *out = archive.files[idx].ftModified;
+    }
+    return true;
+}
+
+bool SidecarProfileEntryWins() {
+    TempStr containerPath = SidecarContainerPathTemp();
+    if (!file::Exists(Str(containerPath))) {
+        return false; // no container -> loose
+    }
+    TempStr loosePath = ProfileDataPathTemp();
+    if (!file::Exists(Str(loosePath))) {
+        return true; // only container exists
+    }
+    FILETIME entryMtime{};
+    if (!SidecarEntryModifiedTime("profile/tumatraPDF-data_1.json", &entryMtime)) {
+        return false; // entry absent/unknown -> loose wins
+    }
+    FILETIME looseMtime = file::GetModificationTime(Str(loosePath));
+    // container entry wins only when it is at least as new as the loose file
+    return FileTimeDiffInSecs(entryMtime, looseMtime) >= 0;
+}
+
 bool SidecarRead(const char* name, Vec<u8>& out) {
     EnsureMigrated();
     Str nm(name);
     TempStr containerPath = SidecarContainerPathTemp();
 
     // P3 staleness check: when reading the profile entry, if the loose profile
-    // is newer than the container file (e.g. a previous container write failed
-    // on a synced Drive folder), prefer the loose file and re-import it into
-    // the container so the container catches up.
+    // is newer than the container's PROFILE ENTRY (per-entry FILETIME from the
+    // LzSA header — NOT the container FILE mtime, which ANY entry write bumps),
+    // prefer the loose file and re-import it into the container so the
+    // container catches up.
     if (str::Eq(nm, StrL("profile/tumatraPDF-data_1.json"))) {
-        TempStr loosePath = ProfileDataPathTemp();
-        if (file::Exists(Str(containerPath)) && file::Exists(Str(loosePath))) {
-            FILETIME looseMtime = file::GetModificationTime(Str(loosePath));
-            FILETIME containerMtime = file::GetModificationTime(Str(containerPath));
-            if (FileTimeDiffInSecs(containerMtime, looseMtime) < 0) {
-                // Loose is newer: read loose bytes, re-import into container
+        if (!SidecarProfileEntryWins()) {
+            TempStr loosePath = ProfileDataPathTemp();
+            if (file::Exists(Str(loosePath))) {
                 Str looseJson = file::ReadFile(Str(loosePath));
                 if (looseJson.s) {
                     out.Append(reinterpret_cast<const u8*>(looseJson.s), looseJson.len);
-                    sidecar::SidecarWrite("profile/tumatraPDF-data_1.json", reinterpret_cast<const u8*>(looseJson.s), looseJson.len);
+                    sidecar::SidecarWrite("profile/tumatraPDF-data_1.json", reinterpret_cast<const u8*>(looseJson.s),
+                                          looseJson.len);
                     return true;
                 }
             }
@@ -177,6 +219,7 @@ bool SidecarWrite(const char* name, const u8* data, size_t len) {
     // load existing container
     Vec<Str> names;
     Vec<Vec<u8>> payloads;
+    Vec<FILETIME> entryTimes; // per-entry ftModified, preserved across rewrites
     Str container = file::ReadFile(Str(containerPath));
     if (container.s) {
         lzma::SimpleArchive archive;
@@ -185,6 +228,7 @@ bool SidecarWrite(const char* name, const u8* data, size_t len) {
                 lzma::FileInfo& fi = archive.files[i];
                 // copy the name out (container Str is local, will be destroyed)
                 names.Append(str::Dup(Str(fi.name.s, (int)fi.name.len)).s);
+                entryTimes.Append(fi.ftModified);
                 u8* payload = lzma::GetFileDataByIdx(&archive, i, nullptr);
                 Vec<u8> pl;
                 if (payload) {
@@ -218,6 +262,15 @@ bool SidecarWrite(const char* name, const u8* data, size_t len) {
         names.Append(nm);
         payloads.Append(payload);
     }
+    // the changed/new entry gets a fresh mtime; all others keep theirs
+    FILETIME now{};
+    GetSystemTimeAsFileTime(&now);
+    if (idx >= 0) {
+        entryTimes[idx] = now;
+    } else {
+        entryTimes.Append(now);
+    }
+    const FILETIME* timesPtr = (entryTimes.len == names.len) ? entryTimes.els : nullptr;
 
     // write atomically: temp file in same dir + MoveFileExW replace
     TempStr containerDir = path::GetDirTemp(containerPath);
@@ -231,7 +284,7 @@ bool SidecarWrite(const char* name, const u8* data, size_t len) {
         return false;
     }
     TempStr tempPath = ToUtf8Temp(tempPathW);
-    if (!lzma::WriteSimpleArchive(Str(tempPath), names, payloads)) {
+    if (!lzma::WriteSimpleArchive(Str(tempPath), names, payloads, timesPtr)) {
         file::Delete(Str(tempPath));
         return false;
     }

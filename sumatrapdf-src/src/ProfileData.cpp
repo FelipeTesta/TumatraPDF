@@ -1932,26 +1932,16 @@ static void ProfileDataEnsureLoaded() {
     sidecar::SidecarMigrateLegacy();
     logf("[profile] loading %s\n", Str(path));
     // P3: read profile from the container first, fall back to the loose file.
-    // If the loose profile is newer than the container file (e.g. a previous
-    // container write failed on a synced Drive folder), prefer the loose file
-    // and re-import it into the container so the container catches up.
+    // The container wins only when its PROFILE ENTRY (per-entry FILETIME from
+    // the LzSA header) is at least as new as the loose profile — NOT the
+    // container FILE mtime: any entry write (e.g. reading-stats accrual) bumps
+    // the file mtime, which made a stale reduced entry win over a newer full
+    // loose profile on the live data root and the full profile was ignored.
     Vec<u8> profileBytes;
     Str json;
     TempStr containerPath = sidecar::SidecarContainerPathTemp();
     TempStr loosePath = Str(path);
-    bool readFromContainer = false;
-    if (file::Exists(Str(containerPath))) {
-        if (file::Exists(Str(loosePath))) {
-            // Both exist: newer wins. Container wins ties.
-            FILETIME looseMtime = file::GetModificationTime(Str(loosePath));
-            FILETIME containerMtime = file::GetModificationTime(Str(containerPath));
-            if (FileTimeDiffInSecs(containerMtime, looseMtime) >= 0) {
-                readFromContainer = true; // container is at least as new
-            }
-        } else {
-            readFromContainer = true; // only container exists
-        }
-    }
+    bool readFromContainer = sidecar::SidecarProfileEntryWins();
     if (readFromContainer) {
         if (sidecar::SidecarRead("profile/tumatraPDF-data_1.json", profileBytes) && profileBytes.els) {
             json = Str(reinterpret_cast<const char*>(profileBytes.els), (int)profileBytes.len);

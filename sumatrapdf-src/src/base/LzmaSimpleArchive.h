@@ -29,6 +29,8 @@ bool ExtractFiles(Str archivePath, Str dstDir, Str* files, Arena* a);
 
 // write an LzSA archive holding the given name->payload entries; payloads are
 // compressed per entry with LZMA (stored raw when compression does not help).
-bool WriteSimpleArchive(Str archivePath, Vec<Str>& names, Vec<Vec<u8>>& payloads);
+// entryTimes (optional, one per entry) lets the caller preserve each entry's
+// original ftModified across rewrites; null => every entry stamped with now.
+bool WriteSimpleArchive(Str archivePath, Vec<Str>& names, Vec<Vec<u8>>& payloads, const FILETIME* entryTimes = nullptr);
 
 } // namespace lzma

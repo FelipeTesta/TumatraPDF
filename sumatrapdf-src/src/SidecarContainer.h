@@ -17,6 +17,17 @@ bool SidecarWrite(const char* name, const u8* data, size_t len);
 bool SidecarExists(const char* name);
 int SidecarMigrateLegacy();
 
+// Per-ENTRY modification time from the LzSA container header (the honest
+// "when was this entry written"). Returns false (out zeroed) when the
+// container or the entry is absent/unparseable.
+bool SidecarEntryModifiedTime(const char* name, FILETIME* out);
+// ONE decision helper for "which copy of the profile is authoritative":
+// true = the container's profile/tumatraPDF-data_1.json entry, false = the
+// loose profile file. Uses the ENTRY mtime, NOT the container FILE mtime
+// (any entry write bumps the file mtime, which made stale entries win).
+// Container wins ties; absent entry => loose wins.
+bool SidecarProfileEntryWins();
+
 } // namespace sidecar
 
 #endif

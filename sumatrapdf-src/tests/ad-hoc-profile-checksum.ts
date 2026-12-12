@@ -13,7 +13,7 @@
 //   7. Kill, cleanup
 
 import { join } from "node:path";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync, rmSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpPath, runStandalone } from "./util.ts";
 import { launchSumatra, waitForFrame } from "./win-automation.ts";
@@ -200,6 +200,8 @@ async function launchAndWriteProfile(ad: string, root: string, pdf: string): Pro
 }
 
 async function testit(): Promise<void> {
+  // optional phase selector for fail-before demos: --only=v1|v2|v3 (default: all)
+  const ONLY = (process.argv.find((a) => a.startsWith("--only=")) ?? "").slice("--only=".length);
   // Step 0: kill stale instance
   try {
     const { spawnSync } = await import("node:child_process");
@@ -275,8 +277,8 @@ async function testit(): Promise<void> {
   // Phase V1: a profile written by the app's OWN save path must VERIFY on
   // the next load (fail-before: "checksum mismatch — primary corrupt").
   // =====================================================================
-  console.log("=== Phase V1: app-written profile verifies on next load ===");
-  {
+  if (!ONLY || ONLY === "v1") {
+    console.log("=== Phase V1: app-written profile verifies on next load ===");
     const root = tmpPath("ad-hoc-profchk-v1");
     appdataCheck(root);
     rmSync(root, { recursive: true, force: true });
@@ -333,8 +335,8 @@ async function testit(): Promise<void> {
   // content loads, the mismatch is logged, the rejected file is preserved
   // aside (.corrupt-<ts>.json) and NOT replaced by a stale backup slot.
   // =====================================================================
-  console.log("=== Phase V2: checksum mismatch is non-fatal, file preserved ===");
-  {
+  if (!ONLY || ONLY === "v2") {
+    console.log("=== Phase V2: checksum mismatch is non-fatal, file preserved ===");
     const root = tmpPath("ad-hoc-profchk-v2");
     appdataCheck(root);
     rmSync(root, { recursive: true, force: true });
@@ -390,6 +392,99 @@ async function testit(): Promise<void> {
       throw new Error("V2 FAIL: primary profile lost its content (overwritten by fallback)");
     }
     console.log("V2 passed (mismatch non-fatal, content kept, file preserved, no backup fallback)");
+  }
+
+  // =====================================================================
+  // Phase V3: container-vs-loose freshness must use the container ENTRY
+  // mtime (per-entry FILETIME in the LzSA header), NOT the container FILE
+  // mtime. Live repro: the container FILE is newer (another entry was
+  // written after the profile entry) but the profile ENTRY is older than
+  // the loose profile -> the loose (newer) must win and be re-imported.
+  // Fail-before (old rule = file mtime): the stale entry wins.
+  // =====================================================================
+  if (!ONLY || ONLY === "v3") {
+    console.log("=== Phase V3: stale container profile entry vs newer loose profile ===");
+    const root = tmpPath("ad-hoc-profchk-v3");
+    appdataCheck(root);
+    rmSync(root, { recursive: true, force: true });
+    const ad = join(root, "appdata");
+    appdataCheck(ad);
+    mkdirSync(ad, { recursive: true });
+    const profPath = join(ad, "tumatraPDF-data_1.json");
+    const containerPath = join(ad, "tumatraPDF-sidecar.tmt");
+
+    // Launch 1: app writes loose profile + container entry (via import save).
+    await launchAndWriteProfile(ad, root, PDF);
+
+    // Launch 2: overwrite the profile ENTRY with stale content (entry mtime
+    // T2), then write another entry (stats) after a pause so the container
+    // FILE mtime T3 >= T2 + 3s.
+    {
+      const { client, proc } = await launchControlled(ad, PDF);
+      try {
+        const staleProfile =
+          '{"version":1,"lastWriteTs":1000,"machine":"stale","books":{},"readingStats":{},"fcStats":{},"perDoc":{}}';
+        const rt = await client.request(ControlCommand.TestSidecarContainer, [
+          "roundtrip",
+          "profile/tumatraPDF-data_1.json",
+          staleProfile,
+        ]);
+        if (String(rt[1]) !== "OK") throw new Error(`V3: roundtrip stale profile entry failed: ${JSON.stringify(rt)}`);
+        await sleep(3000); // ensure the next write lands in a later second
+        const rt2 = await client.request(ControlCommand.TestSidecarContainer, [
+          "roundtrip",
+          "stats/reading-stats.txt",
+          "20261212 5\n",
+        ]);
+        if (String(rt2[1]) !== "OK") throw new Error(`V3: roundtrip stats entry failed: ${JSON.stringify(rt2)}`);
+      } finally {
+        await quitBounded(client, proc);
+      }
+    }
+
+    // Loose profile with NEWER different content; its mtime sits BETWEEN the
+    // entry write (T2) and the container file write (T3): newer than the
+    // entry, older than the container FILE (so the old file-mtime rule
+    // wrongly picks the container).
+    const newProfile = seedProfileJson().replace('"lastWriteTs":1796900000', '"lastWriteTs":1999999999');
+    writeFileSync(profPath, newProfile);
+    const containerFileMtime = statSync(containerPath).mtimeMs;
+    const looseMtime = new Date(containerFileMtime - 1500); // > T2 (T3-3s), < T3
+    utimesSync(profPath, looseMtime, looseMtime);
+    console.log(`V3: seeded; container file mtime=${containerFileMtime}, loose mtime=${looseMtime.getTime()}`);
+
+    // Launch 3: the app must read the LOOSE profile and re-import it into the
+    // container (the entry must end up holding the loose content).
+    {
+      const { client, proc } = await launchControlled(ad, PDF);
+      try {
+        await client.request(ControlCommand.TestProfileStatus, []); // force the lazy profile load
+        await sleep(1000);
+        const entry = await scRead(client, "profile/tumatraPDF-data_1.json");
+        if (entry !== newProfile) {
+          throw new Error(
+            "V3 FAIL: stale container entry won over the newer loose profile (entry mtime not used). entry=" +
+              entry.slice(0, 120),
+          );
+        }
+        console.log("V3: container profile entry re-imported from the newer loose file");
+      } finally {
+        await quitBounded(client, proc);
+      }
+    }
+    // Launch 4: reload — the container entry must still hold the loose content.
+    {
+      const { client, proc } = await launchControlled(ad, PDF);
+      try {
+        const entry = await scRead(client, "profile/tumatraPDF-data_1.json");
+        if (entry !== newProfile) {
+          throw new Error("V3 FAIL: after reload the container entry != loose content");
+        }
+        console.log("V3 passed (per-entry mtime rule: loose wins, container catches up)");
+      } finally {
+        await quitBounded(client, proc);
+      }
+    }
   }
 
   console.log("ALL STEPS PASS");
