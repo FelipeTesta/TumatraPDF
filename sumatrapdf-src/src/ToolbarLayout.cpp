@@ -109,12 +109,11 @@ float DsFontSizeTitle() {
     return 11.0f;
 }
 
-// Slot specifications - declarative definition of all toolbar child windows
-// NOTE: the timer trio no longer has a slot button — it lives INSIDE the
-// widened Autoscroll button (Toolbar.cpp EnforceToolbarTextButtonWidths +
-// PositionToolbarChildWindows below). The old TimerInfoId slot wrapped apart
-// from its group on narrow windows: the trio lost its room and hid, and the
-// slot's rect landed over row 1 as a dead zone (user 2026-10-16).
+// Slot specifications - declarative definition of all toolbar child windows.
+// The timer trio (checkbox | "Timer:" | minutes edit) has its OWN TimerInfoId
+// slot right after the Autoscroll trio (user 2026-12-12: "slot próprio na
+// toolbar"): the slot reserves the width via TbSetButtonDx and wraps WITH the
+// autoscroll group, so the controls always have room and follow row wraps.
 const ToolbarSlotSpec gToolbarSlots[] = {
     {PageInfoId,
      "page",
@@ -125,6 +124,17 @@ const ToolbarSlotSpec gToolbarSlots[] = {
          {0, "Static", WS_CHILD | WS_VISIBLE, " / 999", 0, true, 6},                                   // pageTotal
      },
      4,
+     4,
+     18},
+    {TimerInfoId,
+     "timer",
+     {
+         {CmdAutoScrollTimerToggle, "Button", BS_CHECKBOX | WS_CHILD | WS_VISIBLE, "", 0, false, 18}, // timerCheck
+         {0, "Static", WS_CHILD | WS_VISIBLE, "Timer:", 0, false, 40},                                // timerLabel
+         {CmdAutoScrollTimerEdit, "Edit", ES_NUMBER | ES_AUTOHSCROLL | ES_CENTER | WS_CHILD | WS_VISIBLE, "8888", 0,
+          true, 36}, // timerEdit
+     },
+     3,
      4,
      18},
 };
@@ -206,19 +216,17 @@ void PositionToolbarChildWindows(MainWindow* win) {
         return;
     }
 
-    // Timer trio (checkbox | "Timer:" | minutes edit). It lives INSIDE the
-    // Autoscroll button's rect: EnforceToolbarTextButtonWidths widens that
-    // button by exactly the trio's width, so the group is a single wrap unit
-    // and can never be split by a row wrap. (The old scheme reserved a
-    // dedicated slot button left of Autoscroll — on narrow windows comctl's
-    // balanced wrap moved that slot to another row, the trio lost its room
-    // and hid, and the slot's rect landed over row 1 as a dead zone.)
+    // Timer trio (checkbox | "Timer:" | minutes edit) in its DEDICATED
+    // TimerInfoId slot (user 2026-12-12: decouple the timer from the Autoscroll
+    // button). The slot's width is reserved by UpdateToolbarSlotWidths, and it
+    // wraps WITH the autoscroll group (groupId 1), so the controls follow the
+    // slot on every row wrap — never over the Autoscroll button.
     HWND hwndCheck = win->autoScroll.hwndTimerCheck;
     HWND hwndLabel = win->autoScroll.hwndTimerLabel;
     HWND hwndEdit = win->autoScroll.hwndTimerEdit;
     if (!hwndCheck || !hwndLabel || !hwndEdit) return;
 
-    Rect anchor = TbGetRectForCmd(hwndToolbar, CmdAutoScrollToggle);
+    Rect anchor = TbGetRectForCmd(hwndToolbar, TimerInfoId);
     int gap = DpiScale(win->hwndFrame, gToolbarTokens.ctrlGapX);
     int ctrlH = DpiScale(win->hwndFrame, gToolbarTokens.ctrlH);
 
@@ -228,16 +236,24 @@ void PositionToolbarChildWindows(MainWindow* win) {
     Size labelSz = HwndMeasureText(hwndLabel, "Timer:");
     int trioDx = gap + ctrlH + gap + labelSz.dx + gap + editW;
 
-    // no anchor (button hidden / not created yet) or a button narrower than
-    // the trio (should not happen — Enforce widens it) -> hide; lay the trio
-    // left-to-right from the button's left edge otherwise. The anchor must be
-    // looked up BY COMMAND: TB_GETRECT takes an index, and passing the command
-    // id (CmdAutoScrollToggle = 480 on a ~35 button bar) used to return a rect
-    // from no button at all, which is why the trio sat outside the button and
-    // bled into the row above (user 2026-10-21).
+    // no anchor (slot hidden / not created yet) or a slot narrower than the
+    // trio -> hide; lay the trio left-to-right from the slot's left edge
+    // otherwise. The anchor must be looked up BY COMMAND: TB_GETRECT takes an
+    // index, and passing the command id used to return a rect from no button
+    // at all, which is why the trio once sat outside its place and bled into
+    // the row above (user 2026-10-21).
     int margin = DpiScale(win->hwndFrame, 4);
+    // The slot must be wide enough for the trio: reserve the width here if the
+    // slot-width pass hasn't sized it yet (TbSetButtonDx on the placeholder).
+    if (!anchor.IsEmpty() && anchor.dx < trioDx + 2 * margin) {
+        // extra ctrlH of slack: comctl re-derives the placeholder width on its
+        // own layout passes and can shave the reservation, which would push the
+        // minutes edit past the slot's right edge
+        TbSetButtonDx(hwndToolbar, TimerInfoId, trioDx + 2 * margin + ctrlH);
+        anchor = TbGetRectForCmd(hwndToolbar, TimerInfoId);
+    }
     // trioDx already counts the leading gap, so this also guarantees the edit
-    // control ends at least `margin` inside the button's right edge
+    // control ends at least `margin` inside the slot's right edge
     bool show = !anchor.IsEmpty() && anchor.dx >= trioDx + margin;
     if (show) {
         int y = anchor.y + (anchor.dy - ctrlH) / 2;

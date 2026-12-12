@@ -63,6 +63,10 @@ void ToolbarSubclassSecondaryRebar(MainWindow* win, HWND hwndRebar);
 constexpr int kAutorollerMenuAutoscroll = 50100;
 constexpr int kAutorollerMenuAutoroller = 50101;
 
+// Swap the Autoscroll toolbar button's visible text with the active mode
+// ("Autoscroll" vs "Autoroller"). Sets the EXACT translated text (no padding).
+void SetAutoScrollButtonLabelForMode(MainWindow* win);
+
 // Paint subclass for secondary toolbar windows (Arch/Edit): runs after comctl
 // paints, wipes white button faces and re-draws text with theme colors.
 // Installed on the toolbar HWND directly, bypassing dmlib interception.

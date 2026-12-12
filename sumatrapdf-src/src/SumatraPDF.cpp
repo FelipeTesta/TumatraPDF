@@ -4891,10 +4891,11 @@ static SaveChoice ShouldSaveAnnotationsDialog(HWND hwndParent, Str filePath) {
                 testChoice = SaveChoice::Cancel;
             } // else default: Discard
         }
-        logf("[save] prompt auto-answered: %s (for-testing)\n",
-             testChoice == SaveChoice::Discard ? StrL("discard") :
-             testChoice == SaveChoice::SaveExisting ? StrL("saveExisting") :
-             testChoice == SaveChoice::SaveNew ? StrL("saveNew") : StrL("cancel"));
+        logf("[save] prompt auto-answered: %s (for-testing)\n", testChoice == SaveChoice::Discard ? StrL("discard")
+                                                                : testChoice == SaveChoice::SaveExisting
+                                                                    ? StrL("saveExisting")
+                                                                : testChoice == SaveChoice::SaveNew ? StrL("saveNew")
+                                                                                                    : StrL("cancel"));
         return testChoice;
     }
 
@@ -11144,39 +11145,20 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
             HandleCmdAutoScrollTimerEdit(win);
             break;
 
-        // Autoroller mode switch (from toolbar right-click dropdown)
+        // Autoroller mode switch (from toolbar right-click dropdown).
+        // The button's visible text follows the mode via the shared helper
+        // (exact translated text, no padding — the width pad is re-applied by
+        // EnforceToolbarTextButtonWidths on the next layout pass).
         case kAutorollerMenuAutoscroll:
             if (win->autoScroll.autorollerMode) {
                 win->autoScroll.autorollerMode = false;
-                // Update button label (translated)
-                TBBUTTONINFOW bi{};
-                bi.cbSize = sizeof(bi);
-                bi.dwMask = TBIF_TEXT | TBIF_BYINDEX;
-                TempWStr autoscrollW = ToWStrTemp(_TRN("Autoscroll"));
-                bi.pszText = autoscrollW.s;
-                bi.cchText = lstrlenW(autoscrollW.s);
-                int idx = (int)SendMessageW(win->hwndToolbar, TB_COMMANDTOINDEX, CmdAutoScrollToggle, 0);
-                if (idx >= 0) {
-                    SendMessageW(win->hwndToolbar, TB_SETBUTTONINFOW, idx, (LPARAM)&bi);
-                }
-                SetToolbarButtonCheckedState(win, CmdAutoScrollToggle, win->autoScroll.active);
+                SetAutoScrollButtonLabelForMode(win);
             }
             break;
         case kAutorollerMenuAutoroller:
             if (!win->autoScroll.autorollerMode) {
                 win->autoScroll.autorollerMode = true;
-                // Update button label (translated)
-                TBBUTTONINFOW bi{};
-                bi.cbSize = sizeof(bi);
-                bi.dwMask = TBIF_TEXT | TBIF_BYINDEX;
-                TempWStr autorollerW = ToWStrTemp(_TRN("Autoroller"));
-                bi.pszText = autorollerW.s;
-                bi.cchText = lstrlenW(autorollerW.s);
-                int idx = (int)SendMessageW(win->hwndToolbar, TB_COMMANDTOINDEX, CmdAutoScrollToggle, 0);
-                if (idx >= 0) {
-                    SendMessageW(win->hwndToolbar, TB_SETBUTTONINFOW, idx, (LPARAM)&bi);
-                }
-                SetToolbarButtonCheckedState(win, CmdAutoScrollToggle, win->autoScroll.active);
+                SetAutoScrollButtonLabelForMode(win);
             }
             break;
 

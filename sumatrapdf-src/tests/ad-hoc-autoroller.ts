@@ -17,6 +17,13 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const PDF = join(ROOT, "ext", "a-zlib", "zlib.3.pdf"); // multi-page PDF, continuous layout
 const OFFSET = 10; // gGlobalPrefs->autorollerContinuationOffset default (device px)
 
+interface Rect4 {
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+}
+
 interface AutorollerState {
   ok: number;
   mode: number;
@@ -29,10 +36,32 @@ interface AutorollerState {
   vpDy: number;
   contTop: number;
   contBottom: number;
+  slotRect: Rect4;
+  asRect: Rect4;
+  chkRect: Rect4;
+  edRect: Rect4;
+  label: string;
+}
+
+function rect4(res: unknown[], i: number): Rect4 {
+  return { x: Number(res[i]), y: Number(res[i + 1]), dx: Number(res[i + 2]), dy: Number(res[i + 3]) };
+}
+
+function intersects(a: Rect4, b: Rect4): boolean {
+  return a.x < b.x + b.dx && b.x < a.x + a.dx && a.y < b.y + b.dy && b.y < a.y + a.dy;
+}
+
+function contains(outer: Rect4, inner: Rect4): boolean {
+  return (
+    inner.x >= outer.x &&
+    inner.y >= outer.y &&
+    inner.x + inner.dx <= outer.x + outer.dx &&
+    inner.y + inner.dy <= outer.y + outer.dy
+  );
 }
 
 function parseState(res: unknown): AutorollerState | null {
-  if (!Array.isArray(res) || res.length < 11) return null;
+  if (!Array.isArray(res) || res.length < 28) return null;
   return {
     ok: Number(res[0]),
     mode: Number(res[1]),
@@ -45,6 +74,11 @@ function parseState(res: unknown): AutorollerState | null {
     vpDy: Number(res[8]),
     contTop: Number(res[9]),
     contBottom: Number(res[10]),
+    slotRect: rect4(res, 11),
+    asRect: rect4(res, 15),
+    chkRect: rect4(res, 19),
+    edRect: rect4(res, 23),
+    label: String(res[27] ?? ""),
   };
 }
 
@@ -84,6 +118,32 @@ export async function testit(): Promise<void> {
     );
     const vpDy = started.vpDy;
     expect(vpDy > 100, "viewport height implausible: " + vpDy);
+
+    // 1b. LABEL: the Autoscroll button's real text follows the mode (read via the hook, not a flag)
+    expect(started.label === "Autoroller", `button label after start: '${started.label}' != 'Autoroller'`);
+    const back = parseState(await app.cmd(ControlCommand.TestAutorollerState, [3]));
+    expect(!!back && back.mode === 0 && back.label === "Autoscroll", "switch-back label: " + JSON.stringify(back));
+    const restart = parseState(await app.cmd(ControlCommand.TestAutorollerState, [1]));
+    expect(
+      !!restart && restart.mode === 1 && restart.active === 1 && restart.label === "Autoroller",
+      "restart after switch-back: " + JSON.stringify(restart),
+    );
+
+    // 1c. TIMER SLOT: the timer controls live in their own slot, NOT over the Autoscroll button
+    const t = await readState(app);
+    expect(t.slotRect.dx > 0 && t.asRect.dx > 0, "toolbar rects missing: " + JSON.stringify(t));
+    expect(
+      !intersects(t.slotRect, t.asRect),
+      `timer slot overlaps the Autoscroll button: slot=${JSON.stringify(t.slotRect)} as=${JSON.stringify(t.asRect)}`,
+    );
+    expect(
+      !intersects(t.chkRect, t.asRect) && !intersects(t.edRect, t.asRect),
+      `timer controls over the Autoscroll button: slot=${JSON.stringify(t.slotRect)} chk=${JSON.stringify(t.chkRect)} ed=${JSON.stringify(t.edRect)} as=${JSON.stringify(t.asRect)}`,
+    );
+    expect(
+      contains(t.slotRect, t.chkRect) && contains(t.slotRect, t.edRect),
+      `timer controls outside their slot: slot=${JSON.stringify(t.slotRect)} chk=${JSON.stringify(t.chkRect)} ed=${JSON.stringify(t.edRect)}`,
+    );
 
     // 2. line Y advances between two reads with a real time delta
     const a = await readState(app);

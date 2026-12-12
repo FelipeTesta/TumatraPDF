@@ -205,9 +205,11 @@ export enum ControlCommand {
   // dm->CvtToScreen(cardVirtualPage, card.bounds))
   TestGetTabState = 120,
   // Autoroller state/control (test-only). Request: optional int32 action
-  // (absent/0 = read, 1 = switch to Autoroller mode and start, 2 = stop).
+  // (absent/0 = read, 1 = switch to Autoroller mode and start, 2 = stop, 3 = switch back to Autoscroll).
   // Response: ok, autorollerMode, active, lineY, lineSpeed, cycleCount, etaMinutes,
-  //           posY, vpDy, contTop, contBottom (canvas-client geometry)
+  //           posY, vpDy, contTop, contBottom (canvas-client geometry),
+  //           slotRect[4], autoscrollBtnRect[4], timerCheckRect[4], timerEditRect[4] (toolbar-client),
+  //           buttonLabel (string, leading pad spaces trimmed)
   TestAutorollerState = 121,
 }
 

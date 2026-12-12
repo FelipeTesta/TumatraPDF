@@ -102,11 +102,13 @@ static ToolbarButtonInfo gToolbarButtons[] = {
     {TbIcon::None, 0, nullptr}, // separator
     {TbIcon::Search, CmdFindFirst, _TRN("Find")},
     {TbIcon::None, 0, nullptr}, // separator before autoscroll group (real boundary, groupId 0)
-    // (timer trio rides INSIDE the widened Autoscroll button — no slot button;
-    // see EnforceToolbarTextButtonWidths + PositionToolbarChildWindows)
     {TbIcon::Text, CmdAutoScrollToggle, _TRN("Autoscroll"), {}, 1},
     {TbIcon::Text, CmdAutoScrollSpeedDown, _TRN("-"), {}, 1},
     {TbIcon::Text, CmdAutoScrollSpeedUp, _TRN("+"), {}, 1},
+    // dedicated slot for the timer trio (checkbox + "Timer:" + minutes edit);
+    // width reserved via gToolbarSlots -> TbSetButtonDx; wraps WITH the autoscroll
+    // group (groupId 1) so a row wrap moves the slot and the controls together
+    {TbIcon::None, TimerInfoId, nullptr, {}, 1},
     {TbIcon::None, 0, nullptr}, // separator after autoscroll group (real boundary, groupId 0)
     {TbIcon::Text, CmdContrastToggle, _TRN("Contrast"), {}, 2},
     {TbIcon::None, 0, nullptr, {}, 2}, // separator before contrast opacity group (inside Contrast group)
@@ -1047,18 +1049,8 @@ void UpdateFindbox(MainWindow* win) {
     }
 }
 
-// Width the timer trio (checkbox | "Timer:" | minutes edit) needs INSIDE the
-// Autoscroll button, left of its label. Measured with the toolbar's own font
-// (WM_GETFONT — the same font the controls receive), because it runs before
-// the control HWNDs exist (button (re-)add time).
-static int MeasureTimerTrioDx(MainWindow* win, HWND hwndToolbar) {
-    int gap = DpiScale(win->hwndFrame, gToolbarTokens.ctrlGapX);
-    int ctrlH = DpiScale(win->hwndFrame, gToolbarTokens.ctrlH);
-    Size lbl = HwndMeasureText(hwndToolbar, "Timer:");
-    Size edit = HwndMeasureText(hwndToolbar, "8888");
-    int editW = std::max(edit.dx, DpiScale(win->hwndFrame, 20));
-    return gap + ctrlH + gap + lbl.dx + gap + editW;
-}
+// (the timer trio's width is measured in PositionToolbarChildWindows from the
+// live control HWNDs and reserved via the TimerInfoId slot — see ToolbarLayout.cpp)
 
 // Dim overlay for disabled toolbar buttons removed: GDI+ overlay on toolbar DC
 // caused accumulation/black-out artifacts during autoscroll repaints. Disabled
@@ -1175,16 +1167,8 @@ static LRESULT CALLBACK ReBarWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM
                         while (*txt == L' ') {
                             txt++;
                         }
-                        if (bi2.idCommand == CmdAutoScrollToggle) {
-                            // this button also hosts the timer trio on its left
-                            // (widened for exactly that): keep the label inside
-                            // the remaining right part so it can't slide under
-                            // the edit box
-                            MainWindow* win2 = FindMainWindowByHwnd(hwndToolbar2);
-                            if (win2) {
-                                rcBtn.left += MeasureTimerTrioDx(win2, hwndToolbar2);
-                            }
-                        }
+                        // (the timer trio lives in its own TimerInfoId slot —
+                        // the Autoscroll label is drawn plain, no extra shift)
                         HFONT fnt = (HFONT)SendMessageW(hwndToolbar2, WM_GETFONT, 0, 0);
                         HGDIOBJ oldF = SelectObject(custDraw->nmcd.hdc, fnt);
                         SetBkMode(custDraw->nmcd.hdc, TRANSPARENT);
@@ -1273,46 +1257,8 @@ static void AddAllToolbarButtons(MainWindow* win, HWND hwndToolbar, const bool* 
     }
     int nLiveButtons = j;
     sLiveBuiltInsCount = j;
-    // The Autoscroll button hosts the timer trio inside its rect (see
-    // PositionToolbarChildWindows). comctl RECOMPUTES the width of text
-    // buttons from their label on every layout pass, so an explicit
-    // TB_SETBUTTONINFO cx never sticks (measured: Enforce sends set=193, the
-    // button stays cx=78). The comctl-native way to reserve that room is to
-    // bake it into the label: leading spaces widen the BTNS_AUTOSIZE button
-    // and wrap WITH the group; the item-postpaint draw trims them and draws
-    // the real label right of the trio (user 2026-10-16).
-    {
-        // a space is much narrower than an 'n' (comctl measured 14 'n'-based
-        // spaces at ~4px each): derive the real space width from the
-        // difference of two measured strings
-        int spaceDx = HwndMeasureText(hwndToolbar, "n n").dx - HwndMeasureText(hwndToolbar, "nn").dx;
-        int trioDx = MeasureTimerTrioDx(win, hwndToolbar);
-        // the spaces ARE the button's width mechanism (comctl re-derives
-        // BTNS_SHOWTEXT cx from the string): they must cover the trio PLUS
-        // slack, because comctl draws the whole string and the visible label
-        // starts only after the spaces — without slack the label's tail
-        // clipped at the button's right edge (user 2026-10-21)
-        int slack = DpiScale(win->hwndFrame, 24);
-        int nSpaces = spaceDx > 0 ? (trioDx + slack + spaceDx - 1) / spaceDx + 1 : 0;
-        for (int k = 0; k < nLiveButtons; k++) {
-            // Find the Autoscroll button in the compacted array
-            if (tbButtons[k].idCommand != CmdAutoScrollToggle || nSpaces <= 0) {
-                continue;
-            }
-            WCHAR* oldLbl = (WCHAR*)tbButtons[k].iString;
-            if (!oldLbl) {
-                continue;
-            }
-            int oldLen = lstrlenW(oldLbl);
-            WCHAR* buf = AllocArrayTemp<WCHAR>(nSpaces + oldLen + 1);
-            for (int m = 0; m < nSpaces; m++) {
-                buf[m] = L' ';
-            }
-            memcpy(buf + nSpaces, oldLbl, oldLen * sizeof(WCHAR));
-            buf[nSpaces + oldLen] = 0;
-            tbButtons[k].iString = (INT_PTR)buf;
-        }
-    }
+    // (the timer trio has its own TimerInfoId slot button now — the Autoscroll
+    // label needs no leading-space width reservation anymore)
     TbAddButtons(hwndToolbar, nLiveButtons, tbButtons);
 
     TBBUTTON* buttons = AllocArrayTemp<TBBUTTON>(gCustomButtonsCount);
@@ -1528,13 +1474,7 @@ static void EnforceToolbarTextButtonWidths(MainWindow* win, HWND hwndToolbar) {
         Size sz = HwndMeasureText(hwndToolbar, label);
         int pad = DpiScale(win->hwndFrame, 12);
         int needed = sz.dx + pad;
-        bool isAutoscroll = bi.idCommand == CmdAutoScrollToggle;
-        if (isAutoscroll) {
-            // the timer trio lives inside this button, left of the label (see
-            // PositionToolbarChildWindows)
-            needed += MeasureTimerTrioDx(win, hwndToolbar);
-            sDbgAutoscrollNeeded = needed;
-        }
+        (void)0; // the timer trio has its own TimerInfoId slot — no extra width here
         // the pad must be part of the LABEL, not just of cx: comctl re-derives
         // every BTNS_SHOWTEXT width from the string on its own layout passes
         // (measured: set=309 -> cx=194) and those passes run after ours, so a
@@ -1547,12 +1487,8 @@ static void EnforceToolbarTextButtonWidths(MainWindow* win, HWND hwndToolbar) {
         // one: a space is much narrower than an 'n'.
         bool labelPadded = false;
         {
-            // Autoscroll is excluded: its label's leading spaces ARE the timer
-            // trio reservation (added by AddAllToolbarButtons) and measured
-            // into `needed` above — rewriting them with pad-only spaces would
-            // shrink the button under the trio.
             int spaceDx = HwndMeasureText(hwndToolbar, "n n").dx - HwndMeasureText(hwndToolbar, "nn").dx;
-            if (!isAutoscroll && spaceDx > 0) {
+            if (spaceDx > 0) {
                 int nSpaces = (pad + spaceDx - 1) / spaceDx;
                 // the label already carrying exactly this reservation is the
                 // steady state — don't re-set TBIF_TEXT for it (comctl re-lays
@@ -1596,9 +1532,6 @@ static void EnforceToolbarTextButtonWidths(MainWindow* win, HWND hwndToolbar) {
             // This is needed for ALL text buttons, not just Autoscroll.
             biSet.dwMask |= TBIF_STYLE;
             biSet.fsStyle = (BYTE)(bi.fsStyle & ~BTNS_AUTOSIZE);
-            if (isAutoscroll) {
-                sDbgAutoscrollSet = needed;
-            }
             // NOTE: must go through TbSetButtonInfo — the helper sends
             // TB_SETBUTTONINFOW; a raw SendMessage with TB_SETBUTTONINFO sends
             // the ANSI message number and comctl silently ignores the
@@ -2046,12 +1979,19 @@ static LRESULT CALLBACK WndProcToolbar(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
                         constexpr UINT MF_RADIOCHECK = 0x00000200;
                         TempWStr autoscrollW = ToWStrTemp(_TRN("Autoscroll"));
                         TempWStr autorollerW = ToWStrTemp(_TRN("Autoroller"));
-                        AppendMenuW(hMenu, MF_STRING | (win->autoScroll.autorollerMode ? MF_CHECKED : MF_UNCHECKED) | MF_RADIOCHECK, kAutorollerMenuAutoscroll, autoscrollW.s);
-                        AppendMenuW(hMenu, MF_STRING | (!win->autoScroll.autorollerMode ? MF_CHECKED : MF_UNCHECKED) | MF_RADIOCHECK, kAutorollerMenuAutoroller, autorollerW.s);
+                        AppendMenuW(
+                            hMenu,
+                            MF_STRING | (win->autoScroll.autorollerMode ? MF_CHECKED : MF_UNCHECKED) | MF_RADIOCHECK,
+                            kAutorollerMenuAutoscroll, autoscrollW.s);
+                        AppendMenuW(
+                            hMenu,
+                            MF_STRING | (!win->autoScroll.autorollerMode ? MF_CHECKED : MF_UNCHECKED) | MF_RADIOCHECK,
+                            kAutorollerMenuAutoroller, autorollerW.s);
                         // TrackPopupMenuEx with TPM_RECURSE for nested menu support
                         POINT screenPt = {pt.x, pt.y};
                         ClientToScreen(hwnd, &screenPt);
-                        TrackPopupMenuEx(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RECURSE, screenPt.x, screenPt.y, hwnd, nullptr);
+                        TrackPopupMenuEx(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RECURSE, screenPt.x, screenPt.y,
+                                         hwnd, nullptr);
                         DestroyMenu(hMenu);
                     }
                     return 0;
@@ -2579,14 +2519,38 @@ void UpdateToolbarSpeedLabel(MainWindow* win) {
     }
 }
 
+// Swap the Autoscroll toolbar button's visible text with the active mode
+// ("Autoscroll" vs "Autoroller"). Sets the EXACT translated text — no padding,
+// no stale width: EnforceToolbarTextButtonWidths re-applies the pad on the next
+// layout pass and the draw path trims the leading spaces before painting.
+void SetAutoScrollButtonLabelForMode(MainWindow* win) {
+    if (!win || !win->hwndToolbar) {
+        return;
+    }
+    int idx = (int)SendMessageW(win->hwndToolbar, TB_COMMANDTOINDEX, CmdAutoScrollToggle, 0);
+    if (idx < 0) {
+        return;
+    }
+    TBBUTTONINFOW bi{};
+    bi.cbSize = sizeof(bi);
+    bi.dwMask = TBIF_TEXT | TBIF_BYINDEX;
+    TempWStr lbl = ToWStrTemp(win->autoScroll.autorollerMode ? _TRN("Autoroller") : _TRN("Autoscroll"));
+    bi.pszText = lbl.s;
+    bi.cchText = lstrlenW(lbl.s);
+    SendMessageW(win->hwndToolbar, TB_SETBUTTONINFOW, idx, (LPARAM)&bi);
+    SetToolbarButtonCheckedState(win, CmdAutoScrollToggle, win->autoScroll.active);
+}
+
 // Creates the timer controls for autoscroll: [checkbox] [static "Timer:"] [numeric edit].
-// They live INSIDE the widened Autoscroll button — initial coordinates come
-// from its rect, then PositionToolbarChildWindows lays them out properly.
+// They live in the DEDICATED TimerInfoId toolbar slot right after the Autoscroll
+// trio — initial coordinates come from that slot's rect, then
+// PositionToolbarChildWindows lays them out properly (and moves them with the
+// slot when the toolbar wraps).
 static void CreateTimerControls(MainWindow* win) {
     if (win->autoScroll.hwndTimerCheck != nullptr) {
         return; // already created
     }
-    Rect r = TbGetRectForCmd(win->hwndToolbar, CmdAutoScrollToggle);
+    Rect r = TbGetRectForCmd(win->hwndToolbar, TimerInfoId);
     HFONT font = (HFONT)SendMessageW(win->hwndToolbar, WM_GETFONT, 0, 0);
     if (!font) {
         font = GetDefaultGuiFontOfSize(GetAppFontSize(win->hwndFrame));
@@ -2631,8 +2595,8 @@ static void CreateTimerControls(MainWindow* win) {
     StringCchPrintfW(buf, 16, L"%u", win->autoScroll.timerMinutesSetting);
     SetWindowTextW(win->autoScroll.hwndTimerEdit, buf);
 
-    // (no slot to size anymore — the Autoscroll button itself carries the
-    // trio's width; see EnforceToolbarTextButtonWidths)
+    // the slot's width is reserved via gToolbarSlots -> UpdateToolbarSlotWidths
+    // -> TbSetButtonDx (see ToolbarLayout.cpp)
 
     PositionToolbarChildWindows(win);
 }

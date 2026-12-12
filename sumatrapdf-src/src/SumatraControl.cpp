@@ -3345,6 +3345,7 @@ static void ExecuteControlRequest(ControlRequest* req) {
                     // test-only: enter Autoroller mode and start it (same path as the toolbar toggle)
                     if (!win->autoScroll.autorollerMode) {
                         AutorollerToggle(win);
+                        SetAutoScrollButtonLabelForMode(win); // the button label follows the mode
                     } else if (!win->autoScroll.active) {
                         win->autoScroll.active = true;
                         SetTimer(win->hwndCanvas, kContinuousAutoScrollTimerID, USER_TIMER_MINIMUM, nullptr);
@@ -3357,6 +3358,11 @@ static void ExecuteControlRequest(ControlRequest* req) {
                     UpdateToolbarEtaText(win, -1);
                     SetToolbarButtonCheckedState(win, CmdAutoScrollToggle, false);
                     ReadingStatsFlush(true);
+                    SetAutoScrollButtonLabelForMode(win);
+                } else if (action == 3 && win->autoScroll.autorollerMode) {
+                    // test-only: switch back to Autoscroll mode (label follows)
+                    win->autoScroll.autorollerMode = false;
+                    SetAutoScrollButtonLabelForMode(win);
                 }
             }
             AppendArgInt(req->results, 1); // ok
@@ -3372,6 +3378,57 @@ static void ExecuteControlRequest(ControlRequest* req) {
             AppendArgInt(req->results, gVpDy);       // viewport height
             AppendArgInt(req->results, gContTop);    // continuation draw rect top (canvas-client)
             AppendArgInt(req->results, gContBottom); // continuation draw rect bottom (== top when empty)
+            // toolbar rects (toolbar-client coords): timer slot, Autoscroll button, timer check, timer edit
+            int slotR[4], asR[4], chkR[4], edR[4];
+            auto tbRectOf = [&](int cmdId, int* o) {
+                int idx = (int)SendMessageW(win->hwndToolbar, TB_COMMANDTOINDEX, (WPARAM)cmdId, 0);
+                RECT r{0, 0, 0, 0};
+                if (idx >= 0) {
+                    SendMessageW(win->hwndToolbar, TB_GETITEMRECT, (WPARAM)idx, (LPARAM)&r);
+                }
+                o[0] = (int)r.left;
+                o[1] = (int)r.top;
+                o[2] = (int)(r.right - r.left);
+                o[3] = (int)(r.bottom - r.top);
+            };
+            tbRectOf(TimerInfoId, slotR);
+            tbRectOf(CmdAutoScrollToggle, asR);
+            POINT org{0, 0};
+            ClientToScreen(win->hwndToolbar, &org);
+            auto childRect = [&](HWND h, int* o) {
+                RECT r{0, 0, 0, 0};
+                if (h && IsWindow(h) && GetWindowRect(h, &r)) {
+                    o[0] = (int)(r.left - org.x);
+                    o[1] = (int)(r.top - org.y);
+                    o[2] = (int)(r.right - r.left);
+                    o[3] = (int)(r.bottom - r.top);
+                } else {
+                    o[0] = o[1] = o[2] = o[3] = -1;
+                }
+            };
+            childRect(win->autoScroll.hwndTimerCheck, chkR);
+            childRect(win->autoScroll.hwndTimerEdit, edR);
+            for (int* p : {slotR, asR, chkR, edR}) {
+                for (int k = 0; k < 4; k++) {
+                    AppendArgInt(req->results, p[k]);
+                }
+            }
+            // the Autoscroll button's real text (leading pad spaces trimmed)
+            WCHAR lblBuf[256]{};
+            int idxL = (int)SendMessageW(win->hwndToolbar, TB_COMMANDTOINDEX, (WPARAM)CmdAutoScrollToggle, 0);
+            if (idxL >= 0) {
+                TBBUTTONINFOW biL{};
+                biL.cbSize = sizeof(biL);
+                biL.dwMask = TBIF_BYINDEX | TBIF_TEXT;
+                biL.pszText = lblBuf;
+                biL.cchText = dimof(lblBuf);
+                SendMessageW(win->hwndToolbar, TB_GETBUTTONINFOW, (WPARAM)idxL, (LPARAM)&biL);
+            }
+            int nLead = 0;
+            while (lblBuf[nLead] == L' ') {
+                nLead++;
+            }
+            AppendArgString(req->results, ToUtf8Temp(WStr(lblBuf + nLead)));
             AppendArgEnd(req->results);
             break;
         }
