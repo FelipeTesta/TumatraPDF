@@ -3009,12 +3009,42 @@ static void FilterBuildBookmarkItems(FilterOptionsDialog* d) {
     logf("[fc] Filter - bookmark mirror: %d items\n", len(d->bmItems));
 }
 
+// Card count of one session-doc tab: cheap and exact when the tab's cards are
+// already lazy-loaded; otherwise a count-only annotation scan of the engine
+// (no card objects materialised, no tab state written) so a tab that was never
+// studied still shows its real count. 0 for a non-PDF / null engine.
+static int FilterSessionDocCardCount(WindowTab* tab) {
+    if (tab->flashcard.cardsLoaded) {
+        return len(tab->flashcard.cards);
+    }
+    EngineMupdf* engine = tab->AsFixed() ? AsEngineMupdf(tab->AsFixed()->GetEngine()) : nullptr;
+    return FlashcardCountInDocument(engine);
+}
+
+// Recompute d->sessionDocCardCounts for every session-doc row (same tab order
+// and skip rule as FilterBuildSessionDocItems) and repaint the list, so the
+// "(Cards:NN)" labels are never stale after the Session study switch flips.
+static void FilterRefreshSessionDocCounts(FilterOptionsDialog* d) {
+    int row = 0;
+    for (WindowTab* tab : d->win->Tabs()) {
+        if (!tab || !tab->AsFixed() || !tab->filePath) {
+            continue;
+        }
+        if (row < len(d->sessionDocCardCounts)) {
+            d->sessionDocCardCounts[row] = FilterSessionDocCardCount(tab);
+        }
+        row++;
+    }
+    InvalidateRect(d->hwndListSession, nullptr, FALSE);
+}
+
 // Build the session document selector: all loaded PDF tabs of this window
 // (same set as the "all PDF tabs of this window" scope). Every document starts
 // CHECKED — it is easier for the user to uncheck what they do not want than to
 // check everything one by one. Built fresh each time the dialog opens.
-// The card count is the number of card objects in the tab (a cross-page card
-// counts as ONE card, not one per page).
+// The card count is the REAL number of flashcards in the document (a cross-page
+// card counts as ONE card, not one per page): loaded tabs report their card
+// objects, never-loaded tabs are count-scanned from their annotations.
 static void FilterBuildSessionDocItems(FilterOptionsDialog* d) {
     d->sessionDocPaths.Reset();
     d->sessionDocNames.Reset();
@@ -3027,8 +3057,7 @@ static void FilterBuildSessionDocItems(FilterOptionsDialog* d) {
         }
         d->sessionDocPaths.Append(tab->filePath);
         d->sessionDocNames.Append(path::GetBaseNameTemp(tab->filePath));
-        int nCards = len(tab->flashcard.cards);
-        d->sessionDocCardCounts.Append(nCards);
+        d->sessionDocCardCounts.Append(FilterSessionDocCardCount(tab));
         d->sessionDocChecked.Append(true); // all documents checked by default
     }
     // Write ALL paths into the window-level selection so state is never stale
@@ -3086,6 +3115,7 @@ static void FilterToggleCrossDoc(FilterOptionsDialog* d) {
         }
     }
     FlashcardApplyStudyOrder(win);    // rebuild queue per new scope when studying
+    FilterRefreshSessionDocCounts(d); // recount rows (tabs may have changed) + repaint list
     FlashcardToolbarUpdateCount(win); // count label is scope-aware
     InvalidateRect(d->hwnd, nullptr, TRUE);
 }
@@ -3597,6 +3627,9 @@ void FlashcardFilterDialogGetState(Vec<Str>& out) {
     }
     out.Append(fmt("scope=%s", d->win->flashcard.crossDocSession ? StrL("crossDoc") : StrL("current")));
     out.Append(fmt("docCount=%d", len(d->sessionDocPaths)));
+    for (int i = 0; i < len(d->sessionDocCardCounts); i++) {
+        out.Append(fmt("cards%d=%d", i, d->sessionDocCardCounts[i]));
+    }
     int selectedCount = 0;
     str::Builder sb;
     for (int i = 0; i < len(d->sessionDocChecked); i++) {

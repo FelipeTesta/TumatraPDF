@@ -101,6 +101,13 @@ struct FcListRow {
 // Load flashcards from PDF annotations in the current document
 Vec<Flashcard> FlashcardLoadFromDocument(EngineMupdf* engine);
 
+// Count-only scan: how many flashcards a document holds WITHOUT materialising
+// card objects or writing any state (the Filter dialog uses it for tabs whose
+// cards were never lazy-loaded). Same author-prefix + group-token grouping as
+// FlashcardLoadFromDocument, so a cross-page cloze counts as ONE card.
+// Runs under the engine's doc lock; 0 for a null/non-PDF engine.
+int FlashcardCountInDocument(EngineMupdf* engine);
+
 // Build per-page card index (physical page -> card indices) for fast visible-page
 // iteration in PaintFlashcardMasks. Must be called after tab->flashcard.cards is
 // assigned. Clears and rebuilds tab->flashcard.cardIndicesByPage.

@@ -299,6 +299,83 @@ Vec<Flashcard> FlashcardLoadFromDocument(EngineMupdf* engine) {
     return result;
 }
 
+// Count-only scan: how many flashcards a document holds WITHOUT materialising
+// card objects, quads, study state or any tab state (the Filter dialog uses it
+// for tabs whose cards were never lazy-loaded). Mirrors the page loop, the
+// /Annots pre-filter and the grouping rule of FlashcardLoadFromDocument: a
+// non-zero author group token merges the annots of a cross-page cloze into
+// ONE card; token 0 counts each annot as one card. Runs under the engine's
+// doc lock; returns 0 for a null/non-PDF engine.
+int FlashcardCountInDocument(EngineMupdf* engine) {
+    if (!engine || !engine->pdfdoc) {
+        return 0;
+    }
+    fz_context* ctx = engine->Ctx();
+    ScopedRecursiveMutex cs(&engine->docLock);
+
+    int count = 0;
+    Vec<u32> groupTokens; // distinct non-zero tokens seen; each = one card
+    int pageCount = fz_count_pages(ctx, engine->_doc);
+    for (int pageIdx = 0; pageIdx < pageCount; pageIdx++) {
+        // Same fast /Annots pre-filter as the loader: skip annot-free pages
+        // without building an fz_page. The skip continues AFTER fz_catch —
+        // never jump out of fz_try (setjmp).
+        bool hasAnnots = false;
+        fz_try(ctx) {
+            pdf_obj* pageObj = pdf_lookup_page_obj(ctx, engine->pdfdoc, pageIdx);
+            pdf_obj* annots = pageObj ? pdf_dict_get(ctx, pageObj, PDF_NAME(Annots)) : nullptr;
+            hasAnnots = annots != nullptr && (pdf_is_array(ctx, annots) ? pdf_array_len(ctx, annots) > 0 : true);
+        }
+        fz_catch(ctx) {
+            fz_report_error(ctx);
+        }
+        if (!hasAnnots) {
+            continue;
+        }
+
+        fz_page* page = fz_load_page(ctx, engine->_doc, pageIdx);
+        if (!page) {
+            continue;
+        }
+        pdf_page* pdfpage = pdf_page_from_fz_page(ctx, page);
+        if (!pdfpage) {
+            fz_drop_page(ctx, page);
+            continue;
+        }
+
+        for (pdf_annot* annot = pdf_first_annot(ctx, pdfpage); annot; annot = pdf_next_annot(ctx, annot)) {
+            if (pdf_annot_type(ctx, annot) != PDF_ANNOT_HIGHLIGHT) {
+                continue;
+            }
+            const char* author = pdf_annot_author(ctx, annot);
+            if (!author || !str::StartsWith(Str(author), FlashcardAuthorPrefix())) {
+                continue;
+            }
+            u32 token = FlashcardAuthorToken(Str(author));
+            if (token == 0) {
+                count++; // single-page card: one annot = one card
+                continue;
+            }
+            bool seen = false;
+            for (int k = 0; k < len(groupTokens); k++) {
+                if (groupTokens[k] == token) {
+                    seen = true;
+                    break;
+                }
+            }
+            if (!seen) {
+                groupTokens.Append(token); // first annot of this cross-page cloze
+                count++;
+            }
+        }
+
+        fz_drop_page(ctx, page);
+    }
+
+    logf("[fc] FlashcardCountInDocument - %d cards\n", count);
+    return count;
+}
+
 // Build per-page card index for fast visible-page iteration in PaintFlashcardMasks.
 // Maps physical page number (1-based) -> list of card indices that have a mask
 // on that page (primary page or any extraPages). Clears and rebuilds
