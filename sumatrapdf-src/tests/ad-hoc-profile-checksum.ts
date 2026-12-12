@@ -487,6 +487,65 @@ async function testit(): Promise<void> {
     }
   }
 
+  // =====================================================================
+  // Phase V4: a LEGACY profile file (old malformed "checksum":""<hex>" shape,
+  // as the old writer produced) must still PARSE and round-trip — the app
+  // must load it from the file (books + perDoc + states), not rebuild from
+  // the sidecars and shrink the file.
+  // Fail-before (old code): ProfBlockInterior chokes on the stray quote ->
+  // no '[profile] loaded:' line, legacy-import path, perDoc/states dropped.
+  // =====================================================================
+  if (!ONLY || ONLY === "v4") {
+    console.log("=== Phase V4: legacy malformed-checksum profile parses and round-trips ===");
+    const root = tmpPath("ad-hoc-profchk-v4");
+    appdataCheck(root);
+    rmSync(root, { recursive: true, force: true });
+    const ad = join(root, "appdata");
+    appdataCheck(ad);
+    mkdirSync(ad, { recursive: true });
+    const profPath = join(ad, "tumatraPDF-data_1.json");
+    // legacy file exactly as the OLD writer produced it: malformed checksum
+    // field + full content (book with a state, day row, perDoc entry)
+    const legacy =
+      '{"version":1,"lastWriteTs":1796900000,"machine":"probe",' +
+      '"checksum":""0123456789abcdef0123456789abcdef"' +
+      ',"books":{"0123abcd":{"docName":"LegacyBook","docPath":"legacy.pdf","states":{"42":{"lastReviewedAt":1}}}},' +
+      '"readingStats":{"20261212":{"probe":600}},"fcStats":{},' +
+      '"perDoc":{"legacy.pdf":{"readingSec":600,"fcStudySec":60,"fcCards":5}}}';
+    writeFileSync(profPath, legacy);
+
+    const { client, proc } = await launchControlled(ad, PDF);
+    let delta = "";
+    try {
+      await client.request(ControlCommand.TestProfileStatus, []); // force the lazy profile load
+      await sleep(1000);
+      delta = logDelta(0);
+    } finally {
+      await quitBounded(client, proc);
+    }
+    if (!delta.includes("[profile] loaded:")) {
+      throw new Error(
+        "V4 FAIL: profile was NOT loaded from the file (no '[profile] loaded:' line) — the app's own file did not parse. log tail: " +
+          delta.slice(-500),
+      );
+    }
+    if (delta.includes("legacy import:")) {
+      throw new Error("V4 FAIL: app took the legacy-import path (parse of its own file failed)");
+    }
+    if (!delta.includes("checksum mismatch")) {
+      throw new Error("V4 FAIL: legacy checksum was not verified (expected a logged, non-fatal mismatch)");
+    }
+    const corruptFiles = readdirSync(ad).filter((f) => f.startsWith("tumatraPDF-data_1.json.corrupt-"));
+    if (corruptFiles.length < 1) {
+      throw new Error("V4 FAIL: legacy rejected file not preserved aside (.corrupt-<ts>.json missing)");
+    }
+    const after = readFileSync(profPath, "latin1");
+    if (!after.includes("legacy.pdf") || !after.includes("0123abcd")) {
+      throw new Error("V4 FAIL: perDoc/book content dropped (file rewritten without the parsed content)");
+    }
+    console.log("V4 passed (legacy file parses, content kept, mismatch non-fatal + preserved aside)");
+  }
+
   console.log("ALL STEPS PASS");
 }
 

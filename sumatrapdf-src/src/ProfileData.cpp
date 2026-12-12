@@ -1755,6 +1755,71 @@ static TempStr ProfSubstChecksumTemp(Str json, Str hex) {
     return sb.TakeStr();
 }
 
+// Normalize the LEGACY malformed checksum field. Files written by the old
+// writer have the shape "checksum":""<hex>" (empty value, hex bare between
+// quotes, then a stray quote). That stray quote desynchronizes
+// ProfBlockInterior's string scanner: it opens a bogus string that swallows
+// the rest of the file, so the app could not parse its own profile and every
+// save dropped the books/perDoc. Rewrite the region to the balanced
+// "checksum": "<hex>" so every parser (and the checksum verify) sees
+// well-formed text. Idempotent; balanced fields are returned unchanged.
+static TempStr ProfNormalizeChecksumFieldTemp(Str json) {
+    TempStr quoted = ProfQuotedNameTemp("checksum");
+    int idx = str::IndexOf(json, quoted);
+    if (idx < 0) {
+        return Str(json);
+    }
+    const char* p = json.s + idx + len(quoted);
+    const char* end = json.s + len(json);
+    while (p < end && str::IsWs(*p)) {
+        p++;
+    }
+    if (p >= end || *p != ':') {
+        return Str(json);
+    }
+    p++;
+    while (p < end && str::IsWs(*p)) {
+        p++;
+    }
+    if (p >= end || *p != '"') {
+        return Str(json);
+    }
+    const char* q1 = p; // opening quote of the value
+    if (q1 + 1 >= end || q1[1] != '"') {
+        return Str(json); // already a balanced non-empty value
+    }
+    // q1[1] is a second quote: either a balanced empty value ("") or the legacy
+    // malformed shape (""<hex>"). Distinguish by what follows up to the next quote.
+    const char* r = q1 + 2;
+    while (r < end && *r != '"') {
+        r++;
+    }
+    if (r >= end) {
+        return Str(json);
+    }
+    int n = (int)(r - (q1 + 2));
+    if (n != 32) {
+        return Str(json); // balanced empty value ("" followed by , or \n etc.)
+    }
+    bool allHex = true;
+    for (int i = 0; i < n; i++) {
+        char c = q1[2 + i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
+            allHex = false;
+            break;
+        }
+    }
+    if (!allHex) {
+        return Str(json);
+    }
+    // legacy malformed: drop the second quote so the 32 hex chars become the value
+    str::Builder sb(len(json));
+    sb.Append(Str(json.s, (int)((q1 + 1) - json.s))); // up to the second quote
+    sb.Append(Str(q1 + 2, n));                        // the hex
+    sb.Append(Str(r, (int)(end - r)));                // from the closing quote on
+    return sb.TakeStr();
+}
+
 // Preserve a rejected (checksum-mismatched but parseable) profile aside as
 // <profilePath>.corrupt-<yyyymmdd-hhmmss>.json so a later save or a backup
 // fallback can never destroy the original bytes. Failures are logged only.
@@ -1954,6 +2019,14 @@ static void ProfileDataEnsureLoaded() {
             sidecar::SidecarWrite("profile/tumatraPDF-data_1.json", reinterpret_cast<const u8*>(json.s), json.len);
         }
     }
+    // F7-legacy: normalize the old malformed checksum field ("checksum":""<hex>")
+    // to the balanced "checksum": "<hex>" BEFORE any parse and BEFORE the
+    // checksum verify, so ProfBlockInterior and the verifier see the same
+    // well-formed text. rawJson keeps the original bytes for the .corrupt aside.
+    Str rawJson = json;
+    if (json) {
+        json = ProfNormalizeChecksumFieldTemp(json);
+    }
     bool primaryParsedOk = json && ProfBlockInterior(json);
     // F7: integrity checksum verification (only when checksum token present).
     // Absent/empty checksum token (old-format files) => skip verify, log once.
@@ -1968,7 +2041,7 @@ static void ProfileDataEnsureLoaded() {
             if (!expectedChecksum || !str::Eq(Str(storedChecksum), Str(expectedChecksum))) {
                 // preserve the rejected bytes FIRST (ProfNumField below mutates
                 // the buffer via TrimWSInPlace, so log after preserving)
-                ProfPreserveRejectedProfile(json, loosePath);
+                ProfPreserveRejectedProfile(rawJson ? rawJson : json, loosePath);
                 logf("[profile] checksum mismatch — loading parsed content anyway (ts=%lld)\n",
                      (long long)ProfNumField(json, "lastWriteTs", 0));
                 // container copy: if the entry came from the container and the
@@ -2567,6 +2640,9 @@ static void ProfMergeOnDiskDayRows() {
         return;
     }
     Str json = file::ReadFile(Str(path));
+    if (json) {
+        json = ProfNormalizeChecksumFieldTemp(json); // legacy checksum shape must parse too
+    }
     if (!json || !ProfBlockInterior(json)) {
         return;
     }
