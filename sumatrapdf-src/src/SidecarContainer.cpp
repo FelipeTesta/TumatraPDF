@@ -43,7 +43,7 @@ namespace sidecar {
 
 TempStr SidecarContainerPathTemp() {
     TempStr root = ProfileDataGetDataRootTemp();
-    return path::JoinTemp(root, StrL("tumatraPDF-sidecar.tmt"));
+    return path::JoinTemp(root, StrL("TumatraPDF_userdata.tmt"));
 }
 
 // one-time lazy migration of loose legacy sidecars into the container.
@@ -375,8 +375,31 @@ static Str FormatStatsRows(Vec<DayStat>& daily, bool isFlashcard) {
 
 int SidecarMigrateLegacy() {
     TempStr containerPath = SidecarContainerPathTemp();
+    // Carry-over: the container used to be named "tumatraPDF-sidecar.tmt". When
+    // the new name is absent but the old file exists in the same data root,
+    // rename it atomically BEFORE any migration rebuild, so the existing
+    // container (which can hold data not present in the loose files, e.g. the
+    // profile JSON) is kept instead of being rebuilt from scratch. Idempotent:
+    // when the new name already exists this is a no-op. On failure, log and
+    // continue — the migration below then rebuilds from the loose files. The
+    // old file is never deleted without being renamed first.
+    if (!file::Exists(Str(containerPath))) {
+        TempStr root = ProfileDataGetDataRootTemp();
+        TempStr legacyPath = path::JoinTemp(root, StrL("tumatraPDF-sidecar.tmt"));
+        if (file::Exists(Str(legacyPath))) {
+            BOOL ok = MoveFileExW(CWStrTemp(legacyPath), CWStrTemp(containerPath),
+                                  MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+            if (ok) {
+                logf("[sidecar] carried over legacy container %s -> %s\n", Str(legacyPath), Str(containerPath));
+            } else {
+                LogLastError();
+                logf("[sidecar] carry-over of legacy container %s failed, rebuilding from loose files\n",
+                     Str(legacyPath));
+            }
+        }
+    }
     if (file::Exists(Str(containerPath))) {
-        return 0; // already migrated
+        return 0; // already migrated (or carried over)
     }
     // Prevent recursion: SidecarWrite() calls EnsureMigrated() which would
     // re-enter SidecarMigrateLegacy() before the container is written. Setting

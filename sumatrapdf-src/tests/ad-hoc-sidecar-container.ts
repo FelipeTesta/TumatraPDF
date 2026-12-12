@@ -78,10 +78,10 @@ async function scRequest(client: ControlClient, mode: string, name?: string, pay
 // user data), wait for a document to load, return client+proc.
 async function launch(appdataDir: string, pdfPath: string) {
   const pipeName = uniquePipeName("sidecar-test");
-  const proc = Bun.spawn(
-    [EXE, "-for-testing", "-dbg-control", pipeName, "-appdata", appdataDir, pdfPath],
-    { stdout: "ignore", stderr: "pipe" },
-  );
+  const proc = Bun.spawn([EXE, "-for-testing", "-dbg-control", pipeName, "-appdata", appdataDir, pdfPath], {
+    stdout: "ignore",
+    stderr: "pipe",
+  });
   const client = await ControlClient.connect(pipeName, 30000);
   for (let i = 0; i < 60; i++) {
     const res = await client.request(ControlCommand.TestGetPageNo);
@@ -186,7 +186,9 @@ export async function testit(): Promise<void> {
   // Repo-relative fixture (was a hardcoded absolute path -> ENOENT in CI)
   const pdfAbs = PDF;
 
-  const containerPath = join(appdataDir, "tumatraPDF-sidecar.tmt");
+  const NEW_CONTAINER_NAME = "TumatraPDF_userdata.tmt";
+  const OLD_CONTAINER_NAME = "tumatraPDF-sidecar.tmt";
+  const containerPath = join(appdataDir, NEW_CONTAINER_NAME);
 
   // =====================================================================
   // Phase A: fail-before — container absent before first launch.
@@ -200,6 +202,52 @@ export async function testit(): Promise<void> {
       throw new Error(`Phase A: container file should not exist yet, but it does (size=${fp.size})`);
     }
     console.log("Phase A passed (no container file yet)");
+  }
+
+  // =====================================================================
+  // Phase R: rename carry-over — a pre-existing OLD-named container
+  // (tumatraPDF-sidecar.tmt) in the data root is renamed ATOMICALLY to the
+  // NEW name (TumatraPDF_userdata.tmt) on first use, before any migration
+  // rebuild. The carried-over file must hold the SAME bytes. Fail-before
+  // (old code, new name never used): old file stays, new file never appears.
+  // Uses its own temp appdata dir (never the real G:\ root).
+  // =====================================================================
+  console.log("Phase R: old-named container carried over to TumatraPDF_userdata.tmt");
+  {
+    const rRoot = tmpPath("ad-hoc-sidecar-container-rename");
+    appdataCheck(rRoot);
+    rmSync(rRoot, { recursive: true, force: true });
+    const rAppdata = join(rRoot, "appdata");
+    appdataCheck(rAppdata);
+    mkdirSync(rAppdata, { recursive: true });
+
+    const oldPath = join(rAppdata, OLD_CONTAINER_NAME);
+    const newPath = join(rAppdata, NEW_CONTAINER_NAME);
+    const seed = Buffer.from(`TUMATRA_CARRYOVER_SEED_${"x".repeat(4096)}`);
+    writeFileSync(oldPath, seed);
+    const seedHash = sha256(seed);
+
+    const { client, proc } = await launch(rAppdata, pdfAbs);
+    try {
+      // forces EnsureMigrated -> carry-over must have happened by now
+      const migrateRes = await scRequest(client, "migrate");
+      if (parseInt(migrateRes.text, 10) !== 0) {
+        throw new Error(`Phase R: expected 0 imports after carry-over, got '${migrateRes.text}'`);
+      }
+      if (fileFingerprint(oldPath)) {
+        throw new Error("Phase R: old-named container still exists after launch (no carry-over)");
+      }
+      const newFp = fileFingerprint(newPath);
+      if (!newFp) {
+        throw new Error(`Phase R: new-named container not created at ${newPath}`);
+      }
+      if (newFp.hash !== seedHash) {
+        throw new Error(`Phase R: carried-over container bytes changed: ${newFp.hash} != ${seedHash}`);
+      }
+      console.log("Phase R passed (old file renamed to TumatraPDF_userdata.tmt, bytes identical)");
+    } finally {
+      await quitBounded(client, proc);
+    }
   }
 
   // =====================================================================
@@ -242,13 +290,17 @@ export async function testit(): Promise<void> {
       // Expected: 20261209: 120+50=170, 20261210: 45, 20261211: 300.
       const mergedReading = await scRequest(client, "read", ENTRY_READING);
       if (mergedReading.text !== expectedMerged) {
-        throw new Error(`P2 FAIL: merged reading-stats mismatch: ${JSON.stringify(mergedReading.text)} expected ${JSON.stringify(expectedMerged)}`);
+        throw new Error(
+          `P2 FAIL: merged reading-stats mismatch: ${JSON.stringify(mergedReading.text)} expected ${JSON.stringify(expectedMerged)}`,
+        );
       }
 
       // P2: flashcard-stats also merged (SUM): 20261209: 90+10=100 sec, 5+2=7 cards.
       const mergedFlashcard = await scRequest(client, "read", ENTRY_FLASHCARD);
       if (mergedFlashcard.text !== expectedMergedFc) {
-        throw new Error(`P2 FAIL: merged flashcard-stats mismatch: ${JSON.stringify(mergedFlashcard.text)} expected ${JSON.stringify(expectedMergedFc)}`);
+        throw new Error(
+          `P2 FAIL: merged flashcard-stats mismatch: ${JSON.stringify(mergedFlashcard.text)} expected ${JSON.stringify(expectedMergedFc)}`,
+        );
       }
 
       // P2: sessions UNION by (book, ts): GroupA + GroupB both present.
@@ -275,9 +327,21 @@ export async function testit(): Promise<void> {
       checkLoose("flashcard-stats.txt", beforeFlashcard, join(statsDir, "flashcard-stats.txt"));
       checkLoose("study-sessions.txt", beforeSessions, join(statsDir, "study-sessions.txt"));
       checkLoose("dummyhash.json", beforeStudy, join(studyDir, "dummyhash.json"));
-      checkLoose("reading-stats.txt (settings)", fileFingerprint(join(appdataDir, "reading-stats.txt"))!, join(appdataDir, "reading-stats.txt"));
-      checkLoose("flashcard-stats.txt (settings)", fileFingerprint(join(appdataDir, "flashcard-stats.txt"))!, join(appdataDir, "flashcard-stats.txt"));
-      checkLoose("study-sessions.txt (settings)", fileFingerprint(join(appdataDir, "study-sessions.txt"))!, join(appdataDir, "study-sessions.txt"));
+      checkLoose(
+        "reading-stats.txt (settings)",
+        fileFingerprint(join(appdataDir, "reading-stats.txt"))!,
+        join(appdataDir, "reading-stats.txt"),
+      );
+      checkLoose(
+        "flashcard-stats.txt (settings)",
+        fileFingerprint(join(appdataDir, "flashcard-stats.txt"))!,
+        join(appdataDir, "flashcard-stats.txt"),
+      );
+      checkLoose(
+        "study-sessions.txt (settings)",
+        fileFingerprint(join(appdataDir, "study-sessions.txt"))!,
+        join(appdataDir, "study-sessions.txt"),
+      );
       checkLoose("tumatraPDF-data_1.json", beforeProfile, join(appdataDir, "tumatraPDF-data_1.json"));
       console.log("Phase B passed (P1 flashcard, P2 merged, P3 profile, all loose files frozen)");
     } finally {
@@ -413,7 +477,9 @@ export async function testit(): Promise<void> {
     try {
       const profRes = await scRequest(client, "read", ENTRY_PROFILE);
       if (profRes.text !== newProfile) {
-        throw new Error(`Phase G: expected newer loose profile caught up in container, got ${JSON.stringify(profRes.text)}`);
+        throw new Error(
+          `Phase G: expected newer loose profile caught up in container, got ${JSON.stringify(profRes.text)}`,
+        );
       }
       console.log("Phase G passed (newer loose profile caught up container)");
     } finally {
