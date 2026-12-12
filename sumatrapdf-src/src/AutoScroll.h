@@ -54,4 +54,8 @@ void AutorollerPaintContinuation(MainWindow* win, HDC hdc);
 
 // Recompute ETA for Autoroller mode
 void RecalcAutorollerEta(MainWindow* win);
+
+// Report the Autoroller geometry (canvas-client space): lineY, posY (viewPort.y = the continuous
+// reading position), vpDy, and the continuation's draw rect (contTop/contBottom; equal when empty).
+void AutorollerGetGeometry(MainWindow* win, int& lineY, int& posY, int& vpDy, int& contTop, int& contBottom);
 // --- end Autoroller feature ---

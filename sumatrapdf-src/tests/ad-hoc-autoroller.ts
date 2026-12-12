@@ -1,6 +1,9 @@
-// Autoroller probe (fail-before / pass-after).
+// Autoroller probe (fail-before / pass-after) — viewport-anchored continuation + position model.
 // Drives the test-only control hook TestAutorollerState = 121:
-//   no arg / 0 -> read state; 1 -> switch to Autoroller mode AND start; 2 -> stop.
+//   no arg / 0 -> read state+geometry; 1 -> switch to Autoroller mode AND start; 2 -> stop.
+// Geometry asserted numerically (no screenshots): the continuation's draw rect is anchored at the
+// viewport's top (posY) and clipped above the line minus the offset; after a cycle the position
+// advanced by one viewport height and the line is back at the top.
 // NOT registered in tests/manifest.ts — runs only via `bun tests/ad-hoc-autoroller.ts`.
 import { join } from "node:path";
 import { ControlCommand } from "../cmd/control.ts";
@@ -11,7 +14,8 @@ import { ROOT, cmdId, runStandalone } from "./util.ts";
 // local sleep (NOT exported from tests/util.ts — it lives in tests/winapi.ts)
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-const PDF = join(ROOT, "ext", "a-zlib", "zlib.3.pdf"); // multi-page PDF
+const PDF = join(ROOT, "ext", "a-zlib", "zlib.3.pdf"); // multi-page PDF, continuous layout
+const OFFSET = 10; // gGlobalPrefs->autorollerContinuationOffset default (device px)
 
 interface AutorollerState {
   ok: number;
@@ -20,12 +24,15 @@ interface AutorollerState {
   lineY: number;
   lineSpeed: number;
   cycleCount: number;
-  contPage: number;
   eta: number;
+  posY: number;
+  vpDy: number;
+  contTop: number;
+  contBottom: number;
 }
 
 function parseState(res: unknown): AutorollerState | null {
-  if (!Array.isArray(res) || res.length < 7) return null;
+  if (!Array.isArray(res) || res.length < 11) return null;
   return {
     ok: Number(res[0]),
     mode: Number(res[1]),
@@ -33,17 +40,17 @@ function parseState(res: unknown): AutorollerState | null {
     lineY: Number(res[3]),
     lineSpeed: Number(res[4]),
     cycleCount: Number(res[5]),
-    contPage: Number(res[6]),
-    eta: res.length > 7 ? Number(res[7]) : 0,
+    eta: Number(res[6]),
+    posY: Number(res[7]),
+    vpDy: Number(res[8]),
+    contTop: Number(res[9]),
+    contBottom: Number(res[10]),
   };
 }
 
 async function readState(app: LaunchedApp): Promise<AutorollerState> {
   const st = parseState(await app.cmd(ControlCommand.TestAutorollerState, []));
-  if (!st)
-    throw new Error(
-      "TestAutorollerState bad response: " + JSON.stringify(await app.cmd(ControlCommand.TestAutorollerState, [])),
-    );
+  if (!st) throw new Error("TestAutorollerState bad response");
   return st;
 }
 
@@ -63,7 +70,7 @@ export async function testit(): Promise<void> {
   }
   const app = await launchApp({ args: [PDF], isolate: true });
   try {
-    await app.cmd(ControlCommand.SetWindowSize, [1200, 900]); // big viewport keeps the ETA > 1 min
+    await app.cmd(ControlCommand.SetWindowSize, [1200, 900]);
     await sleep(500);
     // named session tab group, so reading time is credited to a session-stats row (ReadingStats.cpp:186)
     await app.cmd(ControlCommand.TestTabGroupNewSession, ["AutorollerProbe"]);
@@ -75,21 +82,42 @@ export async function testit(): Promise<void> {
       !!started && started.ok === 1 && started.mode === 1 && started.active === 1,
       "autoroller did not start: " + JSON.stringify(started),
     );
+    const vpDy = started.vpDy;
+    expect(vpDy > 100, "viewport height implausible: " + vpDy);
 
-    // 2. line Y advances between two reads with a real time delta; ETA plausible
+    // 2. line Y advances between two reads with a real time delta
     const a = await readState(app);
     await sleep(700);
     const b = await readState(app);
     expect(b.active === 1 && b.lineY > a.lineY, `line did not advance (${a.lineY} -> ${b.lineY}, active=${b.active})`);
-    expect(b.contPage >= 1, "continuation page not set: " + b.contPage);
-    const etaA = a.eta;
-    const etaB = b.eta;
-    expect(etaA >= 1 && etaB >= 1, `ETA implausible: ${etaA}, ${etaB}`);
-    expect(!(etaA === 1 && etaB === 1), `ETA stuck at 1 min (${etaA}, ${etaB})`);
-    expect(etaB <= etaA, `ETA increased (${etaA} -> ${etaB})`);
 
-    // 3. F8 (CmdAutoScrollSpeedUp via cmdId, dispatched through TestRunCommand) must make the
-    // line advance FASTER — assert the BEHAVIOR (lineY delta over equal windows), not a reported field
+    // 3. ETA plausible: >= 1 and not stuck at 1 on a multi-page doc, non-increasing
+    expect(a.eta >= 1 && b.eta >= 1, `ETA implausible: ${a.eta}, ${b.eta}`);
+    expect(!(a.eta === 1 && b.eta === 1), `ETA stuck at 1 min (${a.eta}, ${b.eta})`);
+    expect(b.eta <= a.eta, `ETA increased (${a.eta} -> ${b.eta})`);
+
+    // 4. geometry: with the line near the top the continuation rect is EMPTY
+    if (a.lineY <= OFFSET) {
+      expect(a.contBottom <= a.contTop, `line at top but continuation not empty: ${JSON.stringify(a)}`);
+    }
+
+    // 5. geometry (the user's step2/step3): with the line at ~1/4 of the viewport, the continuation's
+    //    draw rect STARTS at the VIEWPORT'S TOP (posY) and ENDS at the line minus the offset
+    const g = await expectEventually(
+      async () => {
+        const st = await readState(app);
+        return st.lineY > vpDy / 4 && st.lineY < vpDy / 2 ? st : null;
+      },
+      { timeoutMs: 30000, intervalMs: 100, label: "line at 1/4 viewport" },
+    );
+    expect(g.contTop === g.posY, `continuation not anchored at viewport top: contTop=${g.contTop} posY=${g.posY}`);
+    expect(
+      Math.abs(g.contBottom - (g.posY + g.lineY - OFFSET)) <= 1,
+      `continuation bottom != line - offset: contBottom=${g.contBottom} posY=${g.posY} lineY=${g.lineY}`,
+    );
+
+    // 6. F8 (CmdAutoScrollSpeedUp via cmdId, dispatched through TestRunCommand) must make the line
+    //    advance FASTER — assert the BEHAVIOR (lineY delta over equal windows), not a reported field
     const speedUp = cmdId("CmdAutoScrollSpeedUp");
     const w1a = (await readState(app)).lineY;
     await sleep(1200);
@@ -105,8 +133,9 @@ export async function testit(): Promise<void> {
       `F8 did not make the line faster (window1=${delta1}px, window2=${delta2}px over equal 1200ms)`,
     );
 
-    // 4. more speed so a full cycle is reachable inside the bound, then wait for cycleCount >= 1
+    // 7. cycle: the position advances by exactly one viewport height and the line resets to the top
     for (let i = 0; i < 20; i++) await app.cmd(ControlCommand.TestRunCommand, [speedUp]);
+    const posBefore = (await readState(app)).posY;
     const cyc = await expectEventually(
       async () => {
         const st = await readState(app);
@@ -115,16 +144,20 @@ export async function testit(): Promise<void> {
       },
       { timeoutMs: 60000, intervalMs: 250, label: "autoroller cycle" },
     );
-    expect(cyc.contPage >= 2, "continuation page did not advance after cycle: " + cyc.contPage);
+    expect(
+      cyc.posY - posBefore >= vpDy - 2,
+      `position did not advance one viewport: posY ${posBefore} -> ${cyc.posY} (vpDy=${vpDy})`,
+    );
+    expect(cyc.lineY < vpDy / 2, `line not reset to top after cycle: lineY=${cyc.lineY} vpDy=${vpDy}`);
 
-    // 4. stop via the hook (action 2) -> active=0, mode=0
+    // 8. stop via the hook (action 2) -> active=0, mode=0
     const stopped = parseState(await app.cmd(ControlCommand.TestAutorollerState, [2]));
     expect(
       !!stopped && stopped.active === 0 && stopped.mode === 0,
       "autoroller did not stop: " + JSON.stringify(stopped),
     );
 
-    // 5. reading time credited to the profile (readSec >= 1 after flush-on-stop)
+    // 9. reading time credited to the profile (readSec >= 1 after flush-on-stop)
     const stats = await app.cmd(ControlCommand.TestSessionStatsDump, []);
     const secs: number[] = [];
     collectReadSecs(stats, secs);
@@ -134,7 +167,7 @@ export async function testit(): Promise<void> {
     );
 
     console.log(
-      `[autoroller-probe] line ${a.lineY} -> ${b.lineY}, speed ${b.lineSpeed} -> ${speedAfter}, cycle=${cyc.cycleCount}, contPage=${cyc.contPage}, eta ${etaA} -> ${etaB}, readSec=${JSON.stringify(secs)}`,
+      `[autoroller-probe] line ${a.lineY} -> ${b.lineY}, geom contTop=${g.contTop} contBottom=${g.contBottom} posY=${g.posY} lineY=${g.lineY}, speed ${delta1} -> ${delta2}px, cycle posY ${posBefore} -> ${cyc.posY} (vpDy=${vpDy}), eta ${a.eta} -> ${b.eta}, readSec=${JSON.stringify(secs)}`,
     );
   } finally {
     await app.close();

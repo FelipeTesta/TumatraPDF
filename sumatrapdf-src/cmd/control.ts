@@ -206,7 +206,8 @@ export enum ControlCommand {
   TestGetTabState = 120,
   // Autoroller state/control (test-only). Request: optional int32 action
   // (absent/0 = read, 1 = switch to Autoroller mode and start, 2 = stop).
-  // Response: ok, autorollerMode, active, lineY, lineSpeed, cycleCount, continuationPage, etaMinutes
+  // Response: ok, autorollerMode, active, lineY, lineSpeed, cycleCount, etaMinutes,
+  //           posY, vpDy, contTop, contBottom (canvas-client geometry)
   TestAutorollerState = 121,
 }
 

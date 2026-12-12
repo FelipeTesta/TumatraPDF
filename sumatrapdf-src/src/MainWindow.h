@@ -398,12 +398,11 @@ struct MainWindow {
         // decided) and when the resume happens.
         bool autoSuspendedByHold = false;
         // --- begin autoroller feature ---
-        bool autorollerMode = false;       // true when Autoroller mode is active (mutually exclusive with autoscroll)
-        float autorollerLineY = 0.0f;      // current line Y in canvas-client space (0 to viewPort.dy)
-        float autorollerLineSpeed = 0.0f;  // px per second (shared with autoscroll speed)
-        u64 autorollerLastTick = 0;        // time base for line animation
-        int autorollerCycleCount = 0;      // completed cycles (for ETA)
-        int autorollerContinuationPage = 0; // virtual page number being rendered above line
+        bool autorollerMode = false;      // true when Autoroller mode is active (mutually exclusive with autoscroll)
+        float autorollerLineY = 0.0f;     // current line Y in canvas-client space (0 to viewPort.dy)
+        float autorollerLineSpeed = 0.0f; // px per second (shared with autoscroll speed)
+        u64 autorollerLastTick = 0;       // time base for line animation
+        int autorollerCycleCount = 0;     // completed cycles; each advances the reading position one viewport
         // --- end autoroller feature ---
     } autoScroll;
     // Reading-stats webview path: per-window wall-clock reference so two
@@ -609,8 +608,8 @@ struct MainWindow {
         WindowTab* bgScrollTab = nullptr;
         LONG bgScrollEpoch = 0;
         int bgScrollPageNo = -1;
-        RectF bgScrollAnchor{};      // card bounds in page coords
-        int bgScrollYAtQueue = 0;    // dm->yOffset() when the target was queued
+        RectF bgScrollAnchor{};   // card bounds in page coords
+        int bgScrollYAtQueue = 0; // dm->yOffset() when the target was queued
         bool bgScrollApplied = false;
         // s64-R9p adaptive prewarmer (see Commands_Flashcard.cpp): EWMA of
         // per-advance card-switch cost (ms), updated at the [fc][perf]

@@ -40,6 +40,8 @@ extern "C" {
 #include "Menu.h"
 #include "Toolbar.h"
 #include "AutoScroll.h"
+#include "Canvas.h"
+#include "ReadingStats.h"
 #include "LinkFollow.h"
 #include "SelectTextKeyboard.h"
 #include "HomePage.h"
@@ -3363,8 +3365,13 @@ static void ExecuteControlRequest(ControlRequest* req) {
             AppendArgInt(req->results, (int)win->autoScroll.autorollerLineY);
             AppendArgInt(req->results, (int)win->autoScroll.autorollerLineSpeed);
             AppendArgInt(req->results, win->autoScroll.autorollerCycleCount);
-            AppendArgInt(req->results, win->autoScroll.autorollerContinuationPage);
             AppendArgInt(req->results, win->autoScroll.etaMinutes);
+            int gLineY = 0, gPosY = 0, gVpDy = 0, gContTop = 0, gContBottom = 0;
+            AutorollerGetGeometry(win, gLineY, gPosY, gVpDy, gContTop, gContBottom);
+            AppendArgInt(req->results, gPosY);       // reading position (viewPort.y, canvas-client)
+            AppendArgInt(req->results, gVpDy);       // viewport height
+            AppendArgInt(req->results, gContTop);    // continuation draw rect top (canvas-client)
+            AppendArgInt(req->results, gContBottom); // continuation draw rect bottom (== top when empty)
             AppendArgEnd(req->results);
             break;
         }

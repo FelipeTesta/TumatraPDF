@@ -792,18 +792,26 @@ void AutorollerToggle(MainWindow* win) {
             win->autoScroll.autorollerLineSpeed = AutoScrollPxPerSec(win);
             win->autoScroll.autorollerLastTick = win->autoScroll.startTick;
             win->autoScroll.autorollerCycleCount = 0;
-            // Continuation page = next virtual page
-            int currentPage = dm->CurrentPageNo();
-            int virtualPageCount = dm->VirtualPageCount();
-            win->autoScroll.autorollerContinuationPage =
-                (currentPage < virtualPageCount) ? currentPage + 1 : virtualPageCount;
-            // Pre-warm the continuation page tiles
-            gRenderCache->RequestRenderingSpeculativeTile(dm, win->autoScroll.autorollerContinuationPage);
+            // Continuation = the document content ONE VIEWPORT AHEAD of the current reading
+            // position (continuous layout, same as autoscroll). Its draw rect is computed from
+            // the position in AutorollerContinuationGeom — never CvtToScreen on a non-displayed page.
+            // Pre-warm the tiles of the page one viewport ahead.
+            {
+                Rect viewPort = dm->GetViewPort(); // CANVAS-CLIENT space; viewPort.y = reading position
+                int aheadY = viewPort.y + viewPort.dy;
+                int vPageCount = dm->VirtualPageCount();
+                for (int p = 1; p <= vPageCount; p++) {
+                    PageInfo* pi = dm->GetPageInfo(p);
+                    if (pi && pi->isShown && pi->pageOnScreen.Bottom() > aheadY) {
+                        gRenderCache->RequestRenderingSpeculativeTile(dm, p);
+                        break;
+                    }
+                }
+            }
             RecalcAutorollerEta(win);
             UpdateToolbarEtaText(win, win->autoScroll.etaMinutes);
             SetTimer(win->hwndCanvas, kContinuousAutoScrollTimerID, USER_TIMER_MINIMUM, nullptr);
-            LogInfo("[autoroller] start speed=%.2f contPage=%d", win->autoScroll.speedMultiplier,
-                    win->autoScroll.autorollerContinuationPage);
+            LogInfo("[autoroller] start speed=%.2f posY=%d", win->autoScroll.speedMultiplier, dm->GetViewPort().y);
             ReadingStatsResetTick(win);
         }
     } else {
@@ -855,15 +863,15 @@ void AutorollerContinuousTick(MainWindow* win, HWND hwnd) {
         ReadingStatsResetTick(win);
         return;
     }
-    // End of document check: if no continuation page, stop
-    int vPageCount = dm->VirtualPageCount();
-    if (win->autoScroll.autorollerContinuationPage > vPageCount) {
+    // End of document: the reading position reached the end of the continuous stream -> stop
+    if (dm->IsAtDocumentEnd()) {
         win->autoScroll.active = false;
         win->autoScroll.autorollerMode = false;
         KillTimer(hwnd, kContinuousAutoScrollTimerID);
         UpdateToolbarEtaText(win, -1);
         SetToolbarButtonCheckedState(win, CmdAutoScrollToggle, false);
         ReadingStatsFlush(true);
+        LogInfo("[autoroller] reached end of document, stopping");
         return;
     }
     // Timer check
@@ -897,16 +905,14 @@ void AutorollerContinuousTick(MainWindow* win, HWND hwnd) {
     win->autoScroll.autorollerLineSpeed = pxPerSec; // keep the reported speed live (F7/F8 change it)
     win->autoScroll.autorollerLineY += pxPerSec * elapsedSec;
     int viewPortDy = dm->GetViewPort().dy;
-    // Check if line reached bottom
+    // Line reached the bottom: the cycle ends and the reading POSITION advances by exactly ONE
+    // VIEWPORT HEIGHT (the same jump the autoscroll would have scrolled smoothly over that time),
+    // so the content that was revealed above the line becomes the viewport content (the illusion).
     if (win->autoScroll.autorollerLineY >= (float)viewPortDy) {
-        // Cycle complete: reset line, advance cycle count and continuation page
         win->autoScroll.autorollerLineY = 0.0f;
         win->autoScroll.autorollerCycleCount++;
-        int vPageCount2 = dm->VirtualPageCount();
-        int nextContPage = win->autoScroll.autorollerContinuationPage + 1;
-        // Check if we've reached the end of the document
-        if (nextContPage > vPageCount2) {
-            // End of document: stop Autoroller
+        if (dm->IsAtDocumentEnd()) {
+            // End of document: stop, no wrap
             win->autoScroll.active = false;
             win->autoScroll.autorollerMode = false;
             KillTimer(hwnd, kContinuousAutoScrollTimerID);
@@ -916,11 +922,8 @@ void AutorollerContinuousTick(MainWindow* win, HWND hwnd) {
             LogInfo("[autoroller] reached end of document, stopping");
             return;
         }
-        win->autoScroll.autorollerContinuationPage = nextContPage;
-        // Pre-warm the new continuation page
-        gRenderCache->RequestRenderingSpeculativeTile(dm, win->autoScroll.autorollerContinuationPage);
-        LogInfo("[autoroller] cycle=%d contPage=%d", win->autoScroll.autorollerCycleCount,
-                win->autoScroll.autorollerContinuationPage);
+        win->MoveDocBy(0, viewPortDy); // continuous layout: page turn or in-page scroll, one viewport
+        LogInfo("[autoroller] cycle=%d posY=%d", win->autoScroll.autorollerCycleCount, dm->GetViewPort().y);
     }
     // Recompute ETA
     RecalcAutorollerEta(win);
@@ -934,7 +937,89 @@ void AutorollerContinuousTick(MainWindow* win, HWND hwnd) {
     }
 }
 
-// Paint the continuation page content above the descending line
+// Compute the continuation geometry for the Autoroller, in canvas-client space (the same space
+// pageOnScreen uses: the visible viewport is the viewPort rect, its top = viewPort.y).
+// The continuation = the continuous-stream content ONE VIEWPORT AHEAD of the current reading
+// position (viewPort.y + viewPort.dy) — the rest of the current page if it is taller than the
+// viewport, otherwise the next page/column. It is drawn ANCHORED AT THE VIEWPORT'S TOP
+// (viewPort.y) and clipped to the area ABOVE the descending line, minus the offset gap.
+// We never call CvtToScreen on a non-displayed page: the continuation page is found by scanning
+// the displayed pages' valid pageOnScreen rects for the first one reaching past aheadY.
+static bool AutorollerContinuationGeom(MainWindow* win, Rect& drawRect, Rect& anchoredPageOnScreen, int& contPageNo) {
+    auto dm = win->AsFixed();
+    if (!dm) {
+        return false;
+    }
+    Rect viewPort = dm->GetViewPort(); // CANVAS-CLIENT space; viewPort.y = current reading position
+    int lineY = (int)win->autoScroll.autorollerLineY;
+    int offset = gGlobalPrefs->autorollerContinuationOffset;
+    int avail = lineY - offset;
+    if (avail <= 0) {
+        return false; // line at the top: nothing above it
+    }
+    int aheadY = viewPort.y + viewPort.dy; // canvas-client y where the one-viewport-ahead content starts
+    int vPageCount = dm->VirtualPageCount();
+    PageInfo* contPi = nullptr;
+    int foundPage = 0;
+    for (int p = 1; p <= vPageCount; p++) {
+        PageInfo* pi = dm->GetPageInfo(p);
+        if (pi && pi->isShown && pi->pageOnScreen.Bottom() > aheadY) {
+            contPi = pi;
+            foundPage = p;
+            break;
+        }
+    }
+    if (!contPi) {
+        return false; // no content one viewport ahead (end of document)
+    }
+    Rect pageRect = contPi->pageOnScreen; // CANVAS-CLIENT, valid rect of a displayed page
+    float zoom = dm->GetZoomReal(foundPage);
+    // TC2: column offset between the current page and the continuation page, in device px
+    float colX = 0.0f;
+    int curPage = dm->CurrentPageNo();
+    if (dm->IsViewportCropV2Active()) {
+        float curColX, contColX;
+        dm->ColumnOffsetXForPage(curPage, &curColX);
+        dm->ColumnOffsetXForPage(foundPage, &contColX);
+        colX = (contColX - curColX) * zoom;
+    }
+    // Anchor at the viewport top: shift the page's rect UP by one viewport height, so the content
+    // at aheadY lands exactly at viewPort.y (the viewport's top in canvas-client space).
+    Rect anchored = {pageRect.x + (int)colX, pageRect.y - viewPort.dy, pageRect.dx, pageRect.dy};
+    // Clip to the area above the line (minus the offset gap)
+    Rect above = {viewPort.x, viewPort.y, viewPort.dx, avail};
+    Rect isect = anchored.Intersect(above);
+    if (isect.IsEmpty()) {
+        return false;
+    }
+    drawRect = isect;
+    anchoredPageOnScreen = anchored;
+    contPageNo = foundPage;
+    return true;
+}
+
+// Report the geometry for the test hook (the same numbers the paint uses)
+void AutorollerGetGeometry(MainWindow* win, int& lineY, int& posY, int& vpDy, int& contTop, int& contBottom) {
+    lineY = win ? (int)win->autoScroll.autorollerLineY : 0;
+    auto dm = win ? win->AsFixed() : nullptr;
+    if (!dm) {
+        posY = vpDy = contTop = contBottom = 0;
+        return;
+    }
+    Rect viewPort = dm->GetViewPort(); // CANVAS-CLIENT; viewPort.y = reading position
+    posY = viewPort.y;
+    vpDy = viewPort.dy;
+    Rect drawRect, anchored;
+    int contPage = 0;
+    if (AutorollerContinuationGeom(win, drawRect, anchored, contPage)) {
+        contTop = drawRect.y;
+        contBottom = drawRect.Bottom();
+    } else {
+        contTop = contBottom = -1; // empty: nothing above the line
+    }
+}
+
+// Paint the continuation content above the descending line, anchored at the viewport's top
 void AutorollerPaintContinuation(MainWindow* win, HDC hdc) {
     if (!win->autoScroll.autorollerMode || !win->autoScroll.active) {
         return;
@@ -943,116 +1028,45 @@ void AutorollerPaintContinuation(MainWindow* win, HDC hdc) {
     if (!dm) {
         return;
     }
-    int contPage = win->autoScroll.autorollerContinuationPage;
-    int vPageCount = dm->VirtualPageCount();
-    if (contPage <= 0 || contPage > vPageCount) {
-        return;
-    }
-    // Get the current displayed page's on-screen rect (CANVAS-CLIENT space)
-    // The continuation page is NOT displayed, so we CANNOT use CvtToScreen on it.
-    // Instead, anchor the continuation rect to the current page's on-screen rect.
-    int currentPage = dm->CurrentPageNo();
-    PageInfo* curPi = dm->GetPageInfo(currentPage);
-    if (!curPi || !curPi->isShown) {
-        return;
-    }
-    Rect curPageOnScreen = curPi->pageOnScreen; // CANVAS-CLIENT space (valid, current page is displayed)
+    Rect viewPort = dm->GetViewPort(); // CANVAS-CLIENT space
+    Rect drawRect, contPageOnScreen;
+    int contPage = 0;
+    bool hasCont = AutorollerContinuationGeom(win, drawRect, contPageOnScreen, contPage);
+    if (hasCont) {
+        int rotation = dm->GetRotation();
+        float zoom = dm->GetZoomReal(contPage);
+        USHORT targetRes = gRenderCache->GetTileRes(dm, contPage);
+        USHORT maxRes = gRenderCache->GetMaxTileRes(dm, contPage, rotation);
+        maxRes = std::max(maxRes, targetRes);
+        // Blit the continuation page's tiles. GetTileOnScreen is fed the page rect SHIFTED UP by
+        // one viewport (contPageOnScreen), so the tile rects come out in the anchored space and the
+        // content one viewport ahead lands at the viewport's top. Clip to the area above the line.
 
-    // Get continuation page's media box in PAGE coords (trimmed)
-    RectF contPageRect = dm->PageMediaBox(contPage); // PAGE coords
-
-    // Get current page's media box in PAGE coords (trimmed)
-    RectF curPageRect = dm->PageMediaBox(currentPage); // PAGE coords
-
-    // Compute zoom for current page (same for all pages in continuous mode)
-    float zoom = dm->GetZoomReal(currentPage);
-
-    // The continuation page starts directly below the current page in canvas space.
-    // In PAGE coords: contPageRect is positioned relative to curPageRect.
-    // The vertical gap between pages in PAGE coords = (curPageOnScreen.dy / zoom) = curPageRect.dy (same height since
-    // same zoom) Actually, pageOnScreen already includes the zoom. The next page starts at curPageOnScreen.Bottom() in
-    // CANVAS-CLIENT.
-
-    // Compute continuation page rect in CANVAS-CLIENT space:
-    // x = curPageOnScreen.x (same column x)
-    // y = curPageOnScreen.Bottom() (starts right after current page)
-    // width = contPageRect.dx * zoom
-    // height = contPageRect.dy * zoom
-    // But we must account for TC2 column offset if the continuation page is in a different column
-    float colX = 0.0f;
-    if (dm->IsViewportCropV2Active()) {
-        float curColX, contColX;
-        dm->ColumnOffsetXForPage(currentPage, &curColX);
-        dm->ColumnOffsetXForPage(contPage, &contColX);
-        colX = (contColX - curColX) * zoom; // column offset in device pixels
-    }
-
-    int contPageTop = curPageOnScreen.Bottom();
-    int contPageLeft = curPageOnScreen.x + (int)colX;
-    int contPageWidth = (int)(contPageRect.dx * zoom);
-    int contPageHeight = (int)(contPageRect.dy * zoom);
-
-    Rect screenRect = {contPageLeft, contPageTop, contPageWidth, contPageHeight};
-    // Clamp to viewport
-    Rect viewPort = dm->GetViewPort();
-    screenRect = screenRect.Intersect(viewPort);
-
-    // Only draw above the line
-    int lineY = (int)win->autoScroll.autorollerLineY;
-    if (lineY <= screenRect.y) {
-        return; // line is above the continuation page rect
-    }
-    int drawBottom = std::min(screenRect.Bottom(), lineY);
-    int drawHeight = drawBottom - screenRect.y;
-    if (drawHeight <= 0) {
-        return;
-    }
-    Rect drawRect = {screenRect.x, screenRect.y, screenRect.dx, drawHeight};
-    // Apply 10px offset from the bottom of the continuation content (in device pixels)
-    int offset = gGlobalPrefs->autorollerContinuationOffset;
-    if (offset > 0 && drawRect.dy > offset) {
-        drawRect.dy -= offset;
-    }
-    // Blit cached tiles for the continuation page
-    int rotation = dm->GetRotation();
-    USHORT targetRes = gRenderCache->GetTileRes(dm, contPage);
-    USHORT maxRes = gRenderCache->GetMaxTileRes(dm, contPage, rotation);
-    maxRes = std::max(maxRes, targetRes);
-
-    // Iterate tiles and blit those intersecting the draw rect
-    // Compute the tile rect for the continuation page in CANVAS-CLIENT space
-    // The tile helper takes pageOnScreen in canvas-client coords - use our anchored screenRect
-    // For tile rects, we need the page's on-screen rect that matches the tile grid.
-    // The tile grid is based on the page's media box at the given zoom.
-    // We can use a synthetic pageOnScreen that matches our anchored rect.
-    // The tile helper computes: GetTileRectDevice (PAGE->device pixels) + Offset(pageOnScreen.x, pageOnScreen.y)
-    // So we need to pass a pageOnScreen that matches our screenRect.
-    // Since screenRect is already the page rect in canvas-client, use it as pageOnScreen.
-    Rect contPageOnScreen = screenRect; // CANVAS-CLIENT space, matches our anchored rect
-
-    for (USHORT res = 0; res <= targetRes; res++) {
-        int tilesX = 1 << res;
-        int tilesY = 1 << res;
-        for (int tileY = 0; tileY < tilesY; tileY++) {
-            for (int tileX = 0; tileX < tilesX; tileX++) {
-                TilePosition tile(res, (USHORT)tileY, (USHORT)tileX);
-                Rect tileOnScreen = RenderCache::GetTileOnScreen(dm, contPage, rotation, zoom, tile, contPageOnScreen,
-                                                                 dm->marginTrimEnabled);
-                Rect isect = drawRect.Intersect(tileOnScreen);
-                if (isect.IsEmpty()) {
-                    continue;
-                }
-                bool renderOutOfDateCue = false;
-                bool renderedReplacement = false;
-                int renderDelay = gRenderCache->PaintTile(hdc, isect, dm, contPage, tile, tileOnScreen, true,
-                                                          &renderOutOfDateCue, &renderedReplacement);
-                if (renderDelay != 0) {
-                    // Tile not ready, will be filled in on next paint
+        for (USHORT res = 0; res <= targetRes; res++) {
+            int tilesX = 1 << res;
+            int tilesY = 1 << res;
+            for (int tileY = 0; tileY < tilesY; tileY++) {
+                for (int tileX = 0; tileX < tilesX; tileX++) {
+                    TilePosition tile(res, (USHORT)tileY, (USHORT)tileX);
+                    Rect tileOnScreen = RenderCache::GetTileOnScreen(dm, contPage, rotation, zoom, tile,
+                                                                     contPageOnScreen, dm->marginTrimEnabled);
+                    Rect isect = drawRect.Intersect(tileOnScreen);
+                    if (isect.IsEmpty()) {
+                        continue;
+                    }
+                    bool renderOutOfDateCue = false;
+                    bool renderedReplacement = false;
+                    int renderDelay = gRenderCache->PaintTile(hdc, isect, dm, contPage, tile, tileOnScreen, true,
+                                                              &renderOutOfDateCue, &renderedReplacement);
+                    if (renderDelay != 0) {
+                        // Tile not ready, will be filled in on next paint
+                    }
                 }
             }
         }
     }
     // Draw the descending line (2px)
+    int lineY = (int)win->autoScroll.autorollerLineY;
     COLORREF lineColor = ThemeWindowTextColor();
     HPEN hPen = CreatePen(PS_SOLID, 2, lineColor);
     HPEN hOldPen = (HPEN)SelectObject(hdc, hPen);
@@ -1072,31 +1086,18 @@ void RecalcAutorollerEta(MainWindow* win) {
         return;
     }
     float pxPerSec = AutoScrollPxPerSec(win);
-    // The Autoroller does NOT scroll the canvas. The "progress" is virtual:
-    // Each cycle covers one viewport height of content.
-    // Total content height in canvas pixels = sum of all visible page heights in canvas space.
-    // We approximate by: (number of virtual pages) * (average page height in canvas px).
-    // A more precise formula:
-    // remaining = (total virtual pages - current page index - 1) * (viewport height)
-    //           + (1 - lineY/viewPortDy) * viewport height
-    // But the virtual page index for ETA is: cycleCount + (lineY / viewPortDy)
-    // remaining virtual pages = virtualPageCount - (cycleCount + lineY/viewPortDy) - 1
-    // remainingPx = remaining virtual pages * viewPortDy
-
-    int vPageCount = dm->VirtualPageCount();
-    int viewPortDy = dm->GetViewPort().dy;
-    if (vPageCount <= 0 || viewPortDy <= 0) {
+    // Position model: the remaining distance is the continuous content from the current reading
+    // position (viewPort.y) plus the line progress (lineY) to the end of the document, in canvas px.
+    Rect viewPort = dm->GetViewPort();     // CANVAS-CLIENT space; viewPort.y = reading position
+    int canvasDy = dm->GetCanvasSize().dy; // CANVAS space total height
+    if (canvasDy <= 0 || viewPort.dy <= 0) {
         win->autoScroll.etaMinutes = 0;
         return;
     }
-    // Current virtual page index (1-based): cycleCount + (lineY / viewPortDy) + 1
-    float virtualPagesDone =
-        (float)win->autoScroll.autorollerCycleCount + (win->autoScroll.autorollerLineY / (float)viewPortDy);
-    float remainingVirtualPages = (float)vPageCount - virtualPagesDone - 1.0f;
-    if (remainingVirtualPages < 0.0f) {
-        remainingVirtualPages = 0.0f;
+    float remainingPx = (float)canvasDy - ((float)viewPort.y + win->autoScroll.autorollerLineY);
+    if (remainingPx < 0.0f) {
+        remainingPx = 0.0f;
     }
-    float remainingPx = remainingVirtualPages * (float)viewPortDy;
 
     if (remainingPx <= 0 || pxPerSec <= 0) {
         win->autoScroll.etaMinutes = 0;
