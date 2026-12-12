@@ -1,3 +1,25 @@
+## 2026-12-12 (s93) — The F7 profile checksum verifies its own files; the full user_data restored
+
+### Fixed
+- The F7 profile checksum could NEVER verify a file the app had written: the write-time and the verify-time blanked texts differed (the blanker appended quotes after the opening quote, `TrimWSInPlace` memmoves the very buffer that was being hashed, `ProfReadChecksumTemp` returned a dead stack buffer, and `StrL` on a `const char*` yielded the length 7). Every profile was therefore rejected as "corrupt" → `ProfileDataEnsureLoaded` set `primaryParsedOk = false` → the app fell back to the newest rolling-backup slot and SAVED that stale copy over the good profile. The user's full `user_data` was silently replaced by a reduced one (569 SRS states → 16; 316 per-book entries → 0).
+- One canonical scheme now: the writer emits a 32-char placeholder, hashes the file AS WRITTEN, and substitutes the MD5 hex into the same span; the verifier locates the stored hex with a pure pointer scan (no buffer mutation) and hashes the text with the SAME placeholder in place → both sides hash byte-identical text.
+- A checksum mismatch is a corruption SIGNAL, not a gate: the parsed content is kept, the mismatch is logged, and the rejected bytes are preserved aside as `<profile>.corrupt-<yyyyMMdd-hhmmss>.json` before anything can overwrite them. The rolling-backup fallback now applies ONLY to an unparseable file.
+- The `.tmt` container's profile entry goes through the same verify: when it fails but the loose profile parses and verifies, the loose one wins and is re-imported into the container (logged).
+
+### Restored
+- The live profile at `G:\Meu Drive\DriveSyncFiles\TumatraPDF\tumatraPDF-data_1.json` was merged back from the 10:35 snapshot plus the session state of the day: **569 SRS states** (16 from the day + 553 from the snapshot), **316 per-book entries** (23 non-zero: 58,056 s reading, 8,606 s study, 525 cards), and the `readingStats` / `fcStats` / `perDoc` blocks intact. The loose stats sidecars were never touched (identical sha256 + mtime before and after the container migration).
+- The live profile was also TRUNCATED (it ended mid-key with a NUL byte — the app parsed the corrupt entry and re-emitted it on every save). The merge skipped that partial entry; the restored file is complete.
+
+### Verified
+- `tests/ad-hoc-profile-checksum.ts` phases V1/V2: fail-before on the base (`V1 FAIL: app-written checksum does not verify under the canonical scheme`) → pass-after (`RESULT|PASS|ad-hoc-profile-checksum`: checksum OK, md5 true, container == loose, the `.corrupt-<ts>.json` aside present, NO backup fallback).
+- `bun cmd/build-test.ts` → 0 errors, 0 warnings. `bun scripts/verify-batch.ts --fast tests/ad-hoc-profile-checksum.ts` → GATE GREEN. `bun tests/run.ts --suite gate --no-build` → 17 passed, 0 failed. `bun tests/lint-manifest.ts` → PASS. FULL landing gate on `main` → GATE GREEN (6/6).
+
+### Notes
+- The container file mtime is the freshness proxy for the profile entry — a later successful write of another entry bumps it and can mask a failed profile write (known approximation; the profile is rewritten on every save).
+- Two data roots: the installed app uses the configured `DriveSyncFiles` root, the portable copy uses its own → the bridge between the instances is the Profile Sync.
+
+---
+
 ## 2026-12-11 (s92) — The .tmt container carries the profile; Trim Config becomes a gear
 
 ### Added
