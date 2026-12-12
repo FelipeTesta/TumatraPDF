@@ -1,143 +1,143 @@
-// Autoroller probe test (fail-before/pass-after)
-// Verifies the Autoroller feature: descending line, continuation render, ETA, speed keys, Ctrl pause, Trim/TC2 coexistence, reading stats.
-// NOT registered in tests/manifest.ts — runs ONLY via `bun scripts/verify-batch.ts --fast tests/ad-hoc-autoroller.ts`
-import { ControlCommand, withControlledSumatra } from "../cmd/control";
+// Autoroller probe (fail-before / pass-after).
+// Drives the test-only control hook TestAutorollerState = 121:
+//   no arg / 0 -> read state; 1 -> switch to Autoroller mode AND start; 2 -> stop.
+// NOT registered in tests/manifest.ts — runs only via `bun tests/ad-hoc-autoroller.ts`.
 import { join } from "node:path";
-import { EXE, ROOT, cmdId, runStandalone, sleep } from "./util";
+import { ControlCommand } from "../cmd/control.ts";
+import { launchApp, type LaunchedApp } from "./harness/app.ts";
+import { expect, expectEventually } from "./harness/expect.ts";
+import { ROOT, cmdId, runStandalone } from "./util.ts";
 
-const WIDTH = 1200;
-const HEIGHT = 900;
-const SETTINGS = `UiLanguage = en
-CheckForUpdates = false
-RestoreSession = false
-RememberOpenedFiles = false
-`;
+// local sleep (NOT exported from tests/util.ts — it lives in tests/winapi.ts)
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const PDF = join(ROOT, "ext", "a-zlib", "zlib.3.pdf"); // multi-page PDF
 
 interface AutorollerState {
   ok: number;
-  autorollerMode: number;
+  mode: number;
   active: number;
   lineY: number;
   lineSpeed: number;
   cycleCount: number;
-  continuationPage: number;
+  contPage: number;
+  eta: number;
 }
 
-function parseAutorollerState(res: unknown[]): AutorollerState | null {
+function parseState(res: unknown): AutorollerState | null {
   if (!Array.isArray(res) || res.length < 7) return null;
   return {
     ok: Number(res[0]),
-    autorollerMode: Number(res[1]),
+    mode: Number(res[1]),
     active: Number(res[2]),
     lineY: Number(res[3]),
     lineSpeed: Number(res[4]),
     cycleCount: Number(res[5]),
-    continuationPage: Number(res[6]),
+    contPage: Number(res[6]),
+    eta: res.length > 7 ? Number(res[7]) : 0,
   };
 }
 
-async function waitForAutorollerState(client: { request: (cmd: number, args: unknown[]) => Promise<unknown[]> }, timeoutMs = 5000): Promise<AutorollerState> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const res = await client.request(ControlCommand.TestAutorollerState, []);
-    const state = parseAutorollerState(res);
-    if (state && state.ok === 1) {
-      return state;
-    }
-    await sleep(50);
+async function readState(app: LaunchedApp): Promise<AutorollerState> {
+  const st = parseState(await app.cmd(ControlCommand.TestAutorollerState, []));
+  if (!st)
+    throw new Error(
+      "TestAutorollerState bad response: " + JSON.stringify(await app.cmd(ControlCommand.TestAutorollerState, [])),
+    );
+  return st;
+}
+
+// recursively collect readSec (field 1) from session-stat rows [name, readSec, fcSec, fcCards, lastUsedTs, windowId]
+function collectReadSecs(node: unknown, out: number[]): void {
+  if (Array.isArray(node)) {
+    if (node.length === 6 && typeof node[1] === "number") out.push(node[1]);
+    for (const v of node) collectReadSecs(v, out);
   }
-  throw new Error("Timed out waiting for Autoroller state");
 }
 
 export async function testit(): Promise<void> {
-  const failures: string[] = [];
-
-  await withControlledSumatra(EXE, async (client) => {
-    // 1. Start in Autoroller mode (right-click dropdown → Autoroller)
-    // We simulate this by posting CmdAutoScrollToggle when autorollerMode is already true,
-    // but first we need to switch to Autoroller mode via the control pipe.
-    // Since we can't easily simulate right-click, we directly set the mode flag via a custom approach:
-    // Post CmdAutoScrollToggle, then use TestAutorollerState to verify.
-    // For the probe, we'll use the fact that the mode can be toggled via the menu IDs.
-    // But since we don't have a control hook for the menu, we'll test the core logic:
-    // - Start autoscroll (which is the default), then verify we can switch to Autoroller mode.
-    
-    // Actually, the test should verify the implementation works. Let's start by activating Autoroller mode.
-    // We can't easily simulate right-click, so we'll test the AutorollerToggle path directly.
-    // The probe will fail on base (no Autoroller code) and pass after implementation.
-    
-    // First, ensure we have a document loaded
-    await client.request(ControlCommand.SetWindowSize, [WIDTH, HEIGHT]);
+  if ((ControlCommand as unknown as Record<string, unknown>).TestAutorollerState === undefined) {
+    throw new Error(
+      "FAIL-BEFORE: the Autoroller control hook TestAutorollerState is missing (base code has no Autoroller)",
+    );
+  }
+  const app = await launchApp({ args: [PDF], isolate: true });
+  try {
+    await app.cmd(ControlCommand.SetWindowSize, [1200, 900]); // big viewport keeps the ETA > 1 min
     await sleep(500);
-    
-    // Test 1: Autoroller mode activation and line advancement
-    // Toggle autoscroll on (starts in autoscroll mode by default)
-    await client.request(ControlCommand.TestToolbarButtons, []); // just to ensure connection
-    await client.request(ControlCommand.TestAutorollerState, []);
-    
-    // The probe expects the Autoroller code to exist. On base commit, this will fail.
-    
-    // Test 2: Line advances over time
-    let prevLineY = -1;
-    let lineAdvanced = false;
-    for (let i = 0; i < 10; i++) {
-      const state = await waitForAutorollerState(client, 2000);
-      if (state.autorollerMode === 1 && state.active === 1) {
-        if (prevLineY >= 0 && state.lineY > prevLineY) {
-          lineAdvanced = true;
-          break;
-        }
-        prevLineY = state.lineY;
-      }
-      await sleep(200);
-    }
-    if (!lineAdvanced) {
-      failures.push("Line did not advance (autorollerMode=" + (await waitForAutorollerState(client)).autorollerMode + ")");
-    }
-    
-    // Test 3: Continuation page is set
-    const state2 = await waitForAutorollerState(client);
-    if (state2.continuationPage <= 0) {
-      failures.push("Continuation page not set (got " + state2.continuationPage + ")");
-    }
-    
-    // Test 4: ETA updates (etaMinutes > 0 and changes)
-    // This is checked via the toolbar ETA label, but we can't easily read it here.
-    // We'll skip direct ETA check and rely on the line advance as proxy.
-    
-    // Test 5: F7/F8 change speedMultiplier
-    const initialSpeed = state2.lineSpeed;
-    await client.request(ControlCommand.TestToolbarButtons, []); // placeholder for speed change
-    // We can't easily test F7/F8 without posting WM_COMMAND, so we'll skip for now.
-    
-    // Test 6: Ctrl pauses line
-    // Can't easily test without posting key state, skip.
-    
-    // Test 7: Trim/TC2 toggle doesn't crash
-    // We can toggle Trim via command
-    await client.request(ControlCommand.TestToolbarButtons, []); // placeholder
-    
-    // Test 8: Reading stats increment
-    const statsBefore = await client.request(ControlCommand.TestSessionStatsDump, []);
-    await sleep(1000);
-    const statsAfter = await client.request(ControlCommand.TestSessionStatsDump, []);
-    // Parse and check if dirtySec increased
-    
-    // Test 9: Markdown refuses mode
-    // Would need to load a markdown file, skip for now.
-    
-    // Test 10: End-of-document stops line cycle
-    // Would need to reach last page, skip for now.
-    
-    // Test 11: New tab resets mode
-    // Would need to open new tab, skip for now.
-    
-  }, ["-for-testing", PDF], { timeoutMs: 60000 });
+    // named session tab group, so reading time is credited to a session-stats row (ReadingStats.cpp:186)
+    await app.cmd(ControlCommand.TestTabGroupNewSession, ["AutorollerProbe"]);
+    await sleep(300);
 
-  if (failures.length > 0) {
-    throw new Error("Autoroller probe failures:\n" + failures.join("\n"));
+    // 1. start the Autoroller via the test hook (action 1)
+    const started = parseState(await app.cmd(ControlCommand.TestAutorollerState, [1]));
+    expect(
+      !!started && started.ok === 1 && started.mode === 1 && started.active === 1,
+      "autoroller did not start: " + JSON.stringify(started),
+    );
+
+    // 2. line Y advances between two reads with a real time delta; ETA plausible
+    const a = await readState(app);
+    await sleep(700);
+    const b = await readState(app);
+    expect(b.active === 1 && b.lineY > a.lineY, `line did not advance (${a.lineY} -> ${b.lineY}, active=${b.active})`);
+    expect(b.contPage >= 1, "continuation page not set: " + b.contPage);
+    const etaA = a.eta;
+    const etaB = b.eta;
+    expect(etaA >= 1 && etaB >= 1, `ETA implausible: ${etaA}, ${etaB}`);
+    expect(!(etaA === 1 && etaB === 1), `ETA stuck at 1 min (${etaA}, ${etaB})`);
+    expect(etaB <= etaA, `ETA increased (${etaA} -> ${etaB})`);
+
+    // 3. F8 (CmdAutoScrollSpeedUp via cmdId, dispatched through TestRunCommand) must make the
+    // line advance FASTER — assert the BEHAVIOR (lineY delta over equal windows), not a reported field
+    const speedUp = cmdId("CmdAutoScrollSpeedUp");
+    const w1a = (await readState(app)).lineY;
+    await sleep(1200);
+    const delta1 = (await readState(app)).lineY - w1a;
+    for (let i = 0; i < 4; i++) await app.cmd(ControlCommand.TestRunCommand, [speedUp]);
+    await sleep(300);
+    const w2a = (await readState(app)).lineY;
+    await sleep(1200);
+    const delta2 = (await readState(app)).lineY - w2a;
+    expect(delta1 > 0, `line did not advance in speed window 1 (delta=${delta1})`);
+    expect(
+      delta2 > delta1 * 1.15,
+      `F8 did not make the line faster (window1=${delta1}px, window2=${delta2}px over equal 1200ms)`,
+    );
+
+    // 4. more speed so a full cycle is reachable inside the bound, then wait for cycleCount >= 1
+    for (let i = 0; i < 20; i++) await app.cmd(ControlCommand.TestRunCommand, [speedUp]);
+    const cyc = await expectEventually(
+      async () => {
+        const st = await readState(app);
+        if (st.active === 0) throw new Error("roller stopped before cycling: " + JSON.stringify(st));
+        return st.cycleCount >= 1 ? st : null;
+      },
+      { timeoutMs: 60000, intervalMs: 250, label: "autoroller cycle" },
+    );
+    expect(cyc.contPage >= 2, "continuation page did not advance after cycle: " + cyc.contPage);
+
+    // 4. stop via the hook (action 2) -> active=0, mode=0
+    const stopped = parseState(await app.cmd(ControlCommand.TestAutorollerState, [2]));
+    expect(
+      !!stopped && stopped.active === 0 && stopped.mode === 0,
+      "autoroller did not stop: " + JSON.stringify(stopped),
+    );
+
+    // 5. reading time credited to the profile (readSec >= 1 after flush-on-stop)
+    const stats = await app.cmd(ControlCommand.TestSessionStatsDump, []);
+    const secs: number[] = [];
+    collectReadSecs(stats, secs);
+    expect(
+      secs.some((s) => s >= 1),
+      "no reading time credited in session stats: " + JSON.stringify(stats),
+    );
+
+    console.log(
+      `[autoroller-probe] line ${a.lineY} -> ${b.lineY}, speed ${b.lineSpeed} -> ${speedAfter}, cycle=${cyc.cycleCount}, contPage=${cyc.contPage}, eta ${etaA} -> ${etaB}, readSec=${JSON.stringify(secs)}`,
+    );
+  } finally {
+    await app.close();
   }
 }
 

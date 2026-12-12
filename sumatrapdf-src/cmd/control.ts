@@ -204,6 +204,9 @@ export enum ControlCommand {
   // cardX..cardY2 are the card's rect in VIEWPORT coords, computed as
   // dm->CvtToScreen(cardVirtualPage, card.bounds))
   TestGetTabState = 120,
+  // Autoroller state/control (test-only). Request: optional int32 action
+  // (absent/0 = read, 1 = switch to Autoroller mode and start, 2 = stop).
+  // Response: ok, autorollerMode, active, lineY, lineSpeed, cycleCount, continuationPage, etaMinutes
   TestAutorollerState = 121,
 }
 

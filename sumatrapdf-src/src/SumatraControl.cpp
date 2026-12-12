@@ -39,6 +39,7 @@ extern "C" {
 #include "FindWindow.h"
 #include "Menu.h"
 #include "Toolbar.h"
+#include "AutoScroll.h"
 #include "LinkFollow.h"
 #include "SelectTextKeyboard.h"
 #include "HomePage.h"
@@ -569,7 +570,8 @@ enum class ControlCmd : u16 {
     TestGetTabState = 120,
     // Report the Autoroller state for testing.
     // Request: none
-    // Response: int32 ok, int32 autorollerMode, int32 active, int32 lineY, int32 lineSpeed, int32 cycleCount, int32 continuationPage
+    // Response: int32 ok, int32 autorollerMode, int32 active, int32 lineY, int32 lineSpeed, int32 cycleCount, int32
+    // continuationPage
     TestAutorollerState = 121,
 };
 
@@ -2178,7 +2180,8 @@ static void ExecuteControlRequest(ControlRequest* req) {
             // top-of-page card can never be centered, which would make centering
             // assertions impossible.
             static int sTestCardOffset = 0;
-            RectF rect(200.0f + sTestCardOffset * 10.0f, 400.0f + sTestCardOffset * 10.0f, 300.0f + sTestCardOffset * 10.0f, 450.0f + sTestCardOffset * 10.0f);
+            RectF rect(200.0f + sTestCardOffset * 10.0f, 400.0f + sTestCardOffset * 10.0f,
+                       300.0f + sTestCardOffset * 10.0f, 450.0f + sTestCardOffset * 10.0f);
             sTestCardOffset++;
             Vec<RectF> rects;
             rects.Append(rect);
@@ -3325,14 +3328,35 @@ static void ExecuteControlRequest(ControlRequest* req) {
         }
 
         case ControlCmd::TestAutorollerState: {
-            // Report the Autoroller state for testing.
-            // Request: none
-            // Response: int32 ok, int32 autorollerMode, int32 active, int32 lineY, int32 lineSpeed, int32 cycleCount, int32 continuationPage
+            // Report/control the Autoroller state for testing (test-only hook).
+            // Request: optional int32 action (absent or 0 = read state, 1 = switch to Autoroller mode and start, 2 =
+            // stop) Response: int32 ok, int32 autorollerMode, int32 active, int32 lineY, int32 lineSpeed, int32
+            // cycleCount, int32 continuationPage, int32 etaMinutes
             if (len(gWindows) == 0) {
                 AppendError(req, "TestAutorollerState no-window");
                 break;
             }
             MainWindow* win = gWindows[0];
+            i32 action = 0;
+            if (IntArg(req, 0, action)) {
+                if (action == 1) {
+                    // test-only: enter Autoroller mode and start it (same path as the toolbar toggle)
+                    if (!win->autoScroll.autorollerMode) {
+                        AutorollerToggle(win);
+                    } else if (!win->autoScroll.active) {
+                        win->autoScroll.active = true;
+                        SetTimer(win->hwndCanvas, kContinuousAutoScrollTimerID, USER_TIMER_MINIMUM, nullptr);
+                    }
+                } else if (action == 2) {
+                    // test-only: explicit stop, robust against mode/active skew
+                    win->autoScroll.autorollerMode = false;
+                    win->autoScroll.active = false;
+                    KillTimer(win->hwndCanvas, kContinuousAutoScrollTimerID);
+                    UpdateToolbarEtaText(win, -1);
+                    SetToolbarButtonCheckedState(win, CmdAutoScrollToggle, false);
+                    ReadingStatsFlush(true);
+                }
+            }
             AppendArgInt(req->results, 1); // ok
             AppendArgInt(req->results, win->autoScroll.autorollerMode ? 1 : 0);
             AppendArgInt(req->results, win->autoScroll.active ? 1 : 0);
@@ -3340,6 +3364,7 @@ static void ExecuteControlRequest(ControlRequest* req) {
             AppendArgInt(req->results, (int)win->autoScroll.autorollerLineSpeed);
             AppendArgInt(req->results, win->autoScroll.autorollerCycleCount);
             AppendArgInt(req->results, win->autoScroll.autorollerContinuationPage);
+            AppendArgInt(req->results, win->autoScroll.etaMinutes);
             AppendArgEnd(req->results);
             break;
         }

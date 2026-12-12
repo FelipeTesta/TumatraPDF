@@ -6896,7 +6896,11 @@ static void OnTimer(MainWindow* win, HWND hwnd, WPARAM timerId) {
             break;
 
         case kContinuousAutoScrollTimerID:
-            AutoScrollContinuousTick(win, hwnd);
+            if (win->autoScroll.autorollerMode) {
+                AutorollerContinuousTick(win, hwnd);
+            } else {
+                AutoScrollContinuousTick(win, hwnd);
+            }
             break;
 
         case kFlashcardStudyTimerID:
