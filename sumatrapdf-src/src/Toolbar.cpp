@@ -102,13 +102,15 @@ static ToolbarButtonInfo gToolbarButtons[] = {
     {TbIcon::None, 0, nullptr}, // separator
     {TbIcon::Search, CmdFindFirst, _TRN("Find")},
     {TbIcon::None, 0, nullptr}, // separator before autoscroll group (real boundary, groupId 0)
+    // dedicated slot for the timer trio (checkbox + "Timer:" + minutes edit),
+    // BEFORE the Autoscroll button (user 2026-12-12: "deixe a posicao do timer
+    // antes do botao do autoscroll"); width reserved via gToolbarSlots ->
+    // TbSetButtonDx; same group (groupId 1) so a row wrap moves the slot and the
+    // controls together with the autoscroll trio
+    {TbIcon::None, TimerInfoId, nullptr, {}, 1},
     {TbIcon::Text, CmdAutoScrollToggle, _TRN("Autoscroll"), {}, 1},
     {TbIcon::Text, CmdAutoScrollSpeedDown, _TRN("-"), {}, 1},
     {TbIcon::Text, CmdAutoScrollSpeedUp, _TRN("+"), {}, 1},
-    // dedicated slot for the timer trio (checkbox + "Timer:" + minutes edit);
-    // width reserved via gToolbarSlots -> TbSetButtonDx; wraps WITH the autoscroll
-    // group (groupId 1) so a row wrap moves the slot and the controls together
-    {TbIcon::None, TimerInfoId, nullptr, {}, 1},
     {TbIcon::None, 0, nullptr}, // separator after autoscroll group (real boundary, groupId 0)
     {TbIcon::Text, CmdContrastToggle, _TRN("Contrast"), {}, 2},
     {TbIcon::None, 0, nullptr, {}, 2}, // separator before contrast opacity group (inside Contrast group)
@@ -1272,6 +1274,11 @@ static void AddAllToolbarButtons(MainWindow* win, HWND hwndToolbar, const bool* 
     TbAddButtons(hwndToolbar, gCustomButtonsCount, buttons);
     // buttons were (re-)added: align the tooltip tools with the fresh layout
     UpdateToolbarTooltipRects(hwndToolbar);
+    // The Autoscroll button's text is DERIVED FROM THE MODE on every (re-)build,
+    // so a toolbar rebuild can never revert it to the static "Autoscroll" label
+    // from gToolbarButtons (the label, the dropdown check and the mode flag then
+    // always agree).
+    SetAutoScrollButtonLabelForMode(win);
 }
 
 // Greedy GROUP packing for the wrap-on-narrow rebuild (user: "revisar os

@@ -579,6 +579,7 @@ static void CreditPausedReadingTime(MainWindow* win) {
 void AutoScrollContinuousTick(MainWindow* win, HWND hwnd) {
     if (!win->autoScroll.active) {
         KillTimer(hwnd, kContinuousAutoScrollTimerID);
+        InvalidateRect(win->hwndCanvas, nullptr, FALSE); // stop: erase the line + continuation
         return;
     }
     auto dm = win->AsFixed();
@@ -618,6 +619,7 @@ void AutoScrollContinuousTick(MainWindow* win, HWND hwnd) {
         if (dm->IsAtDocumentEnd()) {
             win->autoScroll.active = false;
             KillTimer(hwnd, kContinuousAutoScrollTimerID);
+            InvalidateRect(win->hwndCanvas, nullptr, FALSE); // stop: erase the line + continuation
             UpdateToolbarEtaText(win, -1);
             SetToolbarButtonCheckedState(win, CmdAutoScrollToggle, false);
             ReadingStatsFlush(true);
@@ -633,6 +635,7 @@ void AutoScrollContinuousTick(MainWindow* win, HWND hwnd) {
                      (unsigned long long)GetTickCount64());
                 win->autoScroll.active = false;
                 KillTimer(hwnd, kContinuousAutoScrollTimerID);
+                InvalidateRect(win->hwndCanvas, nullptr, FALSE); // stop: erase the line + continuation
                 UpdateToolbarEtaText(win, -1);
                 SetToolbarButtonCheckedState(win, CmdAutoScrollToggle, false);
                 MessageBeep(MB_OK);
@@ -703,6 +706,7 @@ void AutoScrollContinuousTick(MainWindow* win, HWND hwnd) {
                      (unsigned long long)GetTickCount64());
                 win->autoScroll.active = false;
                 KillTimer(hwnd, kContinuousAutoScrollTimerID);
+                InvalidateRect(win->hwndCanvas, nullptr, FALSE); // stop: erase the line + continuation
                 SetWebviewAutoScroll(win, 0);
                 win->autoScroll.webviewCtrlDown = false;
                 UpdateToolbarEtaText(win, -1);
@@ -818,6 +822,7 @@ void AutorollerToggle(MainWindow* win) {
         // Manual toggle off clears hold suspension intent
         win->autoScroll.autoSuspendedByHold = false;
         KillTimer(win->hwndCanvas, kContinuousAutoScrollTimerID);
+        InvalidateRect(win->hwndCanvas, nullptr, FALSE); // stop: erase the line + continuation
         UpdateToolbarEtaText(win, -1);
         ReadingStatsFlush(true);
         LogInfo("[autoroller] stop");
@@ -830,6 +835,7 @@ void AutorollerToggle(MainWindow* win) {
 void AutorollerContinuousTick(MainWindow* win, HWND hwnd) {
     if (!win->autoScroll.active || !win->autoScroll.autorollerMode) {
         KillTimer(hwnd, kContinuousAutoScrollTimerID);
+        InvalidateRect(win->hwndCanvas, nullptr, FALSE); // stop: erase the line + continuation
         return;
     }
     auto dm = win->AsFixed();
@@ -868,6 +874,7 @@ void AutorollerContinuousTick(MainWindow* win, HWND hwnd) {
         win->autoScroll.active = false;
         win->autoScroll.autorollerMode = false;
         KillTimer(hwnd, kContinuousAutoScrollTimerID);
+        InvalidateRect(win->hwndCanvas, nullptr, FALSE); // stop: erase the line + continuation
         UpdateToolbarEtaText(win, -1);
         SetToolbarButtonCheckedState(win, CmdAutoScrollToggle, false);
         ReadingStatsFlush(true);
@@ -885,6 +892,7 @@ void AutorollerContinuousTick(MainWindow* win, HWND hwnd) {
             win->autoScroll.active = false;
             win->autoScroll.autorollerMode = false;
             KillTimer(hwnd, kContinuousAutoScrollTimerID);
+            InvalidateRect(win->hwndCanvas, nullptr, FALSE); // stop: erase the line + continuation
             UpdateToolbarEtaText(win, -1);
             SetToolbarButtonCheckedState(win, CmdAutoScrollToggle, false);
             MessageBeep(MB_OK);
@@ -902,7 +910,8 @@ void AutorollerContinuousTick(MainWindow* win, HWND hwnd) {
     }
     ReadingStatsAddSeconds(win, elapsedSec);
     float pxPerSec = AutoScrollPxPerSec(win);
-    win->autoScroll.autorollerLineSpeed = pxPerSec; // keep the reported speed live (F7/F8 change it)
+    win->autoScroll.autorollerLineSpeed = pxPerSec;       // keep the reported speed live (F7/F8 change it)
+    int prevLineY = (int)win->autoScroll.autorollerLineY; // previous line position, for the repaint region
     win->autoScroll.autorollerLineY += pxPerSec * elapsedSec;
     int viewPortDy = dm->GetViewPort().dy;
     // Line reached the bottom: the cycle ends and the reading POSITION advances by exactly ONE
@@ -916,6 +925,7 @@ void AutorollerContinuousTick(MainWindow* win, HWND hwnd) {
             win->autoScroll.active = false;
             win->autoScroll.autorollerMode = false;
             KillTimer(hwnd, kContinuousAutoScrollTimerID);
+            InvalidateRect(win->hwndCanvas, nullptr, FALSE); // stop: erase the line + continuation
             UpdateToolbarEtaText(win, -1);
             SetToolbarButtonCheckedState(win, CmdAutoScrollToggle, false);
             ReadingStatsFlush(true);
@@ -934,6 +944,18 @@ void AutorollerContinuousTick(MainWindow* win, HWND hwnd) {
     if (remaining != win->autoScroll.etaLastShown) {
         win->autoScroll.etaLastShown = remaining;
         UpdateToolbarEtaText(win, remaining);
+    }
+    // Repaint: the line only moved in memory — without this invalidate the canvas
+    // never shows the line or the continuation. Cover BOTH the previous and the new
+    // line position (the cycle reset to 0 must erase the stale continuation above
+    // the line and repaint plain page content there).
+    {
+        Rect viewPort = dm->GetViewPort(); // CANVAS-CLIENT space
+        int lineNow = (int)win->autoScroll.autorollerLineY;
+        int top = std::min(prevLineY, lineNow);
+        int bottom = std::max(prevLineY, lineNow) + 4; // 2px pen + offset gap
+        RECT rc{viewPort.x, viewPort.y + top, viewPort.x + viewPort.dx, viewPort.y + bottom};
+        InvalidateRect(win->hwndCanvas, &rc, FALSE);
     }
 }
 
