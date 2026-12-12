@@ -16,11 +16,13 @@ struct TrimConfigWnd : Wnd {
     Edit* editTop = nullptr;
     Edit* editBottom = nullptr;
     Edit* editColGap = nullptr;
+    Edit* editAutorollerOffset = nullptr;
     Button* btnSave = nullptr;
     Button* btnReset = nullptr;
     Button* btnCancel = nullptr;
     int savedTop = 0, savedBottom = 0; // values at dialog open (for cancel)
     int savedColGap = 0;               // two-column v2 column overlap (for cancel)
+    int savedAutorollerOffset = 0;     // autoroller continuation offset (for cancel)
     bool suppressEditUpdate = false;   // prevents feedback loop when syncing edits
     bool isDialog = false;
     bool hadTrimEnabled = false; // trim was on at dialog open (temporarily disabled, s29)
@@ -29,6 +31,7 @@ struct TrimConfigWnd : Wnd {
     void OnEditTopChanged();
     void OnEditBottomChanged();
     void OnEditColGapChanged();
+    void OnEditAutorollerOffsetChanged();
     void OnReset();
     void OnSave();
     void OnCancel();

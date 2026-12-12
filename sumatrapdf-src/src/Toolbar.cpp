@@ -2023,6 +2023,43 @@ static LRESULT CALLBACK WndProcToolbar(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
         return res;
     }
 
+    // Right-click on Autoscroll button: show Autoroller mode dropdown
+    if (WM_RBUTTONUP == msg || WM_CONTEXTMENU == msg) {
+        MainWindow* win = FindMainWindowByHwnd(hwnd);
+        if (win && hwnd == win->hwndToolbar) {
+            Point pt = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            // For WM_CONTEXTMENU, pt is in screen coordinates; convert to client
+            if (msg == WM_CONTEXTMENU) {
+                pt = HwndScreenToClient(hwnd, pt);
+            }
+            int idx = TbHitTest(hwnd, pt);
+            if (idx >= 0) {
+                TBBUTTONINFOW bi{};
+                bi.cbSize = sizeof(bi);
+                bi.dwMask = TBIF_BYINDEX | TBIF_COMMAND;
+                if (TbGetButtonInfo(hwnd, idx, &bi) >= 0 && bi.idCommand == CmdAutoScrollToggle) {
+                    // Show Autoroller mode dropdown
+                    HMENU hMenu = CreatePopupMenu();
+                    if (hMenu) {
+                        // Add radio items (wide strings for AppendMenuW)
+                        // MF_RADIOCHECK = 0x00000200L
+                        constexpr UINT MF_RADIOCHECK = 0x00000200;
+                        TempWStr autoscrollW = ToWStrTemp(_TRN("Autoscroll"));
+                        TempWStr autorollerW = ToWStrTemp(_TRN("Autoroller"));
+                        AppendMenuW(hMenu, MF_STRING | (win->autoScroll.autorollerMode ? MF_CHECKED : MF_UNCHECKED) | MF_RADIOCHECK, kAutorollerMenuAutoscroll, autoscrollW.s);
+                        AppendMenuW(hMenu, MF_STRING | (!win->autoScroll.autorollerMode ? MF_CHECKED : MF_UNCHECKED) | MF_RADIOCHECK, kAutorollerMenuAutoroller, autorollerW.s);
+                        // TrackPopupMenuEx with TPM_RECURSE for nested menu support
+                        POINT screenPt = {pt.x, pt.y};
+                        ClientToScreen(hwnd, &screenPt);
+                        TrackPopupMenuEx(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RECURSE, screenPt.x, screenPt.y, hwnd, nullptr);
+                        DestroyMenu(hMenu);
+                    }
+                    return 0;
+                }
+            }
+        }
+    }
+
     // On resize, first let the toolbar do its own (wrap-aware) layout, then
     // adapt: grow/shrink the rebar band to the number of button rows the
     // toolbar wrapped into (user request: on narrow windows the toolbar

@@ -5440,6 +5440,11 @@ static void OnPaintDocument(MainWindow* win) {
         }
     }
 
+    // Autoroller: paint continuation page content above the descending line
+    if (win->autoScroll.autorollerMode && win->autoScroll.active) {
+        AutorollerPaintContinuation(win, hdc);
+    }
+
     // Edit mode: in-page image bbox overlays. Drawn on the screen DC after
     // the flush (trim-lines pattern) so they show up on pure overlay
     // repaints too — the offscreen buffer is only flushed when a tile

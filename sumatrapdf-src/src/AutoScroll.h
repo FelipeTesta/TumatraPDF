@@ -41,3 +41,17 @@ void RecalcAutoScrollEta(MainWindow* win);
 
 // Calculate effective scroll speed in pixels per second
 float AutoScrollPxPerSec(MainWindow* win);
+
+// --- Autoroller feature ---
+// Toggle Autoroller mode on/off (branches on win->autoScroll.autorollerMode)
+void AutorollerToggle(MainWindow* win);
+
+// Timer tick handler for Autoroller (called from Canvas.cpp WM_TIMER)
+void AutorollerContinuousTick(MainWindow* win, HWND hwnd);
+
+// Paint the continuation page content above the descending line
+void AutorollerPaintContinuation(MainWindow* win, HDC hdc);
+
+// Recompute ETA for Autoroller mode
+void RecalcAutorollerEta(MainWindow* win);
+// --- end Autoroller feature ---

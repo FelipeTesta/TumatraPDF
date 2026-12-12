@@ -374,6 +374,11 @@ static Rect GetTileOnScreen(DisplayModel* dm, int pageNo, int rotation, float zo
     return bbox;
 }
 
+Rect RenderCache::GetTileOnScreen(DisplayModel* dm, int pageNo, int rotation, float zoom, TilePosition tile,
+                                  Rect pageOnScreen, bool trimEnabled) {
+    return ::GetTileOnScreen(dm, pageNo, rotation, zoom, tile, pageOnScreen, trimEnabled);
+}
+
 static bool IsTileVisible(DisplayModel* dm, int pageNo, TilePosition tile, float fuzz = 0) {
     if (!dm) {
         return false;

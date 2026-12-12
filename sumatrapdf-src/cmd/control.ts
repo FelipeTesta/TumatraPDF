@@ -204,6 +204,7 @@ export enum ControlCommand {
   // cardX..cardY2 are the card's rect in VIEWPORT coords, computed as
   // dm->CvtToScreen(cardVirtualPage, card.bounds))
   TestGetTabState = 120,
+  TestAutorollerState = 121,
 }
 
 export type ControlArg = number | string | Uint8Array | ControlArg[];

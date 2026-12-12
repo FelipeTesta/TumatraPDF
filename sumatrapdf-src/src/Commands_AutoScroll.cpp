@@ -15,9 +15,13 @@ void HandleCmdStartAutoScroll(MainWindow* win) {
     StartAutoScrollAtCursor(win);
 }
 
-// Toggle continuous auto-scroll on/off
+// Toggle continuous auto-scroll on/off (branches on autorollerMode)
 void HandleCmdAutoScrollToggle(MainWindow* win) {
-    AutoScrollToggle(win);
+    if (win && win->autoScroll.autorollerMode) {
+        AutorollerToggle(win);
+    } else {
+        AutoScrollToggle(win);
+    }
 }
 
 // Increase continuous auto-scroll speed

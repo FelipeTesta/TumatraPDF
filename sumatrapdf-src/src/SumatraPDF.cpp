@@ -11144,6 +11144,42 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
             HandleCmdAutoScrollTimerEdit(win);
             break;
 
+        // Autoroller mode switch (from toolbar right-click dropdown)
+        case kAutorollerMenuAutoscroll:
+            if (win->autoScroll.autorollerMode) {
+                win->autoScroll.autorollerMode = false;
+                // Update button label (translated)
+                TBBUTTONINFOW bi{};
+                bi.cbSize = sizeof(bi);
+                bi.dwMask = TBIF_TEXT | TBIF_BYINDEX;
+                TempWStr autoscrollW = ToWStrTemp(_TRN("Autoscroll"));
+                bi.pszText = autoscrollW.s;
+                bi.cchText = lstrlenW(autoscrollW.s);
+                int idx = (int)SendMessageW(win->hwndToolbar, TB_COMMANDTOINDEX, CmdAutoScrollToggle, 0);
+                if (idx >= 0) {
+                    SendMessageW(win->hwndToolbar, TB_SETBUTTONINFOW, idx, (LPARAM)&bi);
+                }
+                SetToolbarButtonCheckedState(win, CmdAutoScrollToggle, win->autoScroll.active);
+            }
+            break;
+        case kAutorollerMenuAutoroller:
+            if (!win->autoScroll.autorollerMode) {
+                win->autoScroll.autorollerMode = true;
+                // Update button label (translated)
+                TBBUTTONINFOW bi{};
+                bi.cbSize = sizeof(bi);
+                bi.dwMask = TBIF_TEXT | TBIF_BYINDEX;
+                TempWStr autorollerW = ToWStrTemp(_TRN("Autoroller"));
+                bi.pszText = autorollerW.s;
+                bi.cchText = lstrlenW(autorollerW.s);
+                int idx = (int)SendMessageW(win->hwndToolbar, TB_COMMANDTOINDEX, CmdAutoScrollToggle, 0);
+                if (idx >= 0) {
+                    SendMessageW(win->hwndToolbar, TB_SETBUTTONINFOW, idx, (LPARAM)&bi);
+                }
+                SetToolbarButtonCheckedState(win, CmdAutoScrollToggle, win->autoScroll.active);
+            }
+            break;
+
         case CmdArchScale:
             HandleCmdArchScale(win);
             break;

@@ -745,3 +745,357 @@ void AutoScrollMiddleClickTick(MainWindow* win, HWND hwnd) {
         win->yScrollAccum = 0;
     }
 }
+
+// --- Autoroller feature ---
+
+// Toggle Autoroller mode on/off
+void AutorollerToggle(MainWindow* win) {
+    if (!win) {
+        return;
+    }
+    auto dm = win->AsFixed();
+    auto mm = win->AsMarkdown();
+    if (!dm && !mm) {
+        return;
+    }
+    // Refuse markdown/webview: static continuation render not possible
+    if (mm) {
+        LogInfo("[autoroller] refused: markdown not supported");
+        return;
+    }
+    // Mutually exclusive with autoscroll
+    if (win->autoScroll.active && !win->autoScroll.autorollerMode) {
+        // Autoscroll is running in autoscroll mode; stop it first
+        AutoScrollToggle(win);
+    }
+    win->autoScroll.autorollerMode = !win->autoScroll.autorollerMode;
+    win->autoScroll.active = win->autoScroll.autorollerMode;
+    // A manual toggle overrides the focus-pause state
+    win->autoScroll.autoPausedByFocus = false;
+    win->autoScroll.autoPausedByTrimConfig = false;
+    if (win->autoScroll.active) {
+        // Page Hold overrides the start request
+        if (win->autoScroll.autoPausedByHold) {
+            win->autoScroll.active = false;
+            win->autoScroll.autorollerMode = false;
+            LogInfo("[autoroller] start refused: Page Hold is active");
+        } else {
+            win->autoScroll.accum = 0;
+            win->autoScroll.startTick = GetTickCount64();
+            win->autoScroll.lastScrollTick = win->autoScroll.startTick;
+            win->autoScroll.etaLastShown = -1;
+            win->autoScroll.timerMinutes = win->autoScroll.timerEnabled ? win->autoScroll.timerMinutesSetting : 0;
+            win->autoScroll.speedMultiplier = SnapSpeedMultiplier(win->autoScroll.speedMultiplier);
+            gGlobalPrefs->autoScrollSpeedMultiplier = win->autoScroll.speedMultiplier;
+            // Initialize Autoroller state
+            win->autoScroll.autorollerLineY = 0.0f;
+            win->autoScroll.autorollerLineSpeed = AutoScrollPxPerSec(win);
+            win->autoScroll.autorollerLastTick = win->autoScroll.startTick;
+            win->autoScroll.autorollerCycleCount = 0;
+            // Continuation page = next virtual page
+            int currentPage = dm->CurrentPageNo();
+            int virtualPageCount = dm->VirtualPageCount();
+            win->autoScroll.autorollerContinuationPage = (currentPage < virtualPageCount) ? currentPage + 1 : virtualPageCount;
+            // Pre-warm the continuation page tiles
+            gRenderCache->RequestRenderingSpeculativeTile(dm, win->autoScroll.autorollerContinuationPage);
+            RecalcAutorollerEta(win);
+            UpdateToolbarEtaText(win, win->autoScroll.etaMinutes);
+            SetTimer(win->hwndCanvas, kContinuousAutoScrollTimerID, USER_TIMER_MINIMUM, nullptr);
+            LogInfo("[autoroller] start speed=%.2f contPage=%d", win->autoScroll.speedMultiplier, win->autoScroll.autorollerContinuationPage);
+            ReadingStatsResetTick(win);
+        }
+    } else {
+        // Manual toggle off clears hold suspension intent
+        win->autoScroll.autoSuspendedByHold = false;
+        KillTimer(win->hwndCanvas, kContinuousAutoScrollTimerID);
+        UpdateToolbarEtaText(win, -1);
+        ReadingStatsFlush(true);
+        LogInfo("[autoroller] stop");
+    }
+    SetToolbarButtonCheckedState(win, CmdAutoScrollToggle, win->autoScroll.active);
+    UpdateToolbarSpeedLabel(win);
+}
+
+// Timer tick handler for Autoroller
+void AutorollerContinuousTick(MainWindow* win, HWND hwnd) {
+    if (!win->autoScroll.active || !win->autoScroll.autorollerMode) {
+        KillTimer(hwnd, kContinuousAutoScrollTimerID);
+        return;
+    }
+    auto dm = win->AsFixed();
+    if (!dm) {
+        return;
+    }
+    // Ctrl held = pause (credit reading time, refresh time base)
+    if (GetKeyState(VK_CONTROL) & 0x8000) {
+        u64 now = GetTickCount64();
+        float dt = (float)(now - win->autoScroll.lastScrollTick) / 1000.0f;
+        win->autoScroll.lastScrollTick = now;
+        if (dt > 0.0f && dt <= 1.5f) {
+            ReadingStatsAddSeconds(win, dt);
+        }
+        return;
+    }
+    // v2 quick view (shift-hold): pause
+    if (dm->viewportCropV2QuickToggled) {
+        win->autoScroll.accum = 0;
+        u64 now = GetTickCount64();
+        float dt = (float)(now - win->autoScroll.lastScrollTick) / 1000.0f;
+        win->autoScroll.lastScrollTick = now;
+        if (dt > 0.0f && dt <= 1.5f) {
+            ReadingStatsAddSeconds(win, dt);
+        }
+        return;
+    }
+    // Check canvas geometry validity
+    if (dm->GetCanvasSize().dy <= 0) {
+        win->autoScroll.lastScrollTick = GetTickCount64();
+        ReadingStatsResetTick(win);
+        return;
+    }
+    // End of document check: if no continuation page, stop
+    int vPageCount = dm->VirtualPageCount();
+    if (win->autoScroll.autorollerContinuationPage > vPageCount) {
+        win->autoScroll.active = false;
+        win->autoScroll.autorollerMode = false;
+        KillTimer(hwnd, kContinuousAutoScrollTimerID);
+        UpdateToolbarEtaText(win, -1);
+        SetToolbarButtonCheckedState(win, CmdAutoScrollToggle, false);
+        ReadingStatsFlush(true);
+        return;
+    }
+    // Timer check
+    if (win->autoScroll.timerMinutes > 0 && win->autoScroll.startTick > 0) {
+        u64 elapsedMs = GetTickCount64() - win->autoScroll.startTick;
+        if (elapsedMs >= (DWORD)win->autoScroll.timerMinutes * 60 * 1000) {
+            logf("[as-exp] FIRE timerMinutes=%u thresholdMs=%llu startTick=%llu elapsedMs=%llu now=%llu\n",
+                 win->autoScroll.timerMinutes, (unsigned long long)win->autoScroll.timerMinutes * 60ULL * 1000ULL,
+                 (unsigned long long)win->autoScroll.startTick, (unsigned long long)elapsedMs,
+                 (unsigned long long)GetTickCount64());
+            win->autoScroll.active = false;
+            win->autoScroll.autorollerMode = false;
+            KillTimer(hwnd, kContinuousAutoScrollTimerID);
+            UpdateToolbarEtaText(win, -1);
+            SetToolbarButtonCheckedState(win, CmdAutoScrollToggle, false);
+            MessageBeep(MB_OK);
+            ShowTimerDoneOverlay(win);
+            ReadingStatsFlush(true);
+            return;
+        }
+    }
+    // Time-based line advance
+    u64 nowMs = GetTickCount64();
+    float elapsedSec = (float)(nowMs - win->autoScroll.autorollerLastTick) / 1000.0f;
+    win->autoScroll.autorollerLastTick = nowMs;
+    if (elapsedSec < 0.0f || elapsedSec > 1.0f) {
+        elapsedSec = 0.0f; // clock wraparound or timer starvation: skip, don't jump
+    }
+    ReadingStatsAddSeconds(win, elapsedSec);
+    float pxPerSec = AutoScrollPxPerSec(win);
+    win->autoScroll.autorollerLineY += pxPerSec * elapsedSec;
+    int viewPortDy = dm->GetViewPort().dy;
+    // Check if line reached bottom
+    if (win->autoScroll.autorollerLineY >= (float)viewPortDy) {
+        // Cycle complete: reset line, advance cycle count and continuation page
+        win->autoScroll.autorollerLineY = 0.0f;
+        win->autoScroll.autorollerCycleCount++;
+        int vPageCount2 = dm->VirtualPageCount();
+        int nextContPage = win->autoScroll.autorollerContinuationPage + 1;
+        // Check if we've reached the end of the document
+        if (nextContPage > vPageCount2) {
+            // End of document: stop Autoroller
+            win->autoScroll.active = false;
+            win->autoScroll.autorollerMode = false;
+            KillTimer(hwnd, kContinuousAutoScrollTimerID);
+            UpdateToolbarEtaText(win, -1);
+            SetToolbarButtonCheckedState(win, CmdAutoScrollToggle, false);
+            ReadingStatsFlush(true);
+            LogInfo("[autoroller] reached end of document, stopping");
+            return;
+        }
+        win->autoScroll.autorollerContinuationPage = nextContPage;
+        // Pre-warm the new continuation page
+        gRenderCache->RequestRenderingSpeculativeTile(dm, win->autoScroll.autorollerContinuationPage);
+        LogInfo("[autoroller] cycle=%d contPage=%d", win->autoScroll.autorollerCycleCount, win->autoScroll.autorollerContinuationPage);
+    }
+    // Recompute ETA
+    RecalcAutorollerEta(win);
+    int remaining = win->autoScroll.etaMinutes;
+    if (remaining < 1) {
+        remaining = 1;
+    }
+    if (remaining != win->autoScroll.etaLastShown) {
+        win->autoScroll.etaLastShown = remaining;
+        UpdateToolbarEtaText(win, remaining);
+    }
+}
+
+// Paint the continuation page content above the descending line
+void AutorollerPaintContinuation(MainWindow* win, HDC hdc) {
+    if (!win->autoScroll.autorollerMode || !win->autoScroll.active) {
+        return;
+    }
+    auto dm = win->AsFixed();
+    if (!dm) {
+        return;
+    }
+    int contPage = win->autoScroll.autorollerContinuationPage;
+    int vPageCount = dm->VirtualPageCount();
+    if (contPage <= 0 || contPage > vPageCount) {
+        return;
+    }
+    // Get the current displayed page's on-screen rect (CANVAS-CLIENT space)
+    // The continuation page is NOT displayed, so we CANNOT use CvtToScreen on it.
+    // Instead, anchor the continuation rect to the current page's on-screen rect.
+    int currentPage = dm->CurrentPageNo();
+    PageInfo* curPi = dm->GetPageInfo(currentPage);
+    if (!curPi || !curPi->isShown) {
+        return;
+    }
+    Rect curPageOnScreen = curPi->pageOnScreen; // CANVAS-CLIENT space (valid, current page is displayed)
+    
+    // Get continuation page's media box in PAGE coords (trimmed)
+    RectF contPageRect = dm->PageMediaBox(contPage); // PAGE coords
+    
+    // Get current page's media box in PAGE coords (trimmed)
+    RectF curPageRect = dm->PageMediaBox(currentPage); // PAGE coords
+    
+    // Compute zoom for current page (same for all pages in continuous mode)
+    float zoom = dm->GetZoomReal(currentPage);
+    
+    // The continuation page starts directly below the current page in canvas space.
+    // In PAGE coords: contPageRect is positioned relative to curPageRect.
+    // The vertical gap between pages in PAGE coords = (curPageOnScreen.dy / zoom) = curPageRect.dy (same height since same zoom)
+    // Actually, pageOnScreen already includes the zoom. The next page starts at curPageOnScreen.Bottom() in CANVAS-CLIENT.
+    
+    // Compute continuation page rect in CANVAS-CLIENT space:
+    // x = curPageOnScreen.x (same column x)
+    // y = curPageOnScreen.Bottom() (starts right after current page)
+    // width = contPageRect.dx * zoom
+    // height = contPageRect.dy * zoom
+    // But we must account for TC2 column offset if the continuation page is in a different column
+    float colX = 0.0f;
+    if (dm->IsViewportCropV2Active()) {
+        float curColX, contColX;
+        dm->ColumnOffsetXForPage(currentPage, &curColX);
+        dm->ColumnOffsetXForPage(contPage, &contColX);
+        colX = (contColX - curColX) * zoom; // column offset in device pixels
+    }
+    
+    int contPageTop = curPageOnScreen.Bottom();
+    int contPageLeft = curPageOnScreen.x + (int)colX;
+    int contPageWidth = (int)(contPageRect.dx * zoom);
+    int contPageHeight = (int)(contPageRect.dy * zoom);
+    
+    Rect screenRect = {contPageLeft, contPageTop, contPageWidth, contPageHeight};
+    // Clamp to viewport
+    Rect viewPort = dm->GetViewPort();
+    screenRect = screenRect.Intersect(viewPort);
+    
+    // Only draw above the line
+    int lineY = (int)win->autoScroll.autorollerLineY;
+    if (lineY <= screenRect.y) {
+        return; // line is above the continuation page rect
+    }
+    int drawBottom = std::min(screenRect.Bottom(), lineY);
+    int drawHeight = drawBottom - screenRect.y;
+    if (drawHeight <= 0) {
+        return;
+    }
+    Rect drawRect = {screenRect.x, screenRect.y, screenRect.dx, drawHeight};
+    // Apply 10px offset from the bottom of the continuation content (in device pixels)
+    int offset = gGlobalPrefs->autorollerContinuationOffset;
+    if (offset > 0 && drawRect.dy > offset) {
+        drawRect.dy -= offset;
+    }
+    // Blit cached tiles for the continuation page
+    int rotation = dm->GetRotation();
+    USHORT targetRes = gRenderCache->GetTileRes(dm, contPage);
+    USHORT maxRes = gRenderCache->GetMaxTileRes(dm, contPage, rotation);
+    maxRes = std::max(maxRes, targetRes);
+    
+    // Iterate tiles and blit those intersecting the draw rect
+    // Compute the tile rect for the continuation page in CANVAS-CLIENT space
+    // The tile helper takes pageOnScreen in canvas-client coords - use our anchored screenRect
+    // For tile rects, we need the page's on-screen rect that matches the tile grid.
+    // The tile grid is based on the page's media box at the given zoom.
+    // We can use a synthetic pageOnScreen that matches our anchored rect.
+    // The tile helper computes: GetTileRectDevice (PAGE->device pixels) + Offset(pageOnScreen.x, pageOnScreen.y)
+    // So we need to pass a pageOnScreen that matches our screenRect.
+    // Since screenRect is already the page rect in canvas-client, use it as pageOnScreen.
+    Rect contPageOnScreen = screenRect; // CANVAS-CLIENT space, matches our anchored rect
+    
+    for (USHORT res = 0; res <= targetRes; res++) {
+        int tilesX = 1 << res;
+        int tilesY = 1 << res;
+        for (int tileY = 0; tileY < tilesY; tileY++) {
+            for (int tileX = 0; tileX < tilesX; tileX++) {
+                TilePosition tile(res, (USHORT)tileY, (USHORT)tileX);
+                Rect tileOnScreen = RenderCache::GetTileOnScreen(dm, contPage, rotation, zoom, tile, contPageOnScreen, dm->marginTrimEnabled);
+                Rect isect = drawRect.Intersect(tileOnScreen);
+                if (isect.IsEmpty()) {
+                    continue;
+                }
+                bool renderOutOfDateCue = false;
+                bool renderedReplacement = false;
+                int renderDelay = gRenderCache->PaintTile(hdc, isect, dm, contPage, tile, tileOnScreen, true, &renderOutOfDateCue, &renderedReplacement);
+                if (renderDelay != 0) {
+                    // Tile not ready, will be filled in on next paint
+                }
+            }
+        }
+    }
+    // Draw the descending line (2px)
+    COLORREF lineColor = ThemeWindowTextColor();
+    HPEN hPen = CreatePen(PS_SOLID, 2, lineColor);
+    HPEN hOldPen = (HPEN)SelectObject(hdc, hPen);
+    MoveToEx(hdc, viewPort.x, viewPort.y + lineY, nullptr);
+    LineTo(hdc, viewPort.x + viewPort.dx, viewPort.y + lineY);
+    SelectObject(hdc, hOldPen);
+    DeleteObject(hPen);
+}
+
+// Recompute ETA for Autoroller mode
+void RecalcAutorollerEta(MainWindow* win) {
+    if (!win->autoScroll.autorollerMode) {
+        return;
+    }
+    auto dm = win->AsFixed();
+    if (!dm) {
+        return;
+    }
+    float pxPerSec = AutoScrollPxPerSec(win);
+    // The Autoroller does NOT scroll the canvas. The "progress" is virtual:
+    // Each cycle covers one viewport height of content.
+    // Total content height in canvas pixels = sum of all visible page heights in canvas space.
+    // We approximate by: (number of virtual pages) * (average page height in canvas px).
+    // A more precise formula:
+    // remaining = (total virtual pages - current page index - 1) * (viewport height)
+    //           + (1 - lineY/viewPortDy) * viewport height
+    // But the virtual page index for ETA is: cycleCount + (lineY / viewPortDy)
+    // remaining virtual pages = virtualPageCount - (cycleCount + lineY/viewPortDy) - 1
+    // remainingPx = remaining virtual pages * viewPortDy
+    
+    int vPageCount = dm->VirtualPageCount();
+    int viewPortDy = dm->GetViewPort().dy;
+    if (vPageCount <= 0 || viewPortDy <= 0) {
+        win->autoScroll.etaMinutes = 0;
+        return;
+    }
+    // Current virtual page index (1-based): cycleCount + (lineY / viewPortDy) + 1
+    float virtualPagesDone = (float)win->autoScroll.autorollerCycleCount + (win->autoScroll.autorollerLineY / (float)viewPortDy);
+    float remainingVirtualPages = (float)vPageCount - virtualPagesDone - 1.0f;
+    if (remainingVirtualPages < 0.0f) {
+        remainingVirtualPages = 0.0f;
+    }
+    float remainingPx = remainingVirtualPages * (float)viewPortDy;
+    
+    if (remainingPx <= 0 || pxPerSec <= 0) {
+        win->autoScroll.etaMinutes = 0;
+    } else {
+        float etaSec = remainingPx / pxPerSec;
+        win->autoScroll.etaMinutes = (int)(etaSec / 60.0f) + 1; // round up, floor 1 min
+    }
+}
+
+// --- end Autoroller feature ---

@@ -832,6 +832,11 @@ struct GlobalPrefs {
     // default autoscroll speed multiplier for new documents (last used
     // speed is saved here)
     float autoScrollSpeedMultiplier;
+    // offset in device pixels between the descending line and the
+    // continuation content bottom (avoids biting last text line); applied
+    // in canvas-client space after CvtToScreen so 10px is always 10px on
+    // screen
+    int autorollerContinuationOffset;
     // if true, draw a focus ring around the document when it has keyboard
     // focus (Tab to the page area)
     bool showDocumentFocusIndicator;
@@ -1881,6 +1886,7 @@ static const FieldInfo gGlobalPrefsFields[] = {
     {offsetof(GlobalPrefs, autoScrollTimerMinutes), SettingType::Int, 30},
     {offsetof(GlobalPrefs, autoScrollTimerEnabled), SettingType::Bool, false},
     {offsetof(GlobalPrefs, autoScrollSpeedMultiplier), SettingType::Float, (intptr_t)"0.008"},
+    {offsetof(GlobalPrefs, autorollerContinuationOffset), SettingType::Int, 10},
     {offsetof(GlobalPrefs, showDocumentFocusIndicator), SettingType::Bool, false},
     {offsetof(GlobalPrefs, showAnnotationNotification), SettingType::Bool, true},
     {offsetof(GlobalPrefs, showTocPageNumbers), SettingType::Bool, true},
@@ -1996,7 +2002,7 @@ static const FieldInfo gGlobalPrefsFields[] = {
 };
 static const StructInfo gGlobalPrefsInfo = {
     sizeof(GlobalPrefs),
-    153,
+    154,
     gGlobalPrefsFields,
     "\0\0FlashcardStudyDir\0FlashcardPreloadSessionBooks\0ShowScanModeButton\0ProfileDataDir\0DefaultDisplayMode\0Defau"
     "ltZoom\0DisableJavaScript\0AllowExternalImages\0EnableTeXEnhancements\0EscToExit\0FullPathInTitle\0InverseSearchCm"
@@ -2004,18 +2010,19 @@ static const StructInfo gGlobalPrefsInfo = {
     "eloadModifiedDocuments\0RememberOpenedFiles\0RememberStatePerDocument\0RestoreSession\0ReuseInstance\0ShowMenubar"
     "\0ShowMenubarWithTabs\0ShowTips\0CustomColors\0ShowToolbar\0Toolbar\0ToolbarPosition\0SearchUIFloating\0ShowFavori"
     "tes\0SortFavoritesByName\0ShowToc\0ShowLinks\0AutoScrollShowEta\0AutoScrollTimerMinutes\0AutoScrollTimerEnabled\0A"
-    "utoScrollSpeedMultiplier\0ShowDocumentFocusIndicator\0ShowAnnotationNotification\0ShowTocPageNumbers\0ShowStartPag"
-    "e\0SidebarDx\0Scrollbars\0ScrollbarInSinglePage\0SmoothScroll\0PaddingAfterLastPage\0CitationHoverDelay\0ReadAloud"
-    "VoiceId\0ReadAloudSpeed\0DisableReadAloud\0DisableAIChat\0ArchToolsEnabled\0ArchUnit\0ArchDecimalSeparator\0FastSc"
-    "rollOverScrollbar\0PreventSleepInFullscreen\0TabWidth\0Theme\0LastLightTheme\0LastDarkTheme\0DocumentColorsFollowT"
-    "heme\0TocDy\0ToolbarShowReadAloud\0ToolbarSize\0TreeFontName\0TreeFontSize\0UIFontSize\0DisableAntiAlias\0Engineer"
-    "ingDrawingEnhance\0DisableAutoLinks\0UseSysColors\0UseTabs\0SelectionToolbar\0TabsMru\0CtrlTabPre36Behavior\0ZoomL"
-    "evels\0ZoomIncrement\0\0ViewportCrop\0Trim\0FlashcardSettings\0\0FixedPageUI\0\0EBookUI\0\0ComicBookUI\0\0ImageUI"
-    "\0\0ChmUI\0\0MarkdownUI\0\0HtmlUI\0\0ClaudeCode\0\0GrokBuild\0\0CodexBuild\0\0AntiGravity\0\0AIChatSidebarDx\0\0Tr"
-    "anslateToLang\0TranslateFromLang\0TranslateEngine\0\0Annotations\0\0ExternalViewers\0\0ForwardSearch\0\0PrinterDef"
-    "aults\0\0Fullscreen\0\0SelectionHandlers\0\0Shortcuts\0\0Themes\0\0TabGroups\0\0CustomScreenDPI\0\0DefaultPassword"
-    "s\0UiLanguage\0VersionToSkip\0WindowState\0WindowPos\0SearchUIWindowPos\0FileStates\0SessionData\0ReopenOnce\0Time"
-    "OfLastUpdateCheck\0OpenCountWeek\0PropWinPos\0CheckForUpdates\0\0\0ActiveTabGroup\0AutoUpdate\0\0",
+    "utoScrollSpeedMultiplier\0AutorollerContinuationOffset\0ShowDocumentFocusIndicator\0ShowAnnotationNotification\0Sh"
+    "owTocPageNumbers\0ShowStartPage\0SidebarDx\0Scrollbars\0ScrollbarInSinglePage\0SmoothScroll\0PaddingAfterLastPage"
+    "\0CitationHoverDelay\0ReadAloudVoiceId\0ReadAloudSpeed\0DisableReadAloud\0DisableAIChat\0ArchToolsEnabled\0ArchUni"
+    "t\0ArchDecimalSeparator\0FastScrollOverScrollbar\0PreventSleepInFullscreen\0TabWidth\0Theme\0LastLightTheme\0LastD"
+    "arkTheme\0DocumentColorsFollowTheme\0TocDy\0ToolbarShowReadAloud\0ToolbarSize\0TreeFontName\0TreeFontSize\0UIFontS"
+    "ize\0DisableAntiAlias\0EngineeringDrawingEnhance\0DisableAutoLinks\0UseSysColors\0UseTabs\0SelectionToolbar\0TabsM"
+    "ru\0CtrlTabPre36Behavior\0ZoomLevels\0ZoomIncrement\0\0ViewportCrop\0Trim\0FlashcardSettings\0\0FixedPageUI\0\0EBo"
+    "okUI\0\0ComicBookUI\0\0ImageUI\0\0ChmUI\0\0MarkdownUI\0\0HtmlUI\0\0ClaudeCode\0\0GrokBuild\0\0CodexBuild\0\0AntiGr"
+    "avity\0\0AIChatSidebarDx\0\0TranslateToLang\0TranslateFromLang\0TranslateEngine\0\0Annotations\0\0ExternalViewers"
+    "\0\0ForwardSearch\0\0PrinterDefaults\0\0Fullscreen\0\0SelectionHandlers\0\0Shortcuts\0\0Themes\0\0TabGroups\0\0Cus"
+    "tomScreenDPI\0\0DefaultPasswords\0UiLanguage\0VersionToSkip\0WindowState\0WindowPos\0SearchUIWindowPos\0FileStates"
+    "\0SessionData\0ReopenOnce\0TimeOfLastUpdateCheck\0OpenCountWeek\0PropWinPos\0CheckForUpdates\0\0\0ActiveTabGroup\0"
+    "AutoUpdate\0\0",
     "\0\0LEGACY override: directory where flashcard study history JSONs are stored (per-book files, MD5-named). Empty "
     "(recommended) = <ProfileDataDir>\\study. Set only to keep per-book files in a separate (e.g. cloud-synced) "
     "folder; the profile store already syncs the same states. Changing it migrates the files\0if true, flashcard "
@@ -2053,24 +2060,26 @@ static const StructInfo gGlobalPrefsInfo = {
     "name (or page label); if false (the default), they are sorted by page number\0if true, show the table of contents "
     "(Bookmarks) sidebar when the document has one\0if true, draw a blue border around links in the document\0Show ETA "
     "label during auto-scroll\0Autoscroll timer duration in minutes (1-600, 0 = no timer)\0Enable autoscroll auto-stop "
-    "timer\0default autoscroll speed multiplier for new documents (last used speed is saved here)\0if true, draw a "
-    "focus ring around the document when it has keyboard focus (Tab to the page area)\0if true, show a tip when "
-    "hovering an annotation (e.g. \"Highlight annotation. Ctrl+click to edit.\")\0if true, show page numbers (labels) "
-    "right-aligned on bookmark / table-of-contents entries\0if true, show a list of frequently read documents when no "
-    "document is loaded\0width of the favorites / bookmarks sidebar in screen pixels, as last resized (0 means the "
-    "default)\0scrollbar mode: windows (standard Windows scrollbar), smart (overlay scrollbar with auto-hide), overlay "
-    "(always visible overlay scrollbar), hidden (no scrollbars)\0if true, show a scrollbar in single page mode as "
-    "well\0if true, smooth mouse-wheel scrolling (exponential chase of the target; continuous wheel input stays "
-    "fluid)\0if true, continuous view has extra scroll room after the last page so you can scroll the end of the "
-    "document to the top of the window\0how long an internal-document link has to be hovered, in milliseconds, before "
-    "a popup rendering the destination region (citation entry, figure, footnote) appears. -1 (the default) disables "
-    "the popup; set a positive value like 300 to enable it\0voice id for Read Aloud text-to-speech; empty or unset "
-    "means system default. Voice ids match those used internally by the Read Aloud Voice menu (WinRT voice id or SAPI "
-    "token id)\0playback speed multiplier for Read Aloud text-to-speech (0.5 .. 3.0), 1 is normal speed; can also be "
-    "changed from the Read Aloud playback bar\0if true, disables Read Aloud (text-to-speech) feature completely: hides "
-    "menu entries, toolbar button, and commands\0if true, disables AI Chat sidebar feature completely: hides menu "
-    "entries, toolbar buttons, and commands for all AI providers\0if true, enables Arch Tools (scale and measure) "
-    "feature: shows sidebar tab, toolbar buttons, and commands\0default unit for Arch Tools scale/measure: "
+    "timer\0default autoscroll speed multiplier for new documents (last used speed is saved here)\0offset in device "
+    "pixels between the descending line and the continuation content bottom (avoids biting last text line); applied in "
+    "canvas-client space after CvtToScreen so 10px is always 10px on screen\0if true, draw a focus ring around the "
+    "document when it has keyboard focus (Tab to the page area)\0if true, show a tip when hovering an annotation (e.g. "
+    "\"Highlight annotation. Ctrl+click to edit.\")\0if true, show page numbers (labels) right-aligned on bookmark / "
+    "table-of-contents entries\0if true, show a list of frequently read documents when no document is loaded\0width of "
+    "the favorites / bookmarks sidebar in screen pixels, as last resized (0 means the default)\0scrollbar mode: "
+    "windows (standard Windows scrollbar), smart (overlay scrollbar with auto-hide), overlay (always visible overlay "
+    "scrollbar), hidden (no scrollbars)\0if true, show a scrollbar in single page mode as well\0if true, smooth "
+    "mouse-wheel scrolling (exponential chase of the target; continuous wheel input stays fluid)\0if true, continuous "
+    "view has extra scroll room after the last page so you can scroll the end of the document to the top of the "
+    "window\0how long an internal-document link has to be hovered, in milliseconds, before a popup rendering the "
+    "destination region (citation entry, figure, footnote) appears. -1 (the default) disables the popup; set a "
+    "positive value like 300 to enable it\0voice id for Read Aloud text-to-speech; empty or unset means system "
+    "default. Voice ids match those used internally by the Read Aloud Voice menu (WinRT voice id or SAPI token "
+    "id)\0playback speed multiplier for Read Aloud text-to-speech (0.5 .. 3.0), 1 is normal speed; can also be changed "
+    "from the Read Aloud playback bar\0if true, disables Read Aloud (text-to-speech) feature completely: hides menu "
+    "entries, toolbar button, and commands\0if true, disables AI Chat sidebar feature completely: hides menu entries, "
+    "toolbar buttons, and commands for all AI providers\0if true, enables Arch Tools (scale and measure) feature: "
+    "shows sidebar tab, toolbar buttons, and commands\0default unit for Arch Tools scale/measure: "
     "0=mm,1=cm,2=m,3=in,4=ft\0decimal separator for Arch Tools numeric input/display: 0=dot (.), 1=comma (,)\0if true, "
     "mouse wheel scrolling is faster when mouse is over a scrollbar\0if true, prevents the screen from turning off "
     "when in fullscreen or presentation mode\0maximum width of a single tab, in pixels at 100% display scaling (at "

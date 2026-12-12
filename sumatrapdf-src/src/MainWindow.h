@@ -397,6 +397,14 @@ struct MainWindow {
         // Hold ends (an intent). Cleared by a manual toggle-off (the user
         // decided) and when the resume happens.
         bool autoSuspendedByHold = false;
+        // --- begin autoroller feature ---
+        bool autorollerMode = false;       // true when Autoroller mode is active (mutually exclusive with autoscroll)
+        float autorollerLineY = 0.0f;      // current line Y in canvas-client space (0 to viewPort.dy)
+        float autorollerLineSpeed = 0.0f;  // px per second (shared with autoscroll speed)
+        u64 autorollerLastTick = 0;        // time base for line animation
+        int autorollerCycleCount = 0;      // completed cycles (for ETA)
+        int autorollerContinuationPage = 0; // virtual page number being rendered above line
+        // --- end autoroller feature ---
     } autoScroll;
     // Reading-stats webview path: per-window wall-clock reference so two
     // windows don't compute dt from each other's timestamp (ReadingStats.cpp).

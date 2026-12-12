@@ -148,10 +148,27 @@ void TrimConfigWnd::OnEditColGapChanged() {
     HwndRepaintNow(win->hwndCanvas);
 }
 
+void TrimConfigWnd::OnEditAutorollerOffsetChanged() {
+    if (suppressEditUpdate) {
+        return;
+    }
+    TempStr txt = HwndGetTextTemp(editAutorollerOffset->hwnd);
+    int val = (int)strtol(txt.s, nullptr, 10);
+    if (val < 0) {
+        val = 0;
+    }
+    if (val > 200) {
+        val = 200; // sane max
+    }
+    gGlobalPrefs->autorollerContinuationOffset = val;
+    HwndRepaintNow(win->hwndCanvas);
+}
+
 void TrimConfigWnd::OnReset() {
     win->trimConfigTop = 0;
     win->trimConfigBottom = 0;
     gGlobalPrefs->viewportCrop.colGap = 0;
+    gGlobalPrefs->autorollerContinuationOffset = 10; // default
     SyncEditsFromLine();
     auto* dm = win->AsFixed();
     if (dm && dm->IsViewportCropV2Active()) {
@@ -204,6 +221,7 @@ void TrimConfigWnd::OnCancel() {
     gGlobalPrefs->trim.top = savedTop;
     gGlobalPrefs->trim.bottom = savedBottom;
     gGlobalPrefs->viewportCrop.colGap = savedColGap;
+    gGlobalPrefs->autorollerContinuationOffset = savedAutorollerOffset;
     win->trimConfigMode = 0;
     auto* trimDm = win->AsFixed();
     // restore the trim that was temporarily disabled at dialog open (s29)
@@ -240,6 +258,9 @@ void TrimConfigWnd::SyncEditsFromLine() {
     if (editColGap) {
         HwndSetText(editColGap->hwnd, fmt("%d", gGlobalPrefs->viewportCrop.colGap));
     }
+    if (editAutorollerOffset) {
+        HwndSetText(editAutorollerOffset->hwnd, fmt("%d", gGlobalPrefs->autorollerContinuationOffset));
+    }
     suppressEditUpdate = false;
 }
 
@@ -266,6 +287,7 @@ bool TrimConfigWnd::Create(MainWindow* mainWin) {
     savedTop = gGlobalPrefs->trim.top;
     savedBottom = gGlobalPrefs->trim.bottom;
     savedColGap = gGlobalPrefs->viewportCrop.colGap;
+    savedAutorollerOffset = gGlobalPrefs->autorollerContinuationOffset;
     // trim margins are per document now: edit from the values this document is
     // actually using, falling back to the global defaults
     auto* cfgDm = mainWin->AsFixed();
@@ -389,6 +411,36 @@ bool TrimConfigWnd::Create(MainWindow* mainWin) {
         editColGap->Create(eargs);
         editColGap->onTextChanged = MkMethod0<TrimConfigWnd, &TrimConfigWnd::OnEditColGapChanged>(this);
         hbox->AddChild(new Padding(editColGap, pad));
+        vbox->AddChild(hbox);
+    }
+
+    // Row 2c: "autoroller offset:" label + numeric edit
+    {
+        auto* hbox = new HBox();
+        hbox->alignMain = MainAxisAlign::MainStart;
+        hbox->alignCross = CrossAxisAlign::CrossCenter;
+        auto pad = Insets{4, 8, 4, 8};
+
+        Static::CreateArgs sargs;
+        sargs.parent = hwnd;
+        sargs.font = font;
+        sargs.text = _TRN("Autoroller Offset:");
+        sargs.isRtl = isRtl;
+        auto* lbl = new Static();
+        lbl->Create(sargs);
+        hbox->AddChild(new Padding(lbl, Insets{0, 0, 0, 8}));
+
+        Edit::CreateArgs eargs;
+        eargs.parent = hwnd;
+        eargs.font = font;
+        eargs.isMultiLine = false;
+        eargs.withBorder = true;
+        eargs.idealWidthChars = 6;
+        eargs.isRtl = isRtl;
+        editAutorollerOffset = new Edit();
+        editAutorollerOffset->Create(eargs);
+        editAutorollerOffset->onTextChanged = MkMethod0<TrimConfigWnd, &TrimConfigWnd::OnEditAutorollerOffsetChanged>(this);
+        hbox->AddChild(new Padding(editAutorollerOffset, pad));
         vbox->AddChild(hbox);
     }
 

@@ -267,6 +267,10 @@ struct RenderCache {
     void RecordCacheChange(bool isAdd, BitmapCacheEntry* entry);
     void SerializeCacheState(str::Builder& s);
     void UpdateCacheInfo();
+
+    // Compute the on-screen rect for a tile (used by Autoroller paint)
+    static Rect GetTileOnScreen(DisplayModel* dm, int pageNo, int rotation, float zoom, TilePosition tile,
+                                Rect pageOnScreen, bool trimEnabled);
 };
 
 void ToggleRenderInfoWindow();

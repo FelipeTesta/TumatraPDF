@@ -567,6 +567,10 @@ enum class ControlCmd : u16 {
     // int32 vpX2, int32 vpY2, int32 ppX, int32 ppY, int32 ppX2, int32 ppY2
     // (pageOnScreen is the page rect in viewport coords for the current virtual page)
     TestGetTabState = 120,
+    // Report the Autoroller state for testing.
+    // Request: none
+    // Response: int32 ok, int32 autorollerMode, int32 active, int32 lineY, int32 lineSpeed, int32 cycleCount, int32 continuationPage
+    TestAutorollerState = 121,
 };
 
 enum class ControlArgType : u16 {
@@ -3316,6 +3320,26 @@ static void ExecuteControlRequest(ControlRequest* req) {
             AppendArgInt(req->results, cardY);
             AppendArgInt(req->results, cardX2);
             AppendArgInt(req->results, cardY2);
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestAutorollerState: {
+            // Report the Autoroller state for testing.
+            // Request: none
+            // Response: int32 ok, int32 autorollerMode, int32 active, int32 lineY, int32 lineSpeed, int32 cycleCount, int32 continuationPage
+            if (len(gWindows) == 0) {
+                AppendError(req, "TestAutorollerState no-window");
+                break;
+            }
+            MainWindow* win = gWindows[0];
+            AppendArgInt(req->results, 1); // ok
+            AppendArgInt(req->results, win->autoScroll.autorollerMode ? 1 : 0);
+            AppendArgInt(req->results, win->autoScroll.active ? 1 : 0);
+            AppendArgInt(req->results, (int)win->autoScroll.autorollerLineY);
+            AppendArgInt(req->results, (int)win->autoScroll.autorollerLineSpeed);
+            AppendArgInt(req->results, win->autoScroll.autorollerCycleCount);
+            AppendArgInt(req->results, win->autoScroll.autorollerContinuationPage);
             AppendArgEnd(req->results);
             break;
         }

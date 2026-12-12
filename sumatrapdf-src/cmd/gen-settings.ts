@@ -1069,6 +1069,12 @@ const globalPrefs: Field[] = [
     "default autoscroll speed multiplier for new documents (last used speed is saved here)",
   ),
   field(
+    "AutorollerContinuationOffset",
+    Int,
+    10,
+    "offset in device pixels between the descending line and the continuation content bottom (avoids biting last text line); applied in canvas-client space after CvtToScreen so 10px is always 10px on screen",
+  ).ver("1.0"),
+  field(
     "ShowDocumentFocusIndicator",
     Bool,
     false,
