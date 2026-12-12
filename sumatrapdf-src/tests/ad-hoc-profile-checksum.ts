@@ -931,6 +931,190 @@ async function testit(): Promise<void> {
     console.log(`V10 passed (import path kept all ${books} books)`);
   }
 
+  // =====================================================================
+  // Phase V11 (the REAL case V9 missed): a LEGACY loose profile + a container
+  // that EXISTS (stub profile entry) -> launch 1 loads the full profile and
+  // HEALS BOTH stores (loose rewritten with a fresh checksum, container entry
+  // = full profile); launch 2 logs checksum OK, no mismatch, no aside, and
+  // the container entry checksum == the loose file checksum.
+  // =====================================================================
+  if (!ONLY || ONLY === "v11") {
+    console.log("=== Phase V11: legacy loose + existing container heals both stores ===");
+    const root = tmpPath("ad-hoc-profchk-v11");
+    appdataCheck(root);
+    rmSync(root, { recursive: true, force: true });
+    const ad = join(root, "appdata");
+    appdataCheck(ad);
+    mkdirSync(ad, { recursive: true });
+    const profPath = join(ad, "tumatraPDF-data_1.json");
+    const containerPath = join(ad, "tumatraPDF-sidecar.tmt");
+    // container exists with a STUB profile entry
+    {
+      const { client, proc } = await launchControlled(ad, PDF);
+      try {
+        const stub =
+          '{"version":1,"lastWriteTs":1,"machine":"stale","books":{"(null)":{"docName":"","docPath":"","states":{}}},"readingStats":{},"fcStats":{},"perDoc":{}}';
+        const rt = await client.request(ControlCommand.TestSidecarContainer, [
+          "roundtrip",
+          "profile/tumatraPDF-data_1.json",
+          stub,
+        ]);
+        if (String(rt[1]) !== "OK") throw new Error("V11: stub roundtrip failed");
+      } finally {
+        await quitBounded(client, proc);
+      }
+    }
+    // legacy loose profile (malformed checksum) with full content, mtime OLDER than the container
+    const valid = bigValidProfile(3000);
+    const legacyText = valid.text.replace(
+      '"machine":"probe",',
+      '"machine":"probe","checksum":""0123456789abcdef0123456789abcdef"',
+    );
+    writeFileSync(profPath, legacyText);
+    const oldMtime = new Date(statSync(containerPath).mtimeMs - 86400000);
+    utimesSync(profPath, oldMtime, oldMtime);
+    const looseMtimeBefore = statSync(profPath).mtimeMs;
+
+    // Launch 1: loads the full legacy loose profile (stub must not shadow it) and heals
+    {
+      const { client, proc } = await launchControlled(ad, PDF);
+      try {
+        await client.request(ControlCommand.TestProfileStatus, []);
+        await sleep(1500);
+      } finally {
+        await quitBounded(client, proc);
+      }
+    }
+    const healed = readFileSync(profPath, "latin1");
+    if (!canonicalMd5Check(healed))
+      throw new Error("V11 FAIL: loose file NOT healed (no fresh balanced checksum after launch 1)");
+    if (statSync(profPath).mtimeMs <= looseMtimeBefore)
+      throw new Error("V11 FAIL: loose file was not rewritten (mtime did not advance) — heal wrote only the container");
+    const corruptFiles = readdirSync(ad).filter((f) => f.startsWith("tumatraPDF-data_1.json.corrupt-"));
+    if (corruptFiles.length > 0) throw new Error("V11 FAIL: aside written: " + corruptFiles.join(","));
+
+    // Launch 2: must verify cleanly; container entry checksum == loose checksum
+    {
+      const { client, proc } = await launchControlled(ad, PDF);
+      let delta = "";
+      try {
+        await client.request(ControlCommand.TestProfileStatus, []);
+        await sleep(1000);
+        delta = logDelta(0);
+        const entry = await scRead(client, "profile/tumatraPDF-data_1.json");
+        const looseNow = readFileSync(profPath, "latin1");
+        if (entry !== looseNow) throw new Error("V11 FAIL: container entry != loose file after heal (stores diverged)");
+      } finally {
+        await quitBounded(client, proc);
+      }
+      if (delta.includes("checksum mismatch"))
+        throw new Error("V11 FAIL: 2nd launch still mismatches (heal not effective)");
+      if (!delta.includes("checksum OK")) throw new Error("V11 FAIL: 2nd launch did not log checksum OK");
+      const m = /loaded: (\d+) book/.exec(delta);
+      if (!m || parseInt(m[1], 10) < 10) throw new Error("V11 FAIL: 2nd launch did not load the full profile");
+      const corrupt2 = readdirSync(ad).filter((f) => f.startsWith("tumatraPDF-data_1.json.corrupt-"));
+      if (corrupt2.length > 0) throw new Error("V11 FAIL: aside on 2nd launch: " + corrupt2.join(","));
+      console.log(
+        `V11 passed (healed both stores; 2nd launch checksum OK, loaded ${m[1]} books, no aside, stores identical)`,
+      );
+    }
+  }
+
+  // =====================================================================
+  // Phase V12: the container entry is STRICTLY NEWER -> the app must load the
+  // CONTAINER's copy (marker: many books that exist only in the container copy).
+  // =====================================================================
+  if (!ONLY || ONLY === "v12") {
+    console.log("=== Phase V12: strictly-newer container entry wins ===");
+    const root = tmpPath("ad-hoc-profchk-v12");
+    appdataCheck(root);
+    rmSync(root, { recursive: true, force: true });
+    const ad = join(root, "appdata");
+    appdataCheck(ad);
+    mkdirSync(ad, { recursive: true });
+    // launch 1: app writes a small valid loose profile + container entry
+    await launchAndWriteProfile(ad, root, PDF, seedProfileJson());
+    // overwrite the container entry with a BIG no-checksum profile (entry becomes newest)
+    {
+      const { client, proc } = await launchControlled(ad, PDF);
+      try {
+        const big = bigValidProfile(4000).text;
+        const rt = await client.request(ControlCommand.TestSidecarContainer, [
+          "roundtrip",
+          "profile/tumatraPDF-data_1.json",
+          big,
+        ]);
+        if (String(rt[1]) !== "OK") throw new Error("V12: big roundtrip failed");
+      } finally {
+        await quitBounded(client, proc);
+      }
+    }
+    const { client, proc } = await launchControlled(ad, PDF);
+    let delta = "";
+    try {
+      await client.request(ControlCommand.TestProfileStatus, []);
+      await sleep(1000);
+      delta = logDelta(0);
+    } finally {
+      await quitBounded(client, proc);
+    }
+    const m = /loaded: (\d+) book/.exec(delta);
+    const books = m ? parseInt(m[1], 10) : -1;
+    if (books < 40) {
+      throw new Error(
+        `V12 FAIL: loaded ${books} books — the strictly-newer container entry did not win (loose was loaded)`,
+      );
+    }
+    console.log(`V12 passed (newer container entry won: loaded ${books} books)`);
+  }
+
+  // =====================================================================
+  // Phase V13: the perDoc map survives save+reload (reading breakdown accumulates)
+  // =====================================================================
+  if (!ONLY || ONLY === "v13") {
+    console.log("=== Phase V13: perDoc map survives save + reload ===");
+    const root = tmpPath("ad-hoc-profchk-v13");
+    appdataCheck(root);
+    rmSync(root, { recursive: true, force: true });
+    const ad = join(root, "appdata");
+    appdataCheck(ad);
+    mkdirSync(ad, { recursive: true });
+    const profPath = join(ad, "tumatraPDF-data_1.json");
+    const seed = bigValidProfile(2000).text.replace('"real.pdf"', '"markdoc.pdf"');
+    writeFileSync(profPath, seed);
+    // launch 1: load + force a save (tiny import merge)
+    {
+      const { client, proc } = await launchControlled(ad, PDF);
+      try {
+        await client.request(ControlCommand.TestProfileStatus, []);
+        const tiny = join(root, "tiny.json");
+        writeFileSync(tiny, seedProfileJson());
+        await client.request(ControlCommand.TestProfileImport, [tiny, 0]);
+        await sleep(1500);
+      } finally {
+        await quitBounded(client, proc);
+      }
+    }
+    const saved = readFileSync(profPath, "latin1");
+    if (!saved.includes("markdoc.pdf")) throw new Error("V13 FAIL: perDoc entry lost on save");
+    // launch 2: reload — perDoc must still be there and parse
+    {
+      const { client, proc } = await launchControlled(ad, PDF);
+      let delta = "";
+      try {
+        await client.request(ControlCommand.TestProfileStatus, []);
+        await sleep(1000);
+        delta = logDelta(0);
+      } finally {
+        await quitBounded(client, proc);
+      }
+      if (!delta.includes("[profile] loaded:")) throw new Error("V13 FAIL: profile did not reload");
+      const after = readFileSync(profPath, "latin1");
+      if (!after.includes("markdoc.pdf")) throw new Error("V13 FAIL: perDoc entry lost after reload");
+      console.log("V13 passed (perDoc marker survived save + reload)");
+    }
+  }
+
   console.log("ALL STEPS PASS");
 }
 

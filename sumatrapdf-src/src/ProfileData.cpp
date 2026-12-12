@@ -2079,27 +2079,33 @@ static void ProfileDataEnsureLoaded() {
                ProfSectionMemberCount(copy, "perDoc") == 0 && ProfSectionMemberCount(copy, "books") <= 1;
     };
     bool readFromContainer = false;
-    bool cOk = candUsable(containerJson);
+    bool cParse = containerJson && ProfBlockInterior(containerJson);
+    bool lParse = looseJson && ProfBlockInterior(looseJson);
+    bool cOk = candUsable(containerJson); // parses + checksum verifies (or absent)
     bool lOk = candUsable(looseJson);
-    if (cOk && lOk) {
-        bool cStub = candIsStub(containerJson);
-        bool lStub = candIsStub(looseJson);
+    bool cStub = cParse && candIsStub(containerJson);
+    bool lStub = lParse && candIsStub(looseJson);
+    if (cParse && lParse) {
         if (cStub != lStub) {
-            readFromContainer = !cStub;
+            // a stub must NEVER shadow a content-bearing copy, whatever the checksums say
+            readFromContainer = cStub ? false : true;
             logf(
                 "[profile] a stub profile copy was ignored in favor of the other copy (containerStub=%d "
                 "looseStub=%d)\n",
                 (int)cStub, (int)lStub);
+        } else if (cOk != lOk) {
+            // a checksum-failing candidate never wins over a verifying one
+            readFromContainer = cOk;
         } else {
+            // both equally valid: the FRESHEST wins (container entry FILETIME vs
+            // loose file mtime); ties -> the container (the canonical store)
             readFromContainer = sidecar::SidecarProfileEntryWins();
         }
-    } else if (cOk) {
+    } else if (cParse) {
         readFromContainer = true;
-    } else if (lOk) {
+    } else if (lParse) {
         readFromContainer = false;
-        logf("[profile] container profile entry unusable — using the loose profile\n");
-    } else if (containerJson && ProfBlockInterior(containerJson)) {
-        readFromContainer = true; // neither verifies: keep parse-based behavior
+        logf("[profile] container profile entry unparseable — using the loose profile\n");
     }
     if (readFromContainer && containerJson) {
         json = containerJson;
@@ -2113,6 +2119,7 @@ static void ProfileDataEnsureLoaded() {
     }
     Str rawJson = json;
     bool primaryParsedOk = json && ProfBlockInterior(json);
+    bool healNeeded = false; // set on a non-fatal checksum mismatch of a parsed profile
     // F7: integrity checksum verification (only when checksum token present).
     // Absent/empty checksum token (old-format files) => skip verify, log once.
     // A MISMATCH IS NON-FATAL: the content parsed OK, so it is kept — the
@@ -2134,7 +2141,8 @@ static void ProfileDataEnsureLoaded() {
                     "[profile] checksum mismatch — loading parsed content anyway, will re-save with a fresh checksum "
                     "(ts=%lld)\n",
                     (long long)ProfNumField(json, "lastWriteTs", 0));
-                gProfile.dirty = true; // heal on next save
+                gProfile.dirty = true; // heal
+                healNeeded = true;
                 // container copy: if the entry came from the container and the
                 // loose profile parses + verifies (or has no checksum), prefer it
                 if (readFromContainer) {
@@ -2223,6 +2231,14 @@ static void ProfileDataEnsureLoaded() {
          len(gProfile.readingDaily), len(gProfile.studyDaily));
     ProfReconcileSidecars();
     ProfMergeConflictedCopies();
+    if (healNeeded && primaryParsedOk) {
+        // HEAL immediately at load (not on some later save, which may never
+        // come in portable mode): re-persist BOTH stores — the loose file AND
+        // the container entry — with the SAME fresh balanced checksum, so the
+        // next launch verifies (checksum OK) and the two stores never diverge.
+        logf("[profile] healing: re-saving the profile with a fresh checksum to both stores\n");
+        ProfileDataSaveNow(); // loose via ProfSaveInner + container via the P3 block
+    }
 }
 
 // ---- merge / update books ----
