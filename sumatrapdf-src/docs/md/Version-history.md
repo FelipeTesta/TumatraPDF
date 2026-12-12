@@ -8,6 +8,28 @@ TumatraPDF is a fork of SumatraPDF (~3.7-pre baseline) with custom features (fla
 - **Self-update**: the app checks the repo's `update.txt` daily and can download and replace itself with the latest GitHub Release build (unsigned portable exe — updated in place via a helper script).
 - **Removed commands:** `CmdContributeTranslation` (translations for the fork are not managed via apptranslator).
 
+**TumatraPDF 1.0.25 (2026-12-12)**
+
+The history sidecars (reading stats, flashcard stats, study sessions, the per-book study files) and the profile now live in a single container file in the configured data root, so the installed app and the portable copy share one history instead of keeping two. A damaged profile is set aside instead of being replaced by an old backup, the app verifies the integrity of the profile it writes, and the day rows of every known data root are merged.
+
+A new reading mode, Autoroller, joins Auto-scroll: a horizontal line descends across the viewport while the continuation of the current position is revealed above it, and the viewport itself does not move (no vertigo, better on e-readers). The continuation is anchored at the top of the viewport and clipped by the line, the continuous layout is used (like Auto-scroll), and the reading position advances one viewport per cycle. The mode is picked from the Auto-scroll toolbar button (right-click → Autoroller / Autoscroll; the button label follows the mode), it uses the same F9/F7/F8/Ctrl keys and the same speed, honours the Trim and Two Columns settings, shows a correct ETA and counts the elapsed time in the profile. The gap between the line and the revealed content is a new setting, edited in the Trim Config dialog.
+
+The study filter now lists the real card count of every document of the session, including the ones whose cards were not loaded yet (the count is taken from the document's annotations, so a cross-page cloze counts as one card).
+
+**New commands:**
+
+(none — the Autoroller reuses the existing Auto-scroll commands)
+
+**New settings:**
+
+- `AutorollerContinuationOffset` : the gap between the descending line and the revealed content, in device pixels (default 10 — edited in the Trim Config dialog)
+
+**New command-line arguments:**
+
+(none)
+
+---
+
 **TumatraPDF 1.0.24 (2026-12-10)**
 
 Rating a card no longer freezes the study session — the rerender that used to cost ~3.6 s on every keystroke now costs ~0 ms, so a rating takes ~0.1 s instead of ~3.8 s. The prewarmer now warms the actual tile the page painter asks for (not a full-page bitmap the painter could never find), warms the next card even when it is far away in the same document, and no longer loses a warm job when the renderer is busy — warm hit rate went from ~6% to ~90%.

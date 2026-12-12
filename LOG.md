@@ -1,3 +1,27 @@
+## 2026-12-12 (s94) — Autoroller (the descending line + the viewport continuation); the profile freshness fix; the Filter's real card counts
+
+### Added
+- **Autoroller**: a second reading mode next to Auto-scroll. A horizontal line descends across the viewport while the CONTINUATION of the current position is revealed above it — the continuation is anchored at the TOP of the viewport and clipped by the line (a 10px gap), the viewport itself does not move, and the continuous layout is used (like Auto-scroll). The reading position advances one viewport height per cycle (`MoveDocBy(0, viewPortDy)`), so what was revealed above the line becomes the content. The mode is picked from the Auto-scroll toolbar button (right-click → Autoroller / Autoscroll, radio-checked; the button label follows the mode), F9 starts/stops, F7/F8 change the speed, Ctrl pauses, the elapsed time counts into the profile, the ETA follows the remaining content, Trim + Two Columns apply, and the mode stops at the end of the document. The gap is a new setting edited in the Trim Config dialog (`AutorollerContinuationOffset`, default 10 device pixels).
+- The continuation is drawn from the render cache: the page one viewport ahead is found by its on-screen rect (the only valid source — `CvtToScreen` on a page that is not displayed is garbage), shifted up by one viewport and anchored to the viewport's top; the TC2 column offset is composed explicitly.
+- Test-only control hook `TestAutorollerState` (id 121) reports the mode, the position, the line Y and the continuation's draw rect.
+
+### Fixed
+- The profile freshness compared the loose profile's mtime against the CONTAINER FILE's mtime — and any container write (the reading-stats accrual) bumps the file's mtime, while `WriteSimpleArchive` re-stamped every entry's `ftModified` with "now". A stale container entry therefore beat a newer loose profile: the restored full profile was ignored and the app loaded the reduced one (the live proof: the loose file was 207,972 bytes with 569 states while the container entry stayed at 4,129 bytes with 16). Now each entry keeps its own mtime, the container's PROFILE ENTRY mtime decides, and ONE helper (`SidecarProfileEntryWins`) is used by both the profile loader and the container reader; the newer loose profile wins and is re-imported into the container.
+- The Linux/Wine source list was missing the fork's profile and flashcard sources (`ProfileData.cpp`, `ProfileBackupWnd.cpp`, `ProfileSyncWnd.cpp`, `FlashcardStats.cpp`, `FlashcardChapterPath.cpp`) that the premake list compiles → the link would fail. The lint that catches it now passes (152 patterns).
+- The study filter counted the cards of the other tabs as 0: it read `len(tab->flashcard.cards)` — the cards of a tab are lazy and never loaded for the other documents — and the Session study toggle never refreshed the counts. Now a count-only annotation scan (the same pre-filter + group-token grouping as the loader, under the engine's doc lock, no card objects, no tab state) gives the real count at dialog open and after the toggle, and the list repaints.
+
+### Verified
+- The Autoroller probe: fail-before on the base (the control hook does not exist) → pass-after (`contTop == posY`, `contBottom == lineY - 10`, the cycle advances the position by one viewport height, F8 speeds the line up, the ETA is plausible, the reading time accrues).
+- The Filter probe: fail-before on the base (no `cards<i>` lines in the dump) → pass-after (`cards0=0 | cards1=1` at open, `switch=1 | cards1=1` after the toggle).
+- FULL landing gate on `main` → GATE GREEN (6/6). The unit tests: 103,004 assertions pass. The smoke suite: 7/7. The regression suite: 73/80 — the 7 failures are 4 proven pre-existing on `v1.0.24` (`issue-1136`, `issue-1201`, `issue-5870-list-dirs`, `issue-5918`) and 2 flakes (`issue-5866` passes 2 of 3 runs; `issue-5917` passes 3 of 3 standalone) + the mingw lint (fixed above).
+- Live validation of the restored profile: the container's profile entry is re-imported from the newer loose file, the loose stats sidecars stay byte-identical, and the reading history (569 states, 316 per-book entries, 58,056 s reading, 8,606 s study, 525 cards) is back.
+
+### Notes
+- The Autoroller needs the page one viewport ahead to be in the visible range (its on-screen rect is the only valid geometry source).
+- The restored profile carries no checksum token (the app skips the verify) and gets the canonical one on the next save.
+
+---
+
 ## 2026-12-12 (s93) — The F7 profile checksum verifies its own files; the full user_data restored
 
 ### Fixed

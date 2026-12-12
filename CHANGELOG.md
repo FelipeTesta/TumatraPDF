@@ -4,6 +4,16 @@ Per-version changelog for TumatraPDF — new functions + bug fixes, newest first
 Feature details live in [README.md](README.md); full per-session development
 history in [LOG.md](LOG.md).
 
+## v1.0.25 (2026-12-12)
+
+- **Autoroller (new):** a second reading mode next to Auto-scroll. A horizontal line descends across the screen while the continuation of what you are reading is revealed above it — the page itself does not move, so there is no screen-scroll vertigo and it works better on e-readers. Right-click the Auto-scroll button to switch between Auto-scroll and Autoroller; the same F9/F7/F8/Ctrl keys and the same speed apply, the ETA follows the remaining content, and the gap between the line and the revealed content is set in the Trim Config dialog.
+- **The Filter shows the real card count** of every document of the session when you turn on Session study — the documents whose cards were never loaded are counted too (a cross-page cloze counts as one card).
+- **One history file for the installed app and the portable copy:** the reading stats, the flashcard stats, the study sessions, the per-book study data and your profile (your user_data) now live in ONE container file in the configured data root, so switching between the two builds no longer splits your history.
+- **Your data is never replaced by a stale copy again:** a damaged profile is set aside (as a `.corrupt-<timestamp>` file) instead of being overwritten by an old backup, the app now verifies the integrity of the profile it writes, and the day rows of every known data root are merged instead of the first one found winning.
+- **Trim Config is now a gear icon**, right next to the Trim button and in the same toolbar group.
+- **The toolbar wraps per button:** each standalone button can wrap on its own (Contrast stays together with its own `-`/`+`, Trim stays with Trim Config).
+- **The flashcard study data of the other tabs** is loaded in the background, so the next card is ready when you get there.
+
 ## v1.0.24 (2026-12-10)
 
 - **Study no longer freezes while rating cards:** rating a card used to rebuild the whole page and throw away the rendered pages (cache invalidated on every keystroke). The rerender now costs ~0 ms instead of ~3.6 s, and a rating takes ~0.1 s instead of ~3.8 s.
