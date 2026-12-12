@@ -13,6 +13,8 @@ history in [LOG.md](LOG.md).
 - **Trim Config is now a gear icon**, right next to the Trim button and in the same toolbar group.
 - **The toolbar wraps per button:** each standalone button can wrap on its own (Contrast stays together with its own `-`/`+`, Trim stays with Trim Config).
 - **The flashcard study data of the other tabs** is loaded in the background, so the next card is ready when you get there.
+- **The history file has a name that says what it is:** the container is now `TumatraPDF_userdata.tmt` in your data folder (it used to be `tumatraPDF-sidecar.tmt`); the old file is renamed automatically, keeping everything inside it.
+- **The next card's page is really ready in the other tab:** the background tab is now positioned at the next card's page even when your deck has several cards in a row from the same document — before, only the card immediately after the current one was looked at, so the other document was positioned only at the end of a run.
 
 ## v1.0.24 (2026-12-10)
 

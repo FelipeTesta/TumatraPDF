@@ -411,7 +411,7 @@ async function testit(): Promise<void> {
     appdataCheck(ad);
     mkdirSync(ad, { recursive: true });
     const profPath = join(ad, "tumatraPDF-data_1.json");
-    const containerPath = join(ad, "tumatraPDF-sidecar.tmt");
+    const containerPath = join(ad, "TumatraPDF_userdata.tmt");
 
     // Launch 1: app writes loose profile + container entry (via import save).
     await launchAndWriteProfile(ad, root, PDF);
