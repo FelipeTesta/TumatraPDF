@@ -295,7 +295,14 @@ bool SidecarWrite(const char* name, const u8* data, size_t len) {
     bool verified = false;
     for (int attempt = 1; attempt <= 3 && !verified; attempt++) {
         Str rb = file::ReadFile(Str(tempPath));
-        if (rb) {
+        // a synced-folder read-back can be SHORT — compare against the on-disk
+        // size (never trust the read-back alone as the expected length)
+        u64 diskLen = 0;
+        WIN32_FILE_ATTRIBUTE_DATA fad{};
+        if (GetFileAttributesExW(CWStrTemp(ToWStrTemp(Str(tempPath))), GetFileExInfoStandard, &fad)) {
+            diskLen = fad.nFileSizeLow;
+        }
+        if (rb && (diskLen == 0 || (u64)rb.len == diskLen)) {
             lzma::SimpleArchive arch;
             if (lzma::ParseSimpleArchive((const u8*)rb.s, rb.len, &arch)) {
                 u8* entryData = lzma::GetFileDataByName(&arch, nm, nullptr);

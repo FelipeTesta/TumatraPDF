@@ -2832,9 +2832,19 @@ static bool ProfSaveInner() {
     ProfMergeOnDiskDayRows();
 
     TempStr tmpPath = str::JoinTemp(Str(path), StrL(".tmp"));
-    FILE* f = _wfopen(CWStrTemp(ToWStrTemp(Str(tmpPath))), L"wb");
+    // Build the body in the OS temp dir (OUTSIDE any cloud-synced folder): a
+    // synced folder (Google Drive) can serve a SHORT read-back of a file that
+    // was just written there, and deriving the expected bytes from such a
+    // read-back destroyed the profile (live bug). The local temp read-back is
+    // complete; its length is cross-checked against the on-disk file size.
+    WCHAR osTmpDir[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, osTmpDir);
+    WCHAR bodyTmpW[MAX_PATH]{};
+    GetTempFileNameW(osTmpDir, L"prof", 0, bodyTmpW);
+    TempStr bodyTmp = ToUtf8Temp(WStr(bodyTmpW));
+    FILE* f = _wfopen(CWStrTemp(ToWStrTemp(Str(bodyTmp))), L"wb");
     if (!f) {
-        logf("[profile] save ERROR: failed to open '%s'\n", Str(tmpPath));
+        logf("[profile] save ERROR: failed to open '%s'\n", Str(bodyTmp));
         return false;
     }
 
@@ -2886,23 +2896,50 @@ static bool ProfSaveInner() {
 
     fclose(f);
 
-    // F7: compute integrity checksum over the file content AS WRITTEN (the
-    // placeholder is already in place, blanking is the identity), then rewrite
-    // the temp file with the real checksum value substituted in place.
-    Str fileContent = file::ReadFile(Str(tmpPath));
-    TempStr withChecksum;
-    if (fileContent) {
-        TempStr hexChecksum = ProfComputeChecksumTemp(fileContent);
-        if (hexChecksum) {
-            withChecksum = ProfSubstChecksumTemp(fileContent, hexChecksum);
-            if (withChecksum && !file::WriteFile(Str(tmpPath), Str(withChecksum))) {
-                logf("[profile] save ERROR: failed to write checksum to '%s'\n", Str(tmpPath));
-                return false;
+    // the on-disk size of the local temp file (NOT a read-back) is the expected
+    // length; a read-back that returns fewer bytes is a short read (synced-drive
+    // behaviour) and must abort the save
+    u64 expectedLen = 0;
+    WIN32_FILE_ATTRIBUTE_DATA fad{};
+    if (GetFileAttributesExW(CWStrTemp(ToWStrTemp(Str(bodyTmp))), GetFileExInfoStandard, &fad)) {
+        expectedLen = fad.nFileSizeLow;
+    }
+    Str fileContent = file::ReadFile(Str(bodyTmp));
+    // TEST-ONLY hook (inert unless set): simulate a short read-back of the temp
+    // file (TUMATRAPDF_TEST_SHORT_READ_PROFILE_TMP=<bytes>). Used by
+    // tests/ad-hoc-profile-checksum.ts V17/V19.
+    {
+        const char* sr = getenv("TUMATRAPDF_TEST_SHORT_READ_PROFILE_TMP");
+        if (sr && *sr && fileContent) {
+            int n = atoi(sr);
+            if (n >= 0 && n < len(fileContent)) {
+                fileContent = Str(fileContent.s, n);
+                logf("[profile] TEST HOOK: short read-back of %s -> %d bytes\n", Str(bodyTmp), n);
             }
         }
     }
+    if (!fileContent || (expectedLen > 0 && (u64)len(fileContent) != expectedLen)) {
+        logf(
+            "[profile] save ERROR: short read-back of the temp profile (%d of %llu bytes) — ABORTING, keeping the old "
+            "file\n",
+            len(fileContent), (unsigned long long)expectedLen);
+        file::Delete(Str(bodyTmp));
+        return false; // dirty stays set; the next save retries
+    }
+    file::Delete(Str(bodyTmp));
+
+    // F7: compute integrity checksum over the in-memory content (the placeholder
+    // is already in place, blanking is the identity), then substitute the real
+    // checksum IN MEMORY.
+    TempStr withChecksum;
+    {
+        TempStr hexChecksum = ProfComputeChecksumTemp(fileContent);
+        if (hexChecksum) {
+            withChecksum = ProfSubstChecksumTemp(fileContent, hexChecksum);
+        }
+    }
     if (!withChecksum) {
-        logf("[profile] save ERROR: could not build checksummed content for '%s'\n", Str(tmpPath));
+        logf("[profile] save ERROR: could not build checksummed content for '%s'\n", Str(path));
         return false;
     }
 
@@ -2922,6 +2959,11 @@ static bool ProfSaveInner() {
             }
         }
     };
+    // ONE-SHOT write of the complete in-memory bytes into the target-dir temp
+    if (!file::WriteFile(Str(tmpPath), Str(withChecksum))) {
+        logf("[profile] save ERROR: failed to write '%s'\n", Str(tmpPath));
+        return false;
+    }
     applyTestHook();
 
     // VERIFY-THEN-REPLACE: a cloud-sync client can truncate the .tmp between our

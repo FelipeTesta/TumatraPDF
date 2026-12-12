@@ -1170,7 +1170,7 @@ async function testit(): Promise<void> {
   // Phase V15 (control): same save WITHOUT the hook — the heal must work
   // (file rewritten with a fresh checksum, stores identical, 2nd launch OK).
   // =====================================================================
-  if (!ONLY || ONLY === "v15") {
+  if (!ONLY || ONLY === "v15" || ONLY === "v18") {
     console.log("=== Phase V15: control — unhooked save heals normally ===");
     const root = tmpPath("ad-hoc-profchk-v15");
     appdataCheck(root);
@@ -1260,6 +1260,98 @@ async function testit(): Promise<void> {
     }
     console.log(
       `V16 passed (container entry kept the valid ${entryBefore.length}-byte profile despite the tamper hook)`,
+    );
+  }
+
+  // =====================================================================
+  // Phase V17: simulated SHORT READ-BACK of the temp profile (the live Google
+  // Drive behaviour: the read-back returns only the first N bytes while the
+  // file on disk is complete) — the app must ABORT and keep the good file.
+  // Fail-before: the checksum is computed over the fragment and the good file
+  // is replaced (live symptom, no error in the log).
+  // =====================================================================
+  if (!ONLY || ONLY === "v17") {
+    console.log("=== Phase V17: short read-back must abort the replace ===");
+    const root = tmpPath("ad-hoc-profchk-v17");
+    appdataCheck(root);
+    rmSync(root, { recursive: true, force: true });
+    const ad = join(root, "appdata");
+    appdataCheck(ad);
+    mkdirSync(ad, { recursive: true });
+    const profPath = join(ad, "tumatraPDF-data_1.json");
+    const seed = bigValidProfile(20000);
+    await launchAndWriteProfile(ad, root, PDF, seed.text);
+    const goodBytes = readFileSync(profPath);
+    const goodLen = goodBytes.length;
+    {
+      const { client, proc } = await launchControlled(ad, PDF, { TUMATRAPDF_TEST_SHORT_READ_PROFILE_TMP: "4096" });
+      let delta = "";
+      try {
+        await client.request(ControlCommand.TestProfileStatus, []);
+        const tiny = join(root, "tiny.json");
+        writeFileSync(tiny, seedProfileJson());
+        await client.request(ControlCommand.TestProfileImport, [tiny, 0]); // dirty -> save
+        await sleep(1500);
+        delta = logDelta(0);
+      } finally {
+        await quitBounded(client, proc);
+      }
+      if (!delta.includes("ABORTING, keeping the old file")) {
+        throw new Error("V17 FAIL: the short-read write was NOT rejected (no 'ABORTING, keeping the old file' in log)");
+      }
+    }
+    const after = readFileSync(profPath);
+    if (after.length !== goodLen || !after.equals(goodBytes)) {
+      throw new Error(
+        `V17 FAIL: the valid ${goodLen}-byte profile was replaced by a ${after.length}-byte fragment (live symptom)`,
+      );
+    }
+    const corruptFiles = readdirSync(ad).filter((f) => f.startsWith("tumatraPDF-data_1.json.corrupt-"));
+    if (corruptFiles.length > 0) throw new Error("V17 FAIL: .corrupt aside created: " + corruptFiles.join(","));
+    console.log("V17 passed (short read detected, replace aborted, good file byte-identical, no aside)");
+  }
+
+  // =====================================================================
+  // Phase V19: with the short read simulated, the container's profile entry
+  // must keep the previous valid content.
+  // =====================================================================
+  if (!ONLY || ONLY === "v19") {
+    console.log("=== Phase V19: short read must not replace the container entry ===");
+    const root = tmpPath("ad-hoc-profchk-v19");
+    appdataCheck(root);
+    rmSync(root, { recursive: true, force: true });
+    const ad = join(root, "appdata");
+    appdataCheck(ad);
+    mkdirSync(ad, { recursive: true });
+    const seed = bigValidProfile(20000);
+    await launchAndWriteProfile(ad, root, PDF, seed.text);
+    let entryBefore = "";
+    {
+      const { client, proc } = await launchControlled(ad, PDF);
+      try {
+        entryBefore = await scRead(client, "profile/tumatraPDF-data_1.json");
+      } finally {
+        await quitBounded(client, proc);
+      }
+    }
+    {
+      const { client, proc } = await launchControlled(ad, PDF, { TUMATRAPDF_TEST_SHORT_READ_PROFILE_TMP: "4096" });
+      try {
+        await client.request(ControlCommand.TestProfileStatus, []);
+        const tiny = join(root, "tiny.json");
+        writeFileSync(tiny, seedProfileJson());
+        await client.request(ControlCommand.TestProfileImport, [tiny, 0]);
+        await sleep(1500);
+        const entryAfter = await scRead(client, "profile/tumatraPDF-data_1.json");
+        if (entryAfter !== entryBefore) {
+          throw new Error(`V19 FAIL: container entry replaced (${entryAfter.length} bytes, was ${entryBefore.length})`);
+        }
+      } finally {
+        await quitBounded(client, proc);
+      }
+    }
+    console.log(
+      `V19 passed (container entry kept the valid ${entryBefore.length}-byte profile despite the short-read hook)`,
     );
   }
 
