@@ -80,6 +80,12 @@ static struct {
 static char* gProfileThisMachine = nullptr; // owned, set at first load
 static bool gCloudRevertPending = false;    // newest backup slot is strictly newer than primary
 
+// Round 8: richness of the profile as it was LOADED (baseline for the save
+// monotonicity guard — the app must never write a profile with less data)
+static i64 gLoadedPerDocTotal = 0;
+static int gLoadedBooks = 0;
+static int gLoadedDayRows = 0;
+
 // A6: last F4 migration status string (owned by this module, freed on next set)
 static char* gLastMigrationStatus = nullptr;
 
@@ -1852,6 +1858,46 @@ static int ProfSectionMemberCount(Str json, const char* name) {
     return n;
 }
 
+// "how much data does this profile carry" — used to pick the RICHEST load
+// candidate and to guard saves against losing data (a stale read on a synced
+// drive returns an older, poorer profile; it must never win or be written)
+struct ProfRichness {
+    i64 perDocTotal = 0; // sum of readingSec + fcStudySec + fcCards over perDoc
+    int books = 0;
+    int dayRows = 0;
+};
+
+static ProfRichness ProfRichnessOf(Str json) {
+    ProfRichness r{};
+    if (!json || !ProfBlockInterior(json)) {
+        return r;
+    }
+    // the section parsers trim via TrimWSInPlace (memmove) — work on a copy
+    TempStr copy = str::DupTemp(json);
+    r.books = ProfSectionMemberCount(copy, "books");
+    r.dayRows = ProfSectionMemberCount(copy, "readingStats") + ProfSectionMemberCount(copy, "fcStats");
+    Str sec = ProfSectionInterior(copy, "perDoc");
+    if (sec) {
+        ProfForEachMember(sec, [&](Str, Str, Str interior, bool isObj) {
+            if (!isObj) {
+                return;
+            }
+            TempStr e = str::DupTemp(interior);
+            r.perDocTotal +=
+                ProfNumField(e, "readingSec", 0) + ProfNumField(e, "fcStudySec", 0) + ProfNumField(e, "fcCards", 0);
+        });
+    }
+    return r;
+}
+
+// true when 'a' carries strictly more data than 'b'
+static bool ProfRicherThan(const ProfRichness& a, const ProfRichness& b) {
+    if (a.perDocTotal != b.perDocTotal) {
+        return a.perDocTotal > b.perDocTotal;
+    }
+    return (a.books + a.dayRows) > (b.books + b.dayRows);
+}
+
 // Preserve a rejected (checksum-mismatched but parseable) profile aside as
 // <profilePath>.corrupt-<yyyymmdd-hhmmss>.json so a later save or a backup
 // fallback can never destroy the original bytes. Failures are logged only.
@@ -2040,7 +2086,9 @@ static void ProfileDataEnsureLoaded() {
     TempStr loosePath = Str(path);
     Str containerJson;
     if (file::Exists(Str(containerPath))) {
-        if (sidecar::SidecarRead("profile/tumatraPDF-data_1.json", profileBytes) && profileBytes.els) {
+        // raw entry read (no P3 preemption) so the richness comparison sees the
+        // container's OWN bytes as a candidate
+        if (sidecar::SidecarReadRaw("profile/tumatraPDF-data_1.json", profileBytes) && profileBytes.els) {
             containerJson = Str(reinterpret_cast<const char*>(profileBytes.els), (int)profileBytes.len);
         }
     }
@@ -2054,6 +2102,22 @@ static void ProfileDataEnsureLoaded() {
     }
     if (looseJson) {
         looseJson = ProfNormalizeChecksumFieldTemp(looseJson);
+    }
+    // TEST-ONLY hook (inert unless set): TUMATRAPDF_TEST_STALE_PROFILE=<path>
+    // makes BOTH candidate reads return an older/poorer profile — simulates a
+    // fully stale view of a cloud-synced folder. Used by probe V20 (the save
+    // monotonicity guard must then abort the replace).
+    {
+        const char* sp = getenv("TUMATRAPDF_TEST_STALE_PROFILE");
+        if (sp && *sp) {
+            Str alt = file::ReadFile(Str(sp));
+            if (alt) {
+                alt = ProfNormalizeChecksumFieldTemp(alt);
+                containerJson = alt;
+                looseJson = alt;
+                logf("[profile] TEST HOOK: stale read of the profile from '%s'\n", Str(sp));
+            }
+        }
     }
     auto candUsable = [&](Str j) {
         if (!j || !ProfBlockInterior(j)) {
@@ -2093,13 +2157,27 @@ static void ProfileDataEnsureLoaded() {
                 "[profile] a stub profile copy was ignored in favor of the other copy (containerStub=%d "
                 "looseStub=%d)\n",
                 (int)cStub, (int)lStub);
-        } else if (cOk != lOk) {
-            // a checksum-failing candidate never wins over a verifying one
-            readFromContainer = cOk;
         } else {
-            // both equally valid: the FRESHEST wins (container entry FILETIME vs
-            // loose file mtime); ties -> the container (the canonical store)
-            readFromContainer = sidecar::SidecarProfileEntryWins();
+            // the RICHEST candidate wins (a fresher but poorer copy — e.g. a
+            // stale read on a synced drive — must not win); equal data ->
+            // checksum-verifying -> freshest (entry FILETIME vs loose mtime,
+            // ties -> the container, the canonical store)
+            ProfRichness rc = ProfRichnessOf(containerJson);
+            ProfRichness rl = ProfRichnessOf(looseJson);
+            if (ProfRicherThan(rc, rl)) {
+                readFromContainer = true;
+                logf("[profile] container entry is richer (perDoc %lld vs %lld) — using it\n",
+                     (long long)rc.perDocTotal, (long long)rl.perDocTotal);
+            } else if (ProfRicherThan(rl, rc)) {
+                readFromContainer = false;
+                logf("[profile] loose profile is richer (perDoc %lld vs %lld) — using it\n", (long long)rl.perDocTotal,
+                     (long long)rc.perDocTotal);
+            } else if (cOk != lOk) {
+                // a checksum-failing candidate never wins over a verifying one
+                readFromContainer = cOk;
+            } else {
+                readFromContainer = sidecar::SidecarProfileEntryWins();
+            }
         }
     } else if (cParse) {
         readFromContainer = true;
@@ -2231,6 +2309,14 @@ static void ProfileDataEnsureLoaded() {
          len(gProfile.readingDaily), len(gProfile.studyDaily));
     ProfReconcileSidecars();
     ProfMergeConflictedCopies();
+    // remember how much data the loaded profile carried (save-guard baseline)
+    gLoadedBooks = len(gProfile.books);
+    gLoadedDayRows = len(gProfile.readingDaily) + len(gProfile.studyDaily);
+    gLoadedPerDocTotal = 0;
+    for (int i = 0; i < len(gProfile.perDoc); i++) {
+        gLoadedPerDocTotal +=
+            gProfile.perDoc[i].readingSec + gProfile.perDoc[i].fcStudySec + gProfile.perDoc[i].fcCards;
+    }
     if (healNeeded && primaryParsedOk) {
         // HEAL immediately at load (not on some later save, which may never
         // come in portable mode): re-persist BOTH stores — the loose file AND
@@ -2830,6 +2916,38 @@ static bool ProfSaveInner() {
     // merge on-disk day rows (MAX per dateKey+machine) so a stale snapshot
     // cannot erase another instance's day rows
     ProfMergeOnDiskDayRows();
+
+    // Round 8 monotonicity guard: never write a profile with LESS data than the
+    // on-disk file or the loaded profile. A stale read on a cloud-synced folder
+    // returns an older, poorer profile — saving it would silently drop the
+    // per-book reading breakdown (live: perDoc 61255 -> 36510 on the real G:\\).
+    {
+        ProfRichness nw;
+        nw.books = len(gProfile.books);
+        nw.dayRows = len(gProfile.readingDaily) + len(gProfile.studyDaily);
+        for (int i = 0; i < len(gProfile.perDoc); i++) {
+            nw.perDocTotal +=
+                gProfile.perDoc[i].readingSec + gProfile.perDoc[i].fcStudySec + gProfile.perDoc[i].fcCards;
+        }
+        ProfRichness diskR{};
+        Str diskJson = file::ReadFile(Str(path));
+        if (diskJson) {
+            diskJson = ProfNormalizeChecksumFieldTemp(diskJson);
+            diskR = ProfRichnessOf(diskJson);
+        }
+        ProfRichness loadedR;
+        loadedR.perDocTotal = gLoadedPerDocTotal;
+        loadedR.books = gLoadedBooks;
+        loadedR.dayRows = gLoadedDayRows;
+        const ProfRichness& base = ProfRicherThan(diskR, loadedR) ? diskR : loadedR;
+        if ((base.perDocTotal > 0 || base.books > 0 || base.dayRows > 0) && ProfRicherThan(base, nw)) {
+            logf(
+                "[profile] save ABORTED: the profile would lose data (perDoc %lld->%lld, books %d->%d, dayRows "
+                "%d->%d) — keeping the file on disk\n",
+                (long long)base.perDocTotal, (long long)nw.perDocTotal, base.books, nw.books, base.dayRows, nw.dayRows);
+            return false; // dirty stays set; a later save with a good read can retry
+        }
+    }
 
     TempStr tmpPath = str::JoinTemp(Str(path), StrL(".tmp"));
     // Build the body in the OS temp dir (OUTSIDE any cloud-synced folder): a

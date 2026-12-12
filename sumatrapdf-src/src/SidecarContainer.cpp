@@ -146,6 +146,27 @@ bool SidecarProfileEntryWins() {
     return FileTimeDiffInSecs(entryMtime, looseMtime) >= 0;
 }
 
+bool SidecarReadRaw(const char* name, Vec<u8>& out) {
+    Str nm(name);
+    TempStr containerPath = SidecarContainerPathTemp();
+    Str container = file::ReadFile(Str(containerPath));
+    if (container.s) {
+        lzma::SimpleArchive archive;
+        if (lzma::ParseSimpleArchive((const u8*)container.s, container.len, &archive)) {
+            int idx = lzma::GetIdxFromName(&archive, nm);
+            if (idx >= 0) {
+                size_t n = (size_t)archive.files[idx].uncompressedSize;
+                u8* data = lzma::GetFileDataByName(&archive, nm, nullptr);
+                if (data) {
+                    out.Append(data, (int)n);
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 bool SidecarRead(const char* name, Vec<u8>& out) {
     EnsureMigrated();
     Str nm(name);

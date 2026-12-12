@@ -13,6 +13,9 @@ namespace sidecar {
 
 TempStr SidecarContainerPathTemp();
 bool SidecarRead(const char* name, Vec<u8>& out);
+// raw container-entry read: NO loose-fallback / P3 staleness preemption — used
+// when the caller wants to compare the container's own bytes as a candidate
+bool SidecarReadRaw(const char* name, Vec<u8>& out);
 bool SidecarWrite(const char* name, const u8* data, size_t len);
 bool SidecarExists(const char* name);
 int SidecarMigrateLegacy();

@@ -1355,6 +1355,170 @@ async function testit(): Promise<void> {
     );
   }
 
+  // =====================================================================
+  // Phase V20: a STALE READ (env hook returns an older/poorer profile) must
+  // NOT be saved over the good on-disk file (monotonicity guard).
+  // Fail-before: the poorer profile replaces the good one (live symptom:
+  // perDoc 61255 -> 36510 on the real G:\\ drive, no error in the log).
+  // =====================================================================
+  if (!ONLY || ONLY === "v20") {
+    console.log("=== Phase V20: stale read must not be saved over the good file ===");
+    const root = tmpPath("ad-hoc-profchk-v20");
+    appdataCheck(root);
+    rmSync(root, { recursive: true, force: true });
+    const ad = join(root, "appdata");
+    appdataCheck(ad);
+    mkdirSync(ad, { recursive: true });
+    const profPath = join(ad, "tumatraPDF-data_1.json");
+    const good =
+      '{"version":1,"lastWriteTs":1796900000,"machine":"probe",' +
+      '"books":{"aaa111":{"docName":"A","docPath":"a.pdf","states":{"1":{"lastReviewedAt":1}}},' +
+      '"bbb222":{"docName":"B","docPath":"b.pdf","states":{"2":{"lastReviewedAt":2}}}},' +
+      '"readingStats":{"20261212":{"probe":600}},"fcStats":{},"perDoc":{' +
+      '"good1.pdf":{"readingSec":50000,"fcStudySec":5000,"fcCards":400},' +
+      '"good2.pdf":{"readingSec":11255,"fcStudySec":3606,"fcCards":125}}}';
+    const stale = good
+      .replace("50000", "25000")
+      .replace("11255", "5000")
+      .replace("400", "200")
+      .replace("3606", "1800")
+      .replace("125", "60");
+    writeFileSync(profPath, good);
+    const stalePath = join(root, "stale.json");
+    writeFileSync(stalePath, stale);
+    const goodBytes = readFileSync(profPath);
+    {
+      const { client, proc } = await launchControlled(ad, PDF, { TUMATRAPDF_TEST_STALE_PROFILE: stalePath });
+      let delta = "";
+      try {
+        await client.request(ControlCommand.TestProfileStatus, []);
+        const tiny = join(root, "tiny.json");
+        writeFileSync(tiny, seedProfileJson());
+        await client.request(ControlCommand.TestProfileImport, [tiny, 0]); // dirty -> save
+        await sleep(1500);
+        delta = logDelta(0);
+      } finally {
+        await quitBounded(client, proc);
+      }
+      if (!delta.includes("save ABORTED: the profile would lose data")) {
+        throw new Error("V20 FAIL: the poorer (stale) profile was NOT blocked from saving (no 'save ABORTED' in log)");
+      }
+    }
+    const after = readFileSync(profPath);
+    if (!after.equals(goodBytes)) {
+      throw new Error(
+        `V20 FAIL: the good file was overwritten by the stale profile (${goodBytes.length} -> ${after.length} bytes; live data-loss symptom)`,
+      );
+    }
+    const corruptFiles = readdirSync(ad).filter((f) => f.startsWith("tumatraPDF-data_1.json.corrupt-"));
+    if (corruptFiles.length > 0) throw new Error("V20 FAIL: .corrupt aside created: " + corruptFiles.join(","));
+    console.log("V20 passed (stale read blocked by the monotonicity guard, good file byte-identical, no aside)");
+  }
+
+  // =====================================================================
+  // Phase V21 (control): without the env var the save still happens (heal).
+  // =====================================================================
+  if (!ONLY || ONLY === "v21") {
+    console.log("=== Phase V21: control — unhooked save heals normally ===");
+    const root = tmpPath("ad-hoc-profchk-v21");
+    appdataCheck(root);
+    rmSync(root, { recursive: true, force: true });
+    const ad = join(root, "appdata");
+    appdataCheck(ad);
+    mkdirSync(ad, { recursive: true });
+    const profPath = join(ad, "tumatraPDF-data_1.json");
+    const valid = bigValidProfile(3000);
+    const legacyText = valid.text.replace(
+      '"machine":"probe",',
+      '"machine":"probe","checksum":""0123456789abcdef0123456789abcdef"',
+    );
+    writeFileSync(profPath, legacyText);
+    {
+      const { client, proc } = await launchControlled(ad, PDF);
+      try {
+        await client.request(ControlCommand.TestProfileStatus, []);
+        await sleep(1500);
+      } finally {
+        await quitBounded(client, proc);
+      }
+    }
+    const healed = readFileSync(profPath, "latin1");
+    if (!canonicalMd5Check(healed)) throw new Error("V21 FAIL: control heal did not produce a fresh valid checksum");
+    {
+      const { client, proc } = await launchControlled(ad, PDF);
+      let delta = "";
+      try {
+        await client.request(ControlCommand.TestProfileStatus, []);
+        await sleep(1000);
+        delta = logDelta(0);
+      } finally {
+        await quitBounded(client, proc);
+      }
+      if (!delta.includes("checksum OK") || delta.includes("checksum mismatch")) {
+        throw new Error("V21 FAIL: 2nd launch did not verify the healed profile");
+      }
+      console.log("V21 passed (control: heal works, 2nd launch checksum OK)");
+    }
+  }
+
+  // =====================================================================
+  // Phase V22: the RICHEST candidate wins the load even when the loose file is
+  // fresher (container entry carries more perDoc data + a marker entry).
+  // =====================================================================
+  if (!ONLY || ONLY === "v22") {
+    console.log("=== Phase V22: richest candidate wins over a fresher but poorer loose file ===");
+    const root = tmpPath("ad-hoc-profchk-v22");
+    appdataCheck(root);
+    rmSync(root, { recursive: true, force: true });
+    const ad = join(root, "appdata");
+    appdataCheck(ad);
+    mkdirSync(ad, { recursive: true });
+    const profPath = join(ad, "tumatraPDF-data_1.json");
+    await launchAndWriteProfile(ad, root, PDF, seedProfileJson()); // small loose + container
+    // container entry becomes RICH (marker perDoc entry with a huge total)
+    {
+      const { client, proc } = await launchControlled(ad, PDF);
+      try {
+        const rich =
+          '{"version":1,"lastWriteTs":1999999999,"machine":"probe",' +
+          '"books":{"aaa111":{"docName":"A","docPath":"a.pdf","states":{"1":{"lastReviewedAt":1}}},' +
+          '"bbb222":{"docName":"B","docPath":"b.pdf","states":{"2":{"lastReviewedAt":2}}}},' +
+          '"readingStats":{"20261212":{"probe":600}},"fcStats":{},"perDoc":{' +
+          '"richdoc.pdf":{"readingSec":99999,"fcStudySec":9999,"fcCards":999}}}';
+        const rt = await client.request(ControlCommand.TestSidecarContainer, [
+          "roundtrip",
+          "profile/tumatraPDF-data_1.json",
+          rich,
+        ]);
+        if (String(rt[1]) !== "OK") throw new Error("V22: rich roundtrip failed");
+      } finally {
+        await quitBounded(client, proc);
+      }
+    }
+    // make the LOOSE file strictly fresher than the container entry
+    const now = new Date(Date.now() + 60000);
+    utimesSync(profPath, now, now);
+    {
+      const { client, proc } = await launchControlled(ad, PDF);
+      try {
+        await client.request(ControlCommand.TestProfileStatus, []);
+        const tiny = join(root, "tiny.json");
+        writeFileSync(tiny, seedProfileJson());
+        await client.request(ControlCommand.TestProfileImport, [tiny, 0]); // save the loaded profile
+        await sleep(1500);
+      } finally {
+        await quitBounded(client, proc);
+      }
+    }
+    const saved = readFileSync(profPath, "latin1");
+    if (!saved.includes("richdoc.pdf")) {
+      throw new Error(
+        "V22 FAIL: the richer container entry did not win (fresher but poorer loose file was loaded+saved)",
+      );
+    }
+    console.log("V22 passed (richest candidate won despite the fresher loose file; marker perDoc entry saved)");
+  }
+
   console.log("ALL STEPS PASS");
 }
 
