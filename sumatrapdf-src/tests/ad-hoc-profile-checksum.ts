@@ -13,7 +13,17 @@
 //   7. Kill, cleanup
 
 import { join } from "node:path";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync, rmSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+  rmSync,
+} from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpPath, runStandalone } from "./util.ts";
 import { launchSumatra, waitForFrame } from "./win-automation.ts";
@@ -29,10 +39,7 @@ const CRASH_TXT = join(EXE_DIR, "sumatrapdfcrash.txt");
 
 // Wait `ms` ms, returning true if proc is still alive, false if it exited.
 async function aliveAfter(proc: Bun.Subprocess, ms: number): Promise<boolean> {
-  const result = await Promise.race([
-    proc.exited.then(() => false),
-    sleep(ms).then(() => true),
-  ]);
+  const result = await Promise.race([proc.exited.then(() => false), sleep(ms).then(() => true)]);
   return result;
 }
 
@@ -179,9 +186,9 @@ function seedReadingSidecar(ad: string) {
 // Launch the app on a temp appdata dir, import the seed profile through the
 // app's own import+save path (writes tumatraPDF-data_1.json WITH checksum),
 // then quit. Returns the profile path.
-async function launchAndWriteProfile(ad: string, root: string, pdf: string): Promise<string> {
+async function launchAndWriteProfile(ad: string, root: string, pdf: string, seedText?: string): Promise<string> {
   const seedPath = join(root, "seed.json");
-  writeFileSync(seedPath, seedProfileJson());
+  writeFileSync(seedPath, seedText ?? seedProfileJson());
   const { client, proc } = await launchControlled(ad, pdf);
   try {
     const res = await client.request(ControlCommand.TestProfileImport, [seedPath, 0]);
@@ -264,7 +271,7 @@ async function testit(): Promise<void> {
     const data = readFileSync(PROFILE_JSON);
     if (data.length > 200) {
       const midIdx = Math.floor(data.length / 2);
-      data[midIdx] = data[midIdx] ^ 0xFF;
+      data[midIdx] = data[midIdx] ^ 0xff;
       writeFileSync(PROFILE_JSON, data);
       corrupted = true;
       console.log(`Corrupted byte at offset ${midIdx} of ${data.length}`);
@@ -289,8 +296,12 @@ async function testit(): Promise<void> {
 
   // Step 6: cleanup
   if (fixtureCopied) {
-    try { rmSync(PROFILE_JSON, { force: true }); } catch {}
-    try { rmSync(join(EXE_DIR, "backup"), { recursive: true, force: true }); } catch {}
+    try {
+      rmSync(PROFILE_JSON, { force: true });
+    } catch {}
+    try {
+      rmSync(join(EXE_DIR, "backup"), { recursive: true, force: true });
+    } catch {}
   }
 
   // =====================================================================
@@ -312,7 +323,9 @@ async function testit(): Promise<void> {
       if (!text.includes(DAY_KEY)) throw new Error("V1: seeded day row missing from app-written profile");
       console.log("V1: launch 1 wrote profile; canonical md5 check =", canonicalMd5Check(text));
       if (!canonicalMd5Check(text)) {
-        throw new Error("V1 FAIL: app-written checksum does not verify under the canonical scheme (md5 of placeholder-blanked text != stored hex)");
+        throw new Error(
+          "V1 FAIL: app-written checksum does not verify under the canonical scheme (md5 of placeholder-blanked text != stored hex)",
+        );
       }
     }
 
@@ -400,12 +413,13 @@ async function testit(): Promise<void> {
     if (delta.includes("recovered from backup slot")) {
       throw new Error("V2 FAIL: app recovered from a backup slot despite parseable primary (data loss path)");
     }
-    // rejected file preserved aside
+    // a LOADED (usable) profile must NOT spawn a .corrupt aside — the aside is
+    // reserved for genuinely unusable (unparseable) files
     const corruptFiles = readdirSync(ad).filter((f) => f.startsWith("tumatraPDF-data_1.json.corrupt-"));
-    if (corruptFiles.length < 1) {
-      throw new Error("V2 FAIL: rejected profile was NOT preserved aside (.corrupt-<ts>.json missing)");
+    if (corruptFiles.length > 0) {
+      throw new Error("V2 FAIL: .corrupt-* aside written for a LOADED profile: " + corruptFiles.join(","));
     }
-    console.log("V2: preserved aside:", corruptFiles.join(", "));
+    console.log("V2: no aside (profile was loaded and kept)");
     // primary was not replaced by the stale backup (still holds the day row + book)
     const after = readFileSync(profPath, "latin1");
     if (!after.includes(DAY_KEY) || !after.includes("0123abcd")) {
@@ -556,8 +570,8 @@ async function testit(): Promise<void> {
       throw new Error("V4 FAIL: legacy checksum was not verified (expected a logged, non-fatal mismatch)");
     }
     const corruptFiles = readdirSync(ad).filter((f) => f.startsWith("tumatraPDF-data_1.json.corrupt-"));
-    if (corruptFiles.length < 1) {
-      throw new Error("V4 FAIL: legacy rejected file not preserved aside (.corrupt-<ts>.json missing)");
+    if (corruptFiles.length > 0) {
+      throw new Error("V4 FAIL: aside written for a LOADED legacy profile: " + corruptFiles.join(","));
     }
     const after = readFileSync(profPath, "latin1");
     if (!after.includes("legacy.pdf") || !after.includes("0123abcd")) {
@@ -602,7 +616,8 @@ async function testit(): Promise<void> {
           "profile/tumatraPDF-data_1.json",
           stubJson,
         ]);
-        if (String(rt[1]) !== "OK") throw new Error("V5: stub container roundtrip failed: " + JSON.stringify(rt).slice(0, 200));
+        if (String(rt[1]) !== "OK")
+          throw new Error("V5: stub container roundtrip failed: " + JSON.stringify(rt).slice(0, 200));
       } finally {
         await quitBounded(client, proc);
       }
@@ -634,7 +649,9 @@ async function testit(): Promise<void> {
     const books = m ? parseInt(m[1], 10) : -1;
     console.log("V5: loaded books =", books);
     if (books < 3) {
-      throw new Error(`V5 FAIL: the app loaded the stub (${books} book), not the valid loose profile — live symptom reproduced`);
+      throw new Error(
+        `V5 FAIL: the app loaded the stub (${books} book), not the valid loose profile — live symptom reproduced`,
+      );
     }
     const after = readFileSync(profPath, "latin1");
     if (!after.includes("bk0") || !after.includes(valid.lastKey)) {
@@ -663,8 +680,13 @@ async function testit(): Promise<void> {
       const { client, proc } = await launchControlled(ad, PDF);
       try {
         const payload = "x".repeat(4670);
-        const rt = await client.request(ControlCommand.TestSidecarContainer, ["roundtrip", "study/sizetest.json", payload]);
-        if (String(rt[1]) !== "OK") throw new Error("V6 FAIL: 4670-byte container roundtrip failed: " + JSON.stringify(rt).slice(0, 200));
+        const rt = await client.request(ControlCommand.TestSidecarContainer, [
+          "roundtrip",
+          "study/sizetest.json",
+          payload,
+        ]);
+        if (String(rt[1]) !== "OK")
+          throw new Error("V6 FAIL: 4670-byte container roundtrip failed: " + JSON.stringify(rt).slice(0, 200));
         const rd = await scRead(client, "study/sizetest.json");
         if (rd.length !== 4670) throw new Error(`V6 FAIL: container entry read back ${rd.length} bytes, expected 4670`);
         console.log("V6: 4670-byte container entry round-trips exactly");
@@ -716,6 +738,197 @@ async function testit(): Promise<void> {
       }
       console.log(`V6 passed (saved size=${saved.length} (not 4096), reloaded ${m[1]} books, container mirrors loose)`);
     }
+  }
+
+  // =====================================================================
+  // Phase V7: valid loose profile + stub container entry -> the app loads
+  // the FULL profile, writes NO .corrupt-* aside, verifies the checksum
+  // (checksum OK), and re-persists the valid profile into the container.
+  // =====================================================================
+  if (!ONLY || ONLY === "v7") {
+    console.log("=== Phase V7: valid loose + stub container, no aside, checksum OK ===");
+    const root = tmpPath("ad-hoc-profchk-v7");
+    appdataCheck(root);
+    rmSync(root, { recursive: true, force: true });
+    const ad = join(root, "appdata");
+    appdataCheck(ad);
+    mkdirSync(ad, { recursive: true });
+    const valid = bigValidProfile(3000);
+    const profPath = await launchAndWriteProfile(ad, root, PDF, valid.text);
+    // now make the container's profile entry a STUB (newer entry mtime)
+    {
+      const { client, proc } = await launchControlled(ad, PDF);
+      try {
+        const stub =
+          '{"version":1,"lastWriteTs":1,"machine":"stale","books":{"(null)":{"docName":"","docPath":"","states":{}}},"readingStats":{},"fcStats":{},"perDoc":{}}';
+        const rt = await client.request(ControlCommand.TestSidecarContainer, [
+          "roundtrip",
+          "profile/tumatraPDF-data_1.json",
+          stub,
+        ]);
+        if (String(rt[1]) !== "OK") throw new Error("V7: stub roundtrip failed");
+      } finally {
+        await quitBounded(client, proc);
+      }
+    }
+    const { client, proc } = await launchControlled(ad, PDF);
+    let delta = "";
+    try {
+      await client.request(ControlCommand.TestProfileStatus, []);
+      await sleep(1000);
+      delta = logDelta(0);
+      const entry = await scRead(client, "profile/tumatraPDF-data_1.json");
+      if (!entry.includes("bk0")) throw new Error("V7 FAIL: container entry not re-persisted with the valid profile");
+    } finally {
+      await quitBounded(client, proc);
+    }
+    const m = /loaded: (\d+) book/.exec(delta);
+    const books = m ? parseInt(m[1], 10) : -1;
+    if (books < 10) throw new Error(`V7 FAIL: loaded ${books} book(s) — the stub shadowed the valid loose profile`);
+    if (delta.includes("checksum mismatch"))
+      throw new Error("V7 FAIL: checksum mismatch on a valid app-written profile");
+    if (!delta.includes("checksum OK")) throw new Error("V7 FAIL: no 'checksum OK' in log");
+    const corruptFiles = readdirSync(ad).filter((f) => f.startsWith("tumatraPDF-data_1.json.corrupt-"));
+    if (corruptFiles.length > 0)
+      throw new Error("V7 FAIL: .corrupt-* aside written for a LOADED (usable) profile: " + corruptFiles.join(","));
+    console.log(`V7 passed (loaded ${books} books, checksum OK, no aside, container re-persisted)`);
+  }
+
+  // =====================================================================
+  // Phase V8: ONLY the container (loose file deleted) -> the app must load
+  // the profile FROM THE CONTAINER.
+  // =====================================================================
+  if (!ONLY || ONLY === "v8") {
+    console.log("=== Phase V8: container-only (no loose file) is a real source ===");
+    const root = tmpPath("ad-hoc-profchk-v8");
+    appdataCheck(root);
+    rmSync(root, { recursive: true, force: true });
+    const ad = join(root, "appdata");
+    appdataCheck(ad);
+    mkdirSync(ad, { recursive: true });
+    const valid = bigValidProfile(3000);
+    const profPath = await launchAndWriteProfile(ad, root, PDF, valid.text);
+    rmSync(profPath, { force: true }); // container-only now
+    const { client, proc } = await launchControlled(ad, PDF);
+    let delta = "";
+    try {
+      await client.request(ControlCommand.TestProfileStatus, []); // must trigger the load
+      await sleep(1000);
+      delta = logDelta(0);
+    } finally {
+      await quitBounded(client, proc);
+    }
+    const m = /loaded: (\d+) book/.exec(delta);
+    const books = m ? parseInt(m[1], 10) : -1;
+    if (books < 10) {
+      throw new Error(
+        `V8 FAIL: container-only load gave ${books} book(s) — the container was not read as a source. log tail: ${delta.slice(-300)}`,
+      );
+    }
+    console.log(`V8 passed (container-only: loaded ${books} books from the .tmt entry)`);
+  }
+
+  // =====================================================================
+  // Phase V9: LEGACY-shaped loose profile (malformed ""<hex>" checksum) ->
+  // loads, is HEALED (re-saved with a fresh balanced checksum), no aside,
+  // and the 2nd launch verifies (checksum OK, no mismatch).
+  // =====================================================================
+  if (!ONLY || ONLY === "v9") {
+    console.log("=== Phase V9: legacy profile loads, heals, and verifies on 2nd launch ===");
+    const root = tmpPath("ad-hoc-profchk-v9");
+    appdataCheck(root);
+    rmSync(root, { recursive: true, force: true });
+    const ad = join(root, "appdata");
+    appdataCheck(ad);
+    mkdirSync(ad, { recursive: true });
+    const profPath = join(ad, "tumatraPDF-data_1.json");
+    // legacy shape: balanced content but the malformed checksum field
+    const valid = bigValidProfile(3000);
+    const legacyText = valid.text.replace(
+      '"machine":"probe",',
+      '"machine":"probe","checksum":""0123456789abcdef0123456789abcdef"',
+    );
+    if (legacyText === valid.text) throw new Error("V9 setup: could not inject legacy checksum");
+    writeFileSync(profPath, legacyText);
+    // Launch 1: loads (normalized), mismatch non-fatal + heal (dirty), force a save
+    {
+      const { client, proc } = await launchControlled(ad, PDF);
+      try {
+        await client.request(ControlCommand.TestProfileStatus, []);
+        const tiny = join(root, "tiny.json");
+        writeFileSync(tiny, seedProfileJson());
+        await client.request(ControlCommand.TestProfileImport, [tiny, 0]); // dirty -> save (heal)
+        await sleep(1500);
+      } finally {
+        await quitBounded(client, proc);
+      }
+    }
+    const corruptFiles1 = readdirSync(ad).filter((f) => f.startsWith("tumatraPDF-data_1.json.corrupt-"));
+    if (corruptFiles1.length > 0)
+      throw new Error("V9 FAIL: aside written for a loaded legacy profile: " + corruptFiles1.join(","));
+    const healed = readFileSync(profPath, "latin1");
+    if (!canonicalMd5Check(healed))
+      throw new Error("V9 FAIL: legacy profile was not healed (no valid balanced checksum after save)");
+    // Launch 2: must verify cleanly
+    const { client, proc } = await launchControlled(ad, PDF);
+    let delta = "";
+    try {
+      await client.request(ControlCommand.TestProfileStatus, []);
+      await sleep(1000);
+      delta = logDelta(0);
+    } finally {
+      await quitBounded(client, proc);
+    }
+    if (delta.includes("checksum mismatch")) throw new Error("V9 FAIL: healed profile still mismatches on 2nd launch");
+    if (!delta.includes("checksum OK")) throw new Error("V9 FAIL: 2nd launch did not verify the healed profile");
+    const corruptFiles2 = readdirSync(ad).filter((f) => f.startsWith("tumatraPDF-data_1.json.corrupt-"));
+    if (corruptFiles2.length > 0) throw new Error("V9 FAIL: aside written on 2nd launch: " + corruptFiles2.join(","));
+    console.log("V9 passed (legacy loaded, healed with fresh checksum, 2nd launch checksum OK, no aside)");
+  }
+
+  // =====================================================================
+  // Phase V10: multi-book profile through the IMPORT path — every book must
+  // survive (the TrimWSInPlace memmove trap in the merge parser).
+  // =====================================================================
+  if (!ONLY || ONLY === "v10") {
+    console.log("=== Phase V10: import path keeps every book/day (no memmove loss) ===");
+    const root = tmpPath("ad-hoc-profchk-v10");
+    appdataCheck(root);
+    rmSync(root, { recursive: true, force: true });
+    const ad = join(root, "appdata");
+    appdataCheck(ad);
+    mkdirSync(ad, { recursive: true });
+    const seed = bigValidProfile(4000);
+    const seedPath = join(root, "seed.json");
+    writeFileSync(seedPath, seed.text);
+    {
+      const { client, proc } = await launchControlled(ad, PDF);
+      try {
+        const res = await client.request(ControlCommand.TestProfileImport, [seedPath, 0]);
+        if ((res[0] as number) !== 1) throw new Error("V10: import failed: " + JSON.stringify(res));
+        await sleep(1500);
+      } finally {
+        await quitBounded(client, proc);
+      }
+    }
+    const { client, proc } = await launchControlled(ad, PDF);
+    let delta = "";
+    try {
+      await client.request(ControlCommand.TestProfileStatus, []);
+      await sleep(1000);
+      delta = logDelta(0);
+    } finally {
+      await quitBounded(client, proc);
+    }
+    const m = /loaded: (\d+) book/.exec(delta);
+    const books = m ? parseInt(m[1], 10) : -1;
+    const seedBooks = (seed.text.match(/"bk\d+":/g) ?? []).length;
+    if (books < seedBooks) {
+      throw new Error(
+        `V10 FAIL: import/parse lost members: loaded ${books} of ${seedBooks} books (TrimWSInPlace memmove trap)`,
+      );
+    }
+    console.log(`V10 passed (import path kept all ${books} books)`);
   }
 
   console.log("ALL STEPS PASS");

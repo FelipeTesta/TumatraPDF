@@ -174,11 +174,13 @@ TempStr ProfileDataPathTemp() {
 // single parse of the primary profile: version, books, day counts, lastWriteTs.
 // false when the primary file does not exist.
 bool ProfileDataStats(int* version, int* books, int* readingDays, int* studyDays, i64* lastWriteTs) {
-    TempStr path = ProfileDataPathTemp();
-    if (!file::Exists(Str(path))) {
+    // EnsureLoaded FIRST: with no loose file the profile may live ONLY in the
+    // .tmt container entry — the old file::Exists() gate skipped the load
+    // entirely and the container was never read as a source.
+    ProfileDataEnsureLoaded();
+    if (!gProfile.loaded) {
         return false;
     }
-    ProfileDataEnsureLoaded();
     if (version) {
         *version = kProfileDataVersion;
     }
@@ -519,9 +521,11 @@ static void ProfImportBooksFromDir(Vec<ProfileBook>& outBooks, TempStr dir) {
             continue;
         }
         ProfileBook b;
-        b.docName = FlashcardStudyParseJsonStringFieldDup(json, StrL("docName"));
-        b.docPath = FlashcardStudyParseJsonStringFieldDup(json, StrL("docPath"));
-        FlashcardStudyParseJsonInto(json, b.study);
+        // the Flashcard parsers mutate via TrimWSInPlace (memmove) — parse from a copy
+        TempStr jsonCopy = str::DupTemp(json);
+        b.docName = FlashcardStudyParseJsonStringFieldDup(jsonCopy, StrL("docName"));
+        b.docPath = FlashcardStudyParseJsonStringFieldDup(jsonCopy, StrL("docPath"));
+        FlashcardStudyParseJsonInto(jsonCopy, b.study);
         if (b.docPath) {
             b.streamKey = str::Dup(ProfBookKeyTemp(b.docPath)).s;
         }
@@ -1272,9 +1276,11 @@ static void ProfMergeConflictedCopies() {
                 }
                 ProfileBook b;
                 b.streamKey = ProfUnescapeKeyDup(rawKey);
-                b.docName = FlashcardStudyParseJsonStringFieldDup(interior, StrL("docName"));
-                b.docPath = FlashcardStudyParseJsonStringFieldDup(interior, StrL("docPath"));
-                FlashcardStudyParseJsonInto(interior, b.study);
+                // the Flashcard parsers mutate via TrimWSInPlace (memmove) — parse from a copy
+                TempStr bookCopy = str::DupTemp(interior);
+                b.docName = FlashcardStudyParseJsonStringFieldDup(bookCopy, StrL("docName"));
+                b.docPath = FlashcardStudyParseJsonStringFieldDup(bookCopy, StrL("docPath"));
+                FlashcardStudyParseJsonInto(bookCopy, b.study);
                 gProfile.books.Append(b);
                 addedBooks++;
                 gProfile.dirty = true;
@@ -1460,14 +1466,17 @@ bool ProfileDataImportFromJson(const char* srcJsonPath, bool replace) {
             if (!isObj) {
                 return;
             }
+            // the Flashcard parsers mutate via TrimWSInPlace (memmove) — parse
+            // from a copy so the iterator's buffer stays intact
+            TempStr bookCopy = str::DupTemp(interior);
             ProfileBook* b = ProfFindBook(rawKey);
             if (!b) {
                 // absent -> adopt fully
                 ProfileBook nb;
                 nb.streamKey = ProfUnescapeKeyDup(rawKey);
-                nb.docName = FlashcardStudyParseJsonStringFieldDup(interior, StrL("docName"));
-                nb.docPath = FlashcardStudyParseJsonStringFieldDup(interior, StrL("docPath"));
-                FlashcardStudyParseJsonInto(interior, nb.study);
+                nb.docName = FlashcardStudyParseJsonStringFieldDup(bookCopy, StrL("docName"));
+                nb.docPath = FlashcardStudyParseJsonStringFieldDup(bookCopy, StrL("docPath"));
+                FlashcardStudyParseJsonInto(bookCopy, nb.study);
                 gProfile.books.Append(nb);
                 addedBooks++;
                 gProfile.dirty = true;
@@ -1475,8 +1484,8 @@ bool ProfileDataImportFromJson(const char* srcJsonPath, bool replace) {
             }
             // present: merge per state key (newest lastReviewedAt wins)
             // docName/docPath: prefer imported when non-empty
-            char* importedDocName = FlashcardStudyParseJsonStringFieldDup(interior, StrL("docName"));
-            char* importedDocPath = FlashcardStudyParseJsonStringFieldDup(interior, StrL("docPath"));
+            char* importedDocName = FlashcardStudyParseJsonStringFieldDup(bookCopy, StrL("docName"));
+            char* importedDocPath = FlashcardStudyParseJsonStringFieldDup(bookCopy, StrL("docPath"));
             if (importedDocName && *importedDocName) {
                 ::free(b->docName);
                 b->docName = importedDocName;
@@ -1491,7 +1500,7 @@ bool ProfileDataImportFromJson(const char* srcJsonPath, bool replace) {
             }
             // parse imported study states into a temporary doc
             FlashcardStudyDoc importedDoc;
-            FlashcardStudyParseJsonInto(interior, importedDoc);
+            FlashcardStudyParseJsonInto(bookCopy, importedDoc);
             bool hasAnyTimestamps = false;
             for (int j = 0; j < len(importedDoc.states); j++) {
                 if (importedDoc.states[j].state.lastReviewedAt > 0) {
@@ -2115,15 +2124,24 @@ static void ProfileDataEnsureLoaded() {
         if (len(storedChecksum) > 0) {
             TempStr expectedChecksum = ProfComputeChecksumTemp(json);
             if (!expectedChecksum || !str::Eq(Str(storedChecksum), Str(expectedChecksum))) {
-                // preserve the rejected bytes FIRST (ProfNumField below mutates
-                // the buffer via TrimWSInPlace, so log after preserving)
-                ProfPreserveRejectedProfile(rawJson ? rawJson : json, loosePath);
-                logf("[profile] checksum mismatch — loading parsed content anyway (ts=%lld)\n",
-                     (long long)ProfNumField(json, "lastWriteTs", 0));
+                // NON-FATAL mismatch on a PARSEABLE profile: keep the content and
+                // HEAL it — mark dirty so the next save re-persists it (loose +
+                // container) with a FRESH checksum the verifier can reproduce.
+                // NO .corrupt aside here: the profile was loaded and is usable
+                // (an aside is written only when the file is genuinely unusable,
+                // in the !primaryParsedOk branch below).
+                logf(
+                    "[profile] checksum mismatch — loading parsed content anyway, will re-save with a fresh checksum "
+                    "(ts=%lld)\n",
+                    (long long)ProfNumField(json, "lastWriteTs", 0));
+                gProfile.dirty = true; // heal on next save
                 // container copy: if the entry came from the container and the
                 // loose profile parses + verifies (or has no checksum), prefer it
                 if (readFromContainer) {
                     Str looseCopy = file::ReadFile(Str(loosePath));
+                    if (looseCopy) {
+                        looseCopy = ProfNormalizeChecksumFieldTemp(looseCopy);
+                    }
                     if (looseCopy && ProfBlockInterior(looseCopy)) {
                         TempStr looseStored = ProfReadChecksumTemp(looseCopy);
                         bool looseOk = len(looseStored) == 0;
@@ -2147,6 +2165,11 @@ static void ProfileDataEnsureLoaded() {
         }
     }
     if (!primaryParsedOk) {
+        // genuinely unusable (unparseable) primary: preserve the rejected bytes
+        // aside before the backup-slot fallback can overwrite them
+        if (rawJson) {
+            ProfPreserveRejectedProfile(rawJson, loosePath);
+        }
         // file missing or corrupt: try newest valid backup slot before legacy import
         bool recovered = false;
         for (int i = 0; i < kProfBackupSlots; i++) {
