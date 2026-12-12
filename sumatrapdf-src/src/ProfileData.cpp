@@ -438,10 +438,15 @@ static void ProfParseBooks(Str json, Vec<ProfileBook>& out) {
         }
         ProfileBook b;
         b.streamKey = ProfUnescapeKeyDup(rawKey);
-        b.docName = FlashcardStudyParseJsonStringFieldDup(interior, StrL("docName"));
-        b.docPath = FlashcardStudyParseJsonStringFieldDup(interior, StrL("docPath"));
+        // the Flashcard study parsers trim slices of their input via
+        // TrimWSInPlace, which MEMMOVES the underlying buffer — parse each
+        // book from a copy so the member iterator's buffer stays intact
+        // (otherwise only the FIRST book of a multi-book profile parsed)
+        TempStr bookCopy = str::DupTemp(interior);
+        b.docName = FlashcardStudyParseJsonStringFieldDup(bookCopy, StrL("docName"));
+        b.docPath = FlashcardStudyParseJsonStringFieldDup(bookCopy, StrL("docPath"));
         // states: the legacy parser finds "states" inside any JSON text
-        FlashcardStudyParseJsonInto(interior, b.study);
+        FlashcardStudyParseJsonInto(bookCopy, b.study);
         out.Append(b);
     });
 }
@@ -1606,13 +1611,17 @@ static void ProfParseDaySection(Str json, const char* section, Vec<ProfDayMachin
             return;
         }
         // day rows: "machine": number (reading) | {"sec","cards"} (study)
+        // ProfNumField trims slices of its input (memmove) — parse each row
+        // from a copy so the iterators' buffer stays intact (otherwise only
+        // the FIRST day of a multi-day profile parsed)
         ProfForEachMember(dayInterior, [&](Str machKey, Str valTok, Str rowInterior, bool isRowObj) {
             ProfDayMachine e;
             e.dateKey = (int)dateKey;
             e.machine = ProfUnescapeKeyDup(machKey);
+            TempStr rowCopy = str::DupTemp(rowInterior);
             if (isRowObj) {
-                e.sec = (int)ProfNumField(rowInterior, "sec", 0);
-                e.cards = (int)ProfNumField(rowInterior, "cards", 0);
+                e.sec = (int)ProfNumField(rowCopy, "sec", 0);
+                e.cards = (int)ProfNumField(rowCopy, "cards", 0);
             } else {
                 char vbuf[32]{};
                 int vn = std::min(len(valTok), (int)(dimof(vbuf) - 1));
@@ -1636,9 +1645,12 @@ static void ProfParseInfoSection(Str json, Vec<ProfDocEntry>& out) {
         }
         ProfDocEntry e;
         e.docPath = ProfUnescapeKeyDup(rawKey);
-        e.readingSec = (int)ProfNumField(interior, "readingSec", 0);
-        e.fcStudySec = (int)ProfNumField(interior, "fcStudySec", 0);
-        e.fcCards = (int)ProfNumField(interior, "fcCards", 0);
+        // ProfNumField trims (memmove) — parse from a copy to keep the
+        // iterator's buffer intact (multi-entry perDoc sections)
+        TempStr entryCopy = str::DupTemp(interior);
+        e.readingSec = (int)ProfNumField(entryCopy, "readingSec", 0);
+        e.fcStudySec = (int)ProfNumField(entryCopy, "fcStudySec", 0);
+        e.fcCards = (int)ProfNumField(entryCopy, "fcCards", 0);
         out.Append(e);
     });
 }
@@ -1820,6 +1832,17 @@ static TempStr ProfNormalizeChecksumFieldTemp(Str json) {
     return sb.TakeStr();
 }
 
+// count members of a JSON object section (books / readingStats / fcStats / perDoc)
+static int ProfSectionMemberCount(Str json, const char* name) {
+    Str sec = ProfSectionInterior(json, name);
+    if (!sec) {
+        return 0;
+    }
+    int n = 0;
+    ProfForEachMember(sec, [&](Str, Str, Str, bool) { n++; });
+    return n;
+}
+
 // Preserve a rejected (checksum-mismatched but parseable) profile aside as
 // <profilePath>.corrupt-<yyyymmdd-hhmmss>.json so a later save or a backup
 // fallback can never destroy the original bytes. Failures are logged only.
@@ -1996,37 +2019,90 @@ static void ProfileDataEnsureLoaded() {
     // test runs: tests point the app at a temp app-data dir via -appdata.
     sidecar::SidecarMigrateLegacy();
     logf("[profile] loading %s\n", Str(path));
-    // P3: read profile from the container first, fall back to the loose file.
-    // The container wins only when its PROFILE ENTRY (per-entry FILETIME from
-    // the LzSA header) is at least as new as the loose profile — NOT the
-    // container FILE mtime: any entry write (e.g. reading-stats accrual) bumps
-    // the file mtime, which made a stale reduced entry win over a newer full
-    // loose profile on the live data root and the full profile was ignored.
+    // Round 4: consider BOTH copies of the profile — the container entry AND the
+    // loose data-root file. A candidate that fails to parse or fails the checksum
+    // is not usable; a stub (no day rows, no perDoc, <= 1 book) must never shadow
+    // a valid profile. If exactly one candidate is usable, it wins (and is
+    // re-persisted into the container); if both are usable, the newer wins (the
+    // per-entry mtime rule) unless one is a stub.
     Vec<u8> profileBytes;
     Str json;
     TempStr containerPath = sidecar::SidecarContainerPathTemp();
     TempStr loosePath = Str(path);
-    bool readFromContainer = sidecar::SidecarProfileEntryWins();
-    if (readFromContainer) {
+    Str containerJson;
+    if (file::Exists(Str(containerPath))) {
         if (sidecar::SidecarRead("profile/tumatraPDF-data_1.json", profileBytes) && profileBytes.els) {
-            json = Str(reinterpret_cast<const char*>(profileBytes.els), (int)profileBytes.len);
+            containerJson = Str(reinterpret_cast<const char*>(profileBytes.els), (int)profileBytes.len);
         }
     }
-    if (!json) {
-        json = file::ReadFile(Str(loosePath));
-        if (json) {
+    Str looseJson = file::ReadFile(Str(loosePath));
+    // F7-legacy: normalize the old malformed checksum field ("checksum":""<hex>")
+    // to the balanced "checksum": "<hex>" BEFORE any parse and BEFORE the
+    // checksum verify, so ProfBlockInterior and the verifier see the same
+    // well-formed text.
+    if (containerJson) {
+        containerJson = ProfNormalizeChecksumFieldTemp(containerJson);
+    }
+    if (looseJson) {
+        looseJson = ProfNormalizeChecksumFieldTemp(looseJson);
+    }
+    auto candUsable = [&](Str j) {
+        if (!j || !ProfBlockInterior(j)) {
+            return false;
+        }
+        TempStr stored = ProfReadChecksumTemp(j);
+        if (len(stored) > 0) {
+            TempStr exp = ProfComputeChecksumTemp(j);
+            if (!exp || !str::Eq(Str(stored), Str(exp))) {
+                return false;
+            }
+        }
+        return true;
+    };
+    auto candIsStub = [&](Str j) {
+        if (!j || !ProfBlockInterior(j)) {
+            return false;
+        }
+        // ProfSectionInterior trims via TrimWSInPlace which MEMMOVES the buffer,
+        // so count on a copy to keep the candidate's bytes intact for the verify
+        TempStr copy = str::DupTemp(j);
+        return ProfSectionMemberCount(copy, "readingStats") == 0 && ProfSectionMemberCount(copy, "fcStats") == 0 &&
+               ProfSectionMemberCount(copy, "perDoc") == 0 && ProfSectionMemberCount(copy, "books") <= 1;
+    };
+    bool readFromContainer = false;
+    bool cOk = candUsable(containerJson);
+    bool lOk = candUsable(looseJson);
+    if (cOk && lOk) {
+        bool cStub = candIsStub(containerJson);
+        bool lStub = candIsStub(looseJson);
+        if (cStub != lStub) {
+            readFromContainer = !cStub;
+            logf(
+                "[profile] a stub profile copy was ignored in favor of the other copy (containerStub=%d "
+                "looseStub=%d)\n",
+                (int)cStub, (int)lStub);
+        } else {
+            readFromContainer = sidecar::SidecarProfileEntryWins();
+        }
+    } else if (cOk) {
+        readFromContainer = true;
+    } else if (lOk) {
+        readFromContainer = false;
+        logf("[profile] container profile entry unusable — using the loose profile\n");
+    } else if (containerJson && ProfBlockInterior(containerJson)) {
+        readFromContainer = true; // neither verifies: keep parse-based behavior
+    }
+    if (readFromContainer && containerJson) {
+        json = containerJson;
+    }
+    if (!json && looseJson) {
+        json = looseJson;
+        if (file::Exists(Str(containerPath))) {
             // Re-import into container (dirty-guard makes it a no-op if bytes match)
             sidecar::SidecarWrite("profile/tumatraPDF-data_1.json", reinterpret_cast<const u8*>(json.s), json.len);
         }
     }
-    // F7-legacy: normalize the old malformed checksum field ("checksum":""<hex>")
-    // to the balanced "checksum": "<hex>" BEFORE any parse and BEFORE the
-    // checksum verify, so ProfBlockInterior and the verifier see the same
-    // well-formed text. rawJson keeps the original bytes for the .corrupt aside.
     Str rawJson = json;
-    if (json) {
-        json = ProfNormalizeChecksumFieldTemp(json);
-    }
     bool primaryParsedOk = json && ProfBlockInterior(json);
     // F7: integrity checksum verification (only when checksum token present).
     // Absent/empty checksum token (old-format files) => skip verify, log once.
@@ -2047,17 +2123,17 @@ static void ProfileDataEnsureLoaded() {
                 // container copy: if the entry came from the container and the
                 // loose profile parses + verifies (or has no checksum), prefer it
                 if (readFromContainer) {
-                    Str looseJson = file::ReadFile(Str(loosePath));
-                    if (looseJson && ProfBlockInterior(looseJson)) {
-                        TempStr looseStored = ProfReadChecksumTemp(looseJson);
+                    Str looseCopy = file::ReadFile(Str(loosePath));
+                    if (looseCopy && ProfBlockInterior(looseCopy)) {
+                        TempStr looseStored = ProfReadChecksumTemp(looseCopy);
                         bool looseOk = len(looseStored) == 0;
                         if (!looseOk) {
-                            TempStr looseExpected = ProfComputeChecksumTemp(looseJson);
+                            TempStr looseExpected = ProfComputeChecksumTemp(looseCopy);
                             looseOk = looseExpected && str::Eq(Str(looseStored), Str(looseExpected));
                         }
                         if (looseOk) {
                             logf("[profile] container profile entry failed verify — using loose profile instead\n");
-                            json = looseJson;
+                            json = looseCopy;
                             sidecar::SidecarWrite("profile/tumatraPDF-data_1.json", reinterpret_cast<const u8*>(json.s),
                                                   json.len);
                         }
@@ -2810,6 +2886,26 @@ void ProfileDataSaveNow() {
     ProfileDataEnsureLoaded();
     if (!gProfile.dirty) {
         return;
+    }
+    // Round 4 stub-guard: never write an empty in-memory profile over a valid
+    // on-disk one (the live data loss: a stub shadowed the good profile and was
+    // then saved over BOTH copies).
+    if (len(gProfile.books) == 0 && len(gProfile.readingDaily) == 0 && len(gProfile.studyDaily) == 0 &&
+        len(gProfile.perDoc) == 0) {
+        TempStr diskPath = ProfileDataPathTemp();
+        Str diskJson = file::ReadFile(Str(diskPath));
+        if (diskJson) {
+            diskJson = ProfNormalizeChecksumFieldTemp(diskJson);
+            if (ProfBlockInterior(diskJson) &&
+                (ProfSectionMemberCount(diskJson, "books") > 1 ||
+                 ProfSectionMemberCount(diskJson, "readingStats") > 0 ||
+                 ProfSectionMemberCount(diskJson, "fcStats") > 0 || ProfSectionMemberCount(diskJson, "perDoc") > 0)) {
+                logf(
+                    "[profile] save SKIPPED: in-memory profile is empty but the on-disk profile has content (stub "
+                    "guard)\n");
+                return;
+            }
+        }
     }
     ProfPullHistory();
     if (!ProfSaveInner()) {

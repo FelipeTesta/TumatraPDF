@@ -199,6 +199,26 @@ async function launchAndWriteProfile(ad: string, root: string, pdf: string): Pro
   return profPath;
 }
 
+// A valid profile padded with many BOOKS (books are merged on import, perDoc
+// is not) to ~targetSize bytes. Returns { text, lastKey } — lastKey is a book
+// key near the END of the text, so a truncated write loses it.
+function bigValidProfile(targetSize: number): { text: string; lastKey: string } {
+  let books = "";
+  let i = 0;
+  while (books.length < targetSize) {
+    books += `"bk${i}": {"docName": "B${i}", "docPath": "b${i}.pdf", "states": {"${i}": {"lastReviewedAt": ${i}}}},`;
+    i++;
+  }
+  const lastKey = `bk${i - 1}`;
+  books = books.slice(0, -1); // drop trailing comma
+  const text =
+    '{"version":1,"lastWriteTs":1796900000,"machine":"probe",' +
+    `"books":{${books}},` +
+    '"readingStats":{"20261212":{"probe":600}},"fcStats":{"20261212":{"probe":{"sec":60,"cards":5}}},' +
+    '"perDoc":{"real.pdf":{"readingSec":600,"fcStudySec":60,"fcCards":5}}}';
+  return { text, lastKey };
+}
+
 async function testit(): Promise<void> {
   // optional phase selector for fail-before demos: --only=v1|v2|v3 (default: all)
   const ONLY = (process.argv.find((a) => a.startsWith("--only=")) ?? "").slice("--only=".length);
@@ -544,6 +564,158 @@ async function testit(): Promise<void> {
       throw new Error("V4 FAIL: perDoc/book content dropped (file rewritten without the parsed content)");
     }
     console.log("V4 passed (legacy file parses, content kept, mismatch non-fatal + preserved aside)");
+  }
+
+  // =====================================================================
+  // Phase V5: a container STUB must not shadow a valid loose profile
+  // (the live symptom: 4129-byte stub entry won, the 208762-byte loose
+  // profile was never read, and the stub was saved over both copies).
+  // Fail-before: the app loads the stub (1 book) instead of the valid one.
+  // =====================================================================
+  if (!ONLY || ONLY === "v5") {
+    console.log("=== Phase V5: container stub must not shadow a valid loose profile ===");
+    const root = tmpPath("ad-hoc-profchk-v5");
+    appdataCheck(root);
+    rmSync(root, { recursive: true, force: true });
+    const ad = join(root, "appdata");
+    appdataCheck(ad);
+    mkdirSync(ad, { recursive: true });
+    const profPath = join(ad, "tumatraPDF-data_1.json");
+    const containerPath = join(ad, "tumatraPDF-sidecar.tmt");
+
+    // Launch 1: the app creates the container whose profile entry is a STUB.
+    const stubSeed = join(root, "stub.json");
+    writeFileSync(
+      stubSeed,
+      '{"version":1,"lastWriteTs":1,"machine":"stale","books":{"(null)":{"docName":"","docPath":"","states":{}}},"readingStats":{},"fcStats":{},"perDoc":{}}',
+    );
+    {
+      const { client, proc } = await launchControlled(ad, PDF);
+      try {
+        const res = await client.request(ControlCommand.TestProfileImport, [stubSeed, 0]);
+        if ((res[0] as number) !== 1) throw new Error("V5: stub import failed: " + JSON.stringify(res));
+        await sleep(1500);
+        // make sure the container exists and its profile entry is the STUB
+        const stubJson = readFileSync(stubSeed, "utf8");
+        const rt = await client.request(ControlCommand.TestSidecarContainer, [
+          "roundtrip",
+          "profile/tumatraPDF-data_1.json",
+          stubJson,
+        ]);
+        if (String(rt[1]) !== "OK") throw new Error("V5: stub container roundtrip failed: " + JSON.stringify(rt).slice(0, 200));
+      } finally {
+        await quitBounded(client, proc);
+      }
+    }
+
+    // Loose = VALID profile (3 books + days + perDoc, ~5 KB), mtime OLDER than
+    // the container (so the old mtime rules pick the container stub).
+    const valid = bigValidProfile(5000);
+    writeFileSync(profPath, valid.text);
+    const old = new Date(statSync(containerPath).mtimeMs - 86400000);
+    utimesSync(profPath, old, old);
+    console.log(`V5: seeded stub container entry + valid loose (older mtime), loose size=${valid.text.length}`);
+
+    // Launch 2: the app must load the VALID loose profile and re-persist it.
+    const { client, proc } = await launchControlled(ad, PDF);
+    let delta = "";
+    try {
+      await client.request(ControlCommand.TestProfileStatus, []); // force the lazy profile load
+      await sleep(1000);
+      delta = logDelta(0);
+      const entry = await scRead(client, "profile/tumatraPDF-data_1.json");
+      if (!entry.includes("bk0")) {
+        throw new Error("V5 FAIL: container entry was not re-persisted with the valid profile (stub still shadows)");
+      }
+    } finally {
+      await quitBounded(client, proc);
+    }
+    const m = /loaded: (\d+) book/.exec(delta);
+    const books = m ? parseInt(m[1], 10) : -1;
+    console.log("V5: loaded books =", books);
+    if (books < 3) {
+      throw new Error(`V5 FAIL: the app loaded the stub (${books} book), not the valid loose profile — live symptom reproduced`);
+    }
+    const after = readFileSync(profPath, "latin1");
+    if (!after.includes("bk0") || !after.includes(valid.lastKey)) {
+      throw new Error("V5 FAIL: valid profile content lost on disk after the run");
+    }
+    console.log("V5 passed (valid candidate wins over the container stub, re-persisted into the container)");
+  }
+
+  // =====================================================================
+  // Phase V6: writes must not truncate at 4096 — a non-multiple-of-4096
+  // payload must round-trip with its exact length (container entry) and the
+  // app-saved profile must keep its full content and reload.
+  // =====================================================================
+  if (!ONLY || ONLY === "v6") {
+    console.log("=== Phase V6: no 4096-byte truncation on writes ===");
+    const root = tmpPath("ad-hoc-profchk-v6");
+    appdataCheck(root);
+    rmSync(root, { recursive: true, force: true });
+    const ad = join(root, "appdata");
+    appdataCheck(ad);
+    mkdirSync(ad, { recursive: true });
+    const profPath = join(ad, "tumatraPDF-data_1.json");
+
+    // (a) container entry round-trip of a 4670-byte payload (not a 4096 multiple)
+    {
+      const { client, proc } = await launchControlled(ad, PDF);
+      try {
+        const payload = "x".repeat(4670);
+        const rt = await client.request(ControlCommand.TestSidecarContainer, ["roundtrip", "study/sizetest.json", payload]);
+        if (String(rt[1]) !== "OK") throw new Error("V6 FAIL: 4670-byte container roundtrip failed: " + JSON.stringify(rt).slice(0, 200));
+        const rd = await scRead(client, "study/sizetest.json");
+        if (rd.length !== 4670) throw new Error(`V6 FAIL: container entry read back ${rd.length} bytes, expected 4670`);
+        console.log("V6: 4670-byte container entry round-trips exactly");
+      } finally {
+        await quitBounded(client, proc);
+      }
+    }
+
+    // (b) app profile save of a ~4670-byte profile keeps the full content:
+    // seed the loose file, let the app LOAD it, then force a save via a tiny
+    // import merge (dirty) and check the saved file.
+    const seed = bigValidProfile(4670);
+    writeFileSync(profPath, seed.text);
+    {
+      const { client, proc } = await launchControlled(ad, PDF);
+      try {
+        await client.request(ControlCommand.TestProfileStatus, []); // load the big profile
+        const tiny = join(root, "tiny.json");
+        writeFileSync(tiny, seedProfileJson());
+        const res = await client.request(ControlCommand.TestProfileImport, [tiny, 0]); // merge -> dirty -> save
+        if ((res[0] as number) !== 1) throw new Error("V6: tiny import failed: " + JSON.stringify(res));
+        await sleep(1500);
+      } finally {
+        await quitBounded(client, proc);
+      }
+    }
+    const saved = readFileSync(profPath, "latin1");
+    if (saved.length === 4096) throw new Error("V6 FAIL: saved profile is exactly 4096 bytes (truncated)");
+    if (!saved.includes("bk0") || !saved.includes(seed.lastKey)) {
+      throw new Error("V6 FAIL: tail of the profile content lost on save (truncation)");
+    }
+    {
+      const { client, proc } = await launchControlled(ad, PDF);
+      let delta = "";
+      try {
+        await client.request(ControlCommand.TestProfileStatus, []);
+        await sleep(800);
+        delta = logDelta(0);
+        const entry = await scRead(client, "profile/tumatraPDF-data_1.json");
+        if (entry.length !== saved.length) {
+          throw new Error(`V6 FAIL: container entry (${entry.length}) != loose file (${saved.length})`);
+        }
+      } finally {
+        await quitBounded(client, proc);
+      }
+      const m = /loaded: (\d+) book/.exec(delta);
+      if (!m || parseInt(m[1], 10) < 3) {
+        throw new Error("V6 FAIL: saved profile did not reload with all books. log tail: " + delta.slice(-300));
+      }
+      console.log(`V6 passed (saved size=${saved.length} (not 4096), reloaded ${m[1]} books, container mirrors loose)`);
+    }
   }
 
   console.log("ALL STEPS PASS");
