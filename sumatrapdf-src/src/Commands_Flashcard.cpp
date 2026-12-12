@@ -1085,25 +1085,31 @@ static void FlashcardPrewarmEnqueue(MainWindow* win, int fromIdx) {
         for (int k = 0; k < nExtra; k++) {
             job.extraPages.Append(card.extraPages[k].pageNo);
         }
-        // Background scroll target (R1/R2): scroll the immediate next card's tab
-        // to its page (only when the next card lives in another tab). Targeting
-        // order[fromIdx+1] specifically — rather than "first other-tab card in
-        // iteration order" — makes the target deterministic regardless of
-        // win->Tabs() order. The UI thread applies it later via
-        // FlashcardApplyPendingBgScroll (never mutate dm from the worker).
+        // Background scroll target (R1/R2): scroll the first upcoming card's tab
+        // that lives in another tab to its page. Scanning forward from
+        // fromIdx+1 finds the first other-tab card — this handles runs of
+        // same-tab cards in the study order (typical multi-card decks).
+        // The target is deterministic (study order is the source of truth).
+        // The UI thread applies it later via FlashcardApplyPendingBgScroll
+        // (never mutate dm from the worker).
         if (fromIdx + 1 < len(order)) {
-            FlashcardQueueEntry& next = order[fromIdx + 1];
-            if (next.tab && next.tab != win->CurrentTab() && !win->flashcard.bgScrollTab) {
-                Flashcard& nextCard = next.tab->flashcard.cards[next.cardIdx];
-                DisplayModel* nextDm = next.tab->AsFixed();
-                job.wantBgScroll = true;
-                job.scrollYAtQueue = nextDm->yOffset();
-                win->flashcard.bgScrollTab = next.tab;
-                win->flashcard.bgScrollEpoch = gFcWarmEpoch;
-                win->flashcard.bgScrollPageNo = nextCard.pageNo;
-                win->flashcard.bgScrollAnchor = nextCard.bounds;
-                win->flashcard.bgScrollYAtQueue = nextDm->yOffset();
-                win->flashcard.bgScrollApplied = false;
+            for (int j = fromIdx + 1; j < len(order); j++) {
+                FlashcardQueueEntry& next = order[j];
+                if (next.tab && next.tab != win->CurrentTab() && !win->flashcard.bgScrollTab) {
+                    Flashcard& nextCard = next.tab->flashcard.cards[next.cardIdx];
+                    DisplayModel* nextDm = next.tab->AsFixed();
+                    job.wantBgScroll = true;
+                    job.scrollYAtQueue = nextDm->yOffset();
+                    win->flashcard.bgScrollTab = next.tab;
+                    win->flashcard.bgScrollEpoch = gFcWarmEpoch;
+                    win->flashcard.bgScrollPageNo = nextCard.pageNo;
+                    win->flashcard.bgScrollAnchor = nextCard.bounds;
+                    win->flashcard.bgScrollYAtQueue = nextDm->yOffset();
+                    win->flashcard.bgScrollApplied = false;
+                    logf("[fc][perf] prewarm bg-scroll queued for tab=%p page=%d (scan idx=%d)\n",
+                         (void*)next.tab, nextCard.pageNo, j);
+                    break; // first other-tab card wins
+                }
             }
         } else if (!sameTab) {
             job.wantBgScroll = true;
