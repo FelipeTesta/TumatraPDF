@@ -13,10 +13,12 @@
 //   7. Kill, cleanup
 
 import { join } from "node:path";
-import { copyFileSync, existsSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpPath, runStandalone } from "./util.ts";
 import { launchSumatra, waitForFrame } from "./win-automation.ts";
 import { sleep } from "./winapi.ts";
+import { ControlClient, ControlCommand, uniquePipeName } from "../cmd/control.ts";
 
 const PDF = join("ext", "a-zlib", "zlib.3.pdf");
 const EXE_DIR = join(import.meta.dir, "..", "out", "dbg64");
@@ -36,6 +38,165 @@ async function aliveAfter(proc: Bun.Subprocess, ms: number): Promise<boolean> {
 
 function launchAndWait(args: string[], settleMs = 12000): Bun.Subprocess {
   return launchSumatra(args);
+}
+
+// ---- verify-phase helpers (never touch the real G:\ data root) ----
+const SUMLOG = join(EXE_DIR, "sumlog.txt");
+const FORBIDDEN_PREFIX = "G:\\";
+function appdataCheck(p: string) {
+  if (p.startsWith(FORBIDDEN_PREFIX)) {
+    throw new Error(`Probe must not touch G:\\ real data root: ${p}`);
+  }
+}
+function logSize(): number {
+  try {
+    return statSync(SUMLOG).size;
+  } catch {
+    return 0;
+  }
+}
+function logDelta(from: number): string {
+  try {
+    return readFileSync(SUMLOG, "utf8").slice(from);
+  } catch {
+    return "";
+  }
+}
+async function launchControlled(appdataDir: string, pdf: string) {
+  appdataCheck(appdataDir);
+  // truncate the debug log so each launch's log is cleanly attributable
+  try {
+    writeFileSync(SUMLOG, "");
+  } catch {
+    /* may not exist yet */
+  }
+  const pipeName = uniquePipeName("profchk");
+  const proc = Bun.spawn([EXE, "-for-testing", "-dbg-control", pipeName, "-appdata", appdataDir, pdf], {
+    stdout: "ignore",
+    stderr: "pipe",
+  });
+  const client = await ControlClient.connect(pipeName, 30000);
+  for (let i = 0; i < 60; i++) {
+    const res = await client.request(ControlCommand.TestGetPageNo, []);
+    if ((res[0] as number) > 0) {
+      return { client, proc };
+    }
+    await sleep(500);
+  }
+  throw new Error("document did not load in time");
+}
+async function quitBounded(client: ControlClient, proc: Bun.Subprocess) {
+  try {
+    await client.quit();
+  } catch {
+    /* pipe may already be closed */
+  }
+  try {
+    const exited = await Promise.race([
+      proc.exited,
+      new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 30000)),
+    ]);
+    if (exited === "timeout") {
+      proc.kill();
+      await proc.exited;
+    }
+  } catch {
+    /* best effort */
+  }
+}
+async function profileStatus(client: ControlClient) {
+  const r = await client.request(ControlCommand.TestProfileStatus, []);
+  const raw = Array.isArray(r[0]) ? r[0] : r;
+  const arr = (raw as unknown[]).flat(Infinity) as unknown[];
+  // list = [rootPath, migrationStatus, version, books, readingDays, studyDays, lastWriteTs]
+  const nums = arr.filter((x) => typeof x === "number") as number[];
+  return {
+    rootPath: arr[0] as string,
+    version: nums[0] ?? 0,
+    books: nums[1] ?? 0,
+    readingDays: nums[2] ?? 0,
+    studyDays: nums[3] ?? 0,
+    lastWriteTs: String(arr[arr.length - 1] ?? ""),
+  };
+}
+async function scRead(client: ControlClient, name: string): Promise<string> {
+  const res = await client.request(ControlCommand.TestSidecarContainer, ["read", name]);
+  return String(res[1] ?? "");
+}
+
+// Mirror of the app's canonical checksum locator: the 32-hex value that sits
+// in the "checksum" field (handles both "<hex>" and the legacy ""<hex>" shape).
+function locateChecksumHex(text: string): { start: number; end: number } | null {
+  const key = text.indexOf('"checksum"');
+  if (key < 0) {
+    return null;
+  }
+  const m = /"([0-9a-f]{32})"/.exec(text.slice(key));
+  if (!m) {
+    return null;
+  }
+  const start = key + m.index + 1; // first hex char
+  return { start, end: start + 32 };
+}
+const PLACEHOLDER = "0".repeat(32);
+// Independent (TS-side) check of the canonical scheme: md5 over the file text
+// with the checksum hex replaced by 32 '0' must equal the stored hex.
+function canonicalMd5Check(text: string): boolean {
+  const loc = locateChecksumHex(text);
+  if (!loc) return false;
+  const value = text.slice(loc.start, loc.end);
+  const blanked = text.slice(0, loc.start) + PLACEHOLDER + text.slice(loc.end);
+  const md5 = createHash("md5").update(Buffer.from(blanked, "latin1")).digest("hex");
+  return md5 === value;
+}
+// Flip one hex char of the stored checksum (content stays valid).
+function corruptChecksumHex(text: string): string {
+  const loc = locateChecksumHex(text);
+  if (!loc) throw new Error("no checksum hex to corrupt");
+  const c = text[loc.start]!;
+  const flipped = c === "0" ? "1" : "0";
+  return text.slice(0, loc.start) + flipped + text.slice(loc.start + 1);
+}
+
+const DAY_KEY = "20261212";
+
+// A valid profile seed (no checksum -> import skips verify) with one book and
+// one reading day row, so the app-written profile has observable content.
+function seedProfileJson(): string {
+  return (
+    '{"version":1,"lastWriteTs":1796900000,"machine":"probe",' +
+    '"books":{"0123abcd":{"docName":"SeedBook","docPath":"seed.pdf","states":{}}},' +
+    `"readingStats":{"${DAY_KEY}":{"probe":600}},"fcStats":{},"perDoc":{}}`
+  );
+}
+
+function seedReadingSidecar(ad: string) {
+  mkdirSync(join(ad, "stats"), { recursive: true });
+  writeFileSync(join(ad, "stats", "reading-stats.txt"), `${DAY_KEY} 600\n`);
+  writeFileSync(join(ad, "reading-stats.txt"), `${DAY_KEY} 600\n`);
+}
+
+// Launch the app on a temp appdata dir, import the seed profile through the
+// app's own import+save path (writes tumatraPDF-data_1.json WITH checksum),
+// then quit. Returns the profile path.
+async function launchAndWriteProfile(ad: string, root: string, pdf: string): Promise<string> {
+  const seedPath = join(root, "seed.json");
+  writeFileSync(seedPath, seedProfileJson());
+  const { client, proc } = await launchControlled(ad, pdf);
+  try {
+    const res = await client.request(ControlCommand.TestProfileImport, [seedPath, 0]);
+    if ((res[0] as number) !== 1) {
+      throw new Error(`profile import failed: ${JSON.stringify(res)}`);
+    }
+    await sleep(1500);
+    const st = await profileStatus(client);
+    console.log(`  after import: books=${st.books} readingDays=${st.readingDays}`);
+  } finally {
+    await quitBounded(client, proc);
+  }
+  const profPath = join(ad, "tumatraPDF-data_1.json");
+  if (!existsSync(profPath)) throw new Error("app did not write the profile file after import");
+  return profPath;
 }
 
 async function testit(): Promise<void> {
@@ -108,6 +269,127 @@ async function testit(): Promise<void> {
   if (fixtureCopied) {
     try { rmSync(PROFILE_JSON, { force: true }); } catch {}
     try { rmSync(join(EXE_DIR, "backup"), { recursive: true, force: true }); } catch {}
+  }
+
+  // =====================================================================
+  // Phase V1: a profile written by the app's OWN save path must VERIFY on
+  // the next load (fail-before: "checksum mismatch — primary corrupt").
+  // =====================================================================
+  console.log("=== Phase V1: app-written profile verifies on next load ===");
+  {
+    const root = tmpPath("ad-hoc-profchk-v1");
+    appdataCheck(root);
+    rmSync(root, { recursive: true, force: true });
+    const ad = join(root, "appdata");
+    appdataCheck(ad);
+    mkdirSync(ad, { recursive: true });
+    const profPath = await launchAndWriteProfile(ad, root, PDF);
+    {
+      const text = readFileSync(profPath, "latin1");
+      if (!text.includes('"checksum"')) throw new Error("V1: no checksum field in app-written profile");
+      if (!text.includes(DAY_KEY)) throw new Error("V1: seeded day row missing from app-written profile");
+      console.log("V1: launch 1 wrote profile; canonical md5 check =", canonicalMd5Check(text));
+      if (!canonicalMd5Check(text)) {
+        throw new Error("V1 FAIL: app-written checksum does not verify under the canonical scheme (md5 of placeholder-blanked text != stored hex)");
+      }
+    }
+
+    // Launch 2: re-read through the app's own verify path.
+    {
+      const { client, proc } = await launchControlled(ad, PDF);
+      let delta = "";
+      try {
+        // force the lazy profile load (ProfileDataStats -> ProfileDataEnsureLoaded)
+        await client.request(ControlCommand.TestProfileStatus, []);
+        // container entry must mirror the loose profile
+        const entry = await scRead(client, "profile/tumatraPDF-data_1.json");
+        if (entry !== readFileSync(profPath, "latin1")) {
+          throw new Error("V1 FAIL: container profile entry != loose profile bytes");
+        }
+        await sleep(1000);
+        delta = logDelta(0);
+      } finally {
+        await quitBounded(client, proc);
+      }
+      if (delta.includes("checksum mismatch")) {
+        throw new Error("V1 FAIL: app rejected its own profile on reload (checksum mismatch in log)");
+      }
+      if (!delta.includes("checksum OK")) {
+        throw new Error("V1 FAIL: app-side verify did not pass on its own file (no 'checksum OK' in log)");
+      }
+      if (delta.includes("recovered from backup slot")) {
+        throw new Error("V1 FAIL: app fell back to a backup slot despite parseable primary");
+      }
+      const after = readFileSync(profPath, "latin1");
+      if (!after.includes(DAY_KEY) || !after.includes("0123abcd")) {
+        throw new Error("V1 FAIL: profile content lost on reload");
+      }
+      console.log("V1 passed (own file verifies: 'checksum OK', content kept, container mirrors loose)");
+    }
+  }
+
+  // =====================================================================
+  // Phase V2: checksum mismatch on a PARSEABLE profile is NON-FATAL: the
+  // content loads, the mismatch is logged, the rejected file is preserved
+  // aside (.corrupt-<ts>.json) and NOT replaced by a stale backup slot.
+  // =====================================================================
+  console.log("=== Phase V2: checksum mismatch is non-fatal, file preserved ===");
+  {
+    const root = tmpPath("ad-hoc-profchk-v2");
+    appdataCheck(root);
+    rmSync(root, { recursive: true, force: true });
+    const ad = join(root, "appdata");
+    appdataCheck(ad);
+    mkdirSync(ad, { recursive: true });
+    const profPath = await launchAndWriteProfile(ad, root, PDF);
+
+    // Corrupt ONE hex char of the stored checksum (content stays valid JSON),
+    // and seed the current backup slot with a stale reduced profile (simulates
+    // the user's stale slots that caused the real data loss).
+    const before = readFileSync(profPath, "latin1");
+    writeFileSync(profPath, corruptChecksumHex(before));
+    const period = Math.floor(Date.now() / 1000 / (8 * 3600));
+    const slot = period % 9;
+    const slotDir = join(ad, "backup", String(slot).padStart(2, "0"));
+    mkdirSync(slotDir, { recursive: true });
+    writeFileSync(
+      join(slotDir, "tumatraPDF-data_1.json"),
+      '{"version":1,"lastWriteTs":1,"machine":"stale","books":{},"readingStats":{},"fcStats":{},"perDoc":{}}\n',
+    );
+    console.log(`V2: corrupted checksum hex; stale backup seeded in slot ${slot}`);
+
+    // Launch 2: mismatch must NOT discard the parseable primary.
+    const { client, proc } = await launchControlled(ad, PDF);
+    let delta = "";
+    try {
+      // force the lazy profile load (ProfileDataStats -> ProfileDataEnsureLoaded)
+      await client.request(ControlCommand.TestProfileStatus, []);
+      await sleep(1000);
+      delta = logDelta(0);
+    } finally {
+      await quitBounded(client, proc);
+    }
+    if (!delta.includes("checksum mismatch")) {
+      throw new Error("V2 FAIL: mismatch was not logged at all");
+    }
+    if (!delta.includes("loading parsed content anyway")) {
+      throw new Error("V2 FAIL: mismatch was treated as fatal (no 'loading parsed content anyway' in log)");
+    }
+    if (delta.includes("recovered from backup slot")) {
+      throw new Error("V2 FAIL: app recovered from a backup slot despite parseable primary (data loss path)");
+    }
+    // rejected file preserved aside
+    const corruptFiles = readdirSync(ad).filter((f) => f.startsWith("tumatraPDF-data_1.json.corrupt-"));
+    if (corruptFiles.length < 1) {
+      throw new Error("V2 FAIL: rejected profile was NOT preserved aside (.corrupt-<ts>.json missing)");
+    }
+    console.log("V2: preserved aside:", corruptFiles.join(", "));
+    // primary was not replaced by the stale backup (still holds the day row + book)
+    const after = readFileSync(profPath, "latin1");
+    if (!after.includes(DAY_KEY) || !after.includes("0123abcd")) {
+      throw new Error("V2 FAIL: primary profile lost its content (overwritten by fallback)");
+    }
+    console.log("V2 passed (mismatch non-fatal, content kept, file preserved, no backup fallback)");
   }
 
   console.log("ALL STEPS PASS");

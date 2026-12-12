@@ -1644,79 +1644,94 @@ static void ProfParseInfoSection(Str json, Vec<ProfDocEntry>& out) {
 }
 
 // ---- F7: integrity checksum for tumatraPDF-data_1.json ----
-// Checksum = MD5 hex of the file content with the checksum value blanked to "".
-// On write: build content with "checksum": "", hash it, then substitute the real hash.
-// On load: blank the stored checksum value, re-hash, compare. Mismatch => corrupt.
-// Absent/empty checksum token (old-format files) => skip verify, log once.
+// Canonical scheme (symmetric write/verify, fixed 2026-12-12):
+//   The writer emits "checksum": "<32 x '0'>" (kProfChecksumPlaceholder),
+//   hashes the file text AS WRITTEN (placeholder already in place), then
+//   substitutes the real MD5 hex in place (same 32-char span). The verifier
+//   replaces the stored hex with the SAME placeholder and hashes the result,
+//   so both sides hash byte-identical text and the app can verify its own
+//   files. (The old blanker ate a different span at write time vs verify time,
+//   so no file the app wrote could ever verify.)
+//   A checksum mismatch is a corruption SIGNAL, not a gate: a file whose
+//   content parses is always loaded and the rejected bytes are preserved
+//   aside — discarding a parseable profile here silently destroyed user data.
 
-// Extract the checksum hex string from JSON text. Empty Str when absent/malformed.
-static TempStr ProfReadChecksumTemp(Str json) {
+// 32-char placeholder written in place of the checksum before hashing.
+// NOTE: StrL() only works on string LITERALS (sizeof-1); on the const char*
+// variable it would produce len 7 — hence the separate literal macro.
+#define kProfChecksumPlaceholderLit "00000000000000000000000000000000"
+static const char* kProfChecksumPlaceholder = kProfChecksumPlaceholderLit;
+
+// Locate the "checksum" string value. On success [valStart, valEnd) is the
+// value content between the quotes (valEnd = index of the closing quote).
+// NOTE: pure pointer scan — never TrimWSInPlace on a slice of json, because
+// TrimWSInPlace memmoves the underlying buffer and would corrupt the very
+// text we are about to hash (that asymmetry is what broke write vs verify).
+static bool ProfLocateChecksumValue(Str json, int& valStart, int& valEnd) {
     TempStr quoted = ProfQuotedNameTemp("checksum");
     int idx = str::IndexOf(json, quoted);
     if (idx < 0) {
-        return Str();
+        return false;
     }
-    Str after = Str(json.s + idx + len(quoted));
-    str::TrimWSInPlace(after, str::TrimOpt::Left);
-    if (!after || after.s[0] != ':') {
-        return Str();
+    const char* p = json.s + idx + len(quoted);
+    const char* end = json.s + len(json);
+    while (p < end && str::IsWs(*p)) {
+        p++;
     }
-    after = Str(after.s + 1);
-    str::TrimWSInPlace(after, str::TrimOpt::Left);
-    if (!after || after.s[0] != '"') {
-        return Str();
+    if (p >= end || *p != ':') {
+        return false;
     }
-    const char* p = after.s + 1;
-    const char* end = after.s + len(after);
+    p++;
+    while (p < end && str::IsWs(*p)) {
+        p++;
+    }
+    if (p >= end || *p != '"') {
+        return false;
+    }
+    p++; // skip the opening quote
+    valStart = (int)(p - json.s);
     while (p < end && *p != '"') {
         p++;
     }
     if (p >= end) {
-        return Str();
+        return false;
     }
-    int n = (int)(p - after.s - 1);
-    char buf[65]{};
-    n = std::min(n, 64);
-    memcpy(buf, after.s + 1, (size_t)n);
-    return Str(buf, n);
+    valEnd = (int)(p - json.s); // closing quote
+    return true;
 }
 
-// Return a copy of json with the checksum value replaced by empty string "".
-static TempStr ProfBlankChecksumTemp(Str json) {
-    TempStr quoted = ProfQuotedNameTemp("checksum");
-    int idx = str::IndexOf(json, quoted);
-    if (idx < 0) {
-        return Str(json); // no checksum field -> nothing to blank
+// Extract the checksum value from JSON text. Empty Str when absent/malformed.
+static TempStr ProfReadChecksumTemp(Str json) {
+    int valStart = 0, valEnd = 0;
+    if (!ProfLocateChecksumValue(json, valStart, valEnd)) {
+        return Str();
     }
-    Str after = Str(json.s + idx + len(quoted));
-    str::TrimWSInPlace(after, str::TrimOpt::Left);
-    if (!after || after.s[0] != ':') {
-        return Str(json);
-    }
-    after = Str(after.s + 1);
-    str::TrimWSInPlace(after, str::TrimOpt::Left);
-    if (!after || after.s[0] != '"') {
-        return Str(json);
-    }
-    const char* p = after.s + 1;
-    const char* end = after.s + len(after);
-    while (p < end && *p != '"') {
-        p++;
-    }
-    if (p >= end) {
-        return Str(json);
-    }
-    int valStart = (int)((after.s + 1) - json.s); // position of first char inside quotes
-    int valEnd = (int)(p - json.s);               // position of closing quote
-    str::Builder sb(len(json));
-    sb.Append(Str(json.s, valStart)); // everything before the value
-    sb.AppendChar('"');
-    sb.AppendChar('"');                                          // empty value
-    sb.Append(Str(json.s + valEnd + 1, len(json) - valEnd - 1)); // after closing quote
+    int n = std::min(valEnd - valStart, 64);
+    char buf[65]{};
+    memcpy(buf, json.s + valStart, (size_t)n);
+    // copy into the temp arena — returning Str(buf, n) would point at a stack
+    // buffer that is dead by the time the caller reads it
+    str::Builder sb(n);
+    sb.Append(Str(buf, n));
     return sb.TakeStr();
 }
 
-// Compute MD5 checksum of json with the checksum value blanked out.
+// Copy of json with the checksum value content replaced by the 32-char
+// placeholder (the quotes are kept). Used by BOTH sides of the verify so the
+// hashed text is identical.
+static TempStr ProfBlankChecksumTemp(Str json) {
+    int valStart = 0, valEnd = 0;
+    if (!ProfLocateChecksumValue(json, valStart, valEnd)) {
+        return Str(json); // no checksum field -> nothing to blank
+    }
+    str::Builder sb(len(json));
+    sb.Append(Str(json.s, valStart));                    // up to first value char
+    sb.Append(StrL(kProfChecksumPlaceholderLit));        // canonical placeholder (32 chars)
+    sb.Append(Str(json.s + valEnd, len(json) - valEnd)); // from closing quote on
+    return sb.TakeStr();
+}
+
+// Compute MD5 checksum of json with the checksum value blanked to the placeholder.
 static TempStr ProfComputeChecksumTemp(Str json) {
     TempStr blanked = ProfBlankChecksumTemp(json);
     if (!blanked) {
@@ -1727,40 +1742,32 @@ static TempStr ProfComputeChecksumTemp(Str json) {
     return str::MemToHexTemp(Str((const char*)digest, dimofi(digest)));
 }
 
-// Replace "checksum": "" with "checksum": "<hex>" in json text.
+// Replace the checksum value content with hex (in place, same span).
 static TempStr ProfSubstChecksumTemp(Str json, Str hex) {
-    TempStr quoted = ProfQuotedNameTemp("checksum");
-    int idx = str::IndexOf(json, quoted);
-    if (idx < 0) {
+    int valStart = 0, valEnd = 0;
+    if (!ProfLocateChecksumValue(json, valStart, valEnd)) {
         return Str(json);
     }
-    Str after = Str(json.s + idx + len(quoted));
-    str::TrimWSInPlace(after, str::TrimOpt::Left);
-    if (!after || after.s[0] != ':') {
-        return Str(json);
-    }
-    after = Str(after.s + 1);
-    str::TrimWSInPlace(after, str::TrimOpt::Left);
-    if (!after || after.s[0] != '"') {
-        return Str(json);
-    }
-    const char* p = after.s + 1;
-    const char* end = after.s + len(after);
-    while (p < end && *p != '"') {
-        p++;
-    }
-    if (p >= end) {
-        return Str(json);
-    }
-    int valStart = (int)((after.s + 1) - json.s); // position of first char inside quotes
-    int valEnd = (int)(p - json.s);               // position of closing quote
-    str::Builder sb(len(json));
-    sb.Append(Str(json.s, valStart)); // everything up to opening quote
-    sb.AppendChar('"');
-    sb.Append(hex);
-    sb.AppendChar('"');
-    sb.Append(Str(json.s + valEnd + 1, len(json) - valEnd - 1)); // after closing quote
+    str::Builder sb(len(json) + len(hex));
+    sb.Append(Str(json.s, valStart));                    // up to first value char
+    sb.Append(hex);                                      // the real digest
+    sb.Append(Str(json.s + valEnd, len(json) - valEnd)); // from closing quote on
     return sb.TakeStr();
+}
+
+// Preserve a rejected (checksum-mismatched but parseable) profile aside as
+// <profilePath>.corrupt-<yyyymmdd-hhmmss>.json so a later save or a backup
+// fallback can never destroy the original bytes. Failures are logged only.
+static void ProfPreserveRejectedProfile(Str json, TempStr profilePath) {
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    TempStr aside = fmt("%s.corrupt-%04d%02d%02d-%02d%02d%02d.json", Str(profilePath), st.wYear, st.wMonth, st.wDay,
+                        st.wHour, st.wMinute, st.wSecond);
+    if (!file::WriteFile(Str(aside), json)) {
+        logf("[profile] WARNING: failed to preserve rejected profile as '%s'\n", Str(aside));
+    } else {
+        logf("[profile] rejected profile preserved as '%s'\n", Str(aside));
+    }
 }
 
 // ---- F4: profileDataDir setter — ensure dir exists + migrate on dir change ----
@@ -1960,14 +1967,41 @@ static void ProfileDataEnsureLoaded() {
     bool primaryParsedOk = json && ProfBlockInterior(json);
     // F7: integrity checksum verification (only when checksum token present).
     // Absent/empty checksum token (old-format files) => skip verify, log once.
+    // A MISMATCH IS NON-FATAL: the content parsed OK, so it is kept — the
+    // rejected bytes are preserved aside before anything can overwrite them.
+    // (Previously a mismatch set primaryParsedOk=false, which threw away a
+    // perfectly good profile and overwrote it with a stale backup slot.)
     if (primaryParsedOk) {
         TempStr storedChecksum = ProfReadChecksumTemp(json);
         if (len(storedChecksum) > 0) {
             TempStr expectedChecksum = ProfComputeChecksumTemp(json);
             if (!expectedChecksum || !str::Eq(Str(storedChecksum), Str(expectedChecksum))) {
-                logf("[profile] checksum mismatch — primary corrupt (ts=%lld)\n",
+                // preserve the rejected bytes FIRST (ProfNumField below mutates
+                // the buffer via TrimWSInPlace, so log after preserving)
+                ProfPreserveRejectedProfile(json, loosePath);
+                logf("[profile] checksum mismatch — loading parsed content anyway (ts=%lld)\n",
                      (long long)ProfNumField(json, "lastWriteTs", 0));
-                primaryParsedOk = false;
+                // container copy: if the entry came from the container and the
+                // loose profile parses + verifies (or has no checksum), prefer it
+                if (readFromContainer) {
+                    Str looseJson = file::ReadFile(Str(loosePath));
+                    if (looseJson && ProfBlockInterior(looseJson)) {
+                        TempStr looseStored = ProfReadChecksumTemp(looseJson);
+                        bool looseOk = len(looseStored) == 0;
+                        if (!looseOk) {
+                            TempStr looseExpected = ProfComputeChecksumTemp(looseJson);
+                            looseOk = looseExpected && str::Eq(Str(looseStored), Str(looseExpected));
+                        }
+                        if (looseOk) {
+                            logf("[profile] container profile entry failed verify — using loose profile instead\n");
+                            json = looseJson;
+                            sidecar::SidecarWrite("profile/tumatraPDF-data_1.json", reinterpret_cast<const u8*>(json.s),
+                                                  json.len);
+                        }
+                    }
+                }
+            } else {
+                logf("[profile] checksum OK (ts=%lld)\n", (long long)ProfNumField(json, "lastWriteTs", 0));
             }
         } else {
             logf("[profile] checksum absent — skipping verify (old-format file)\n");
@@ -2628,7 +2662,7 @@ static bool ProfSaveInner() {
     fprintf(f, "  \"lastWriteTs\": %lld,\n", (long long)time(nullptr));
     fprintf(f, "  \"machine\": ");
     FlashcardStudyWriteJsonStringLit(f, gProfileThisMachine ? Str(gProfileThisMachine) : StrL("?"));
-    fprintf(f, ",\n  \"checksum\": \"\"\n");
+    fprintf(f, ",\n  \"checksum\": \"%s\"\n", kProfChecksumPlaceholder);
 
     // books (keeps the legacy "states" shape so the shared parser applies)
     fprintf(f, ",\n  \"books\": {");
@@ -2671,8 +2705,9 @@ static bool ProfSaveInner() {
 
     fclose(f);
 
-    // F7: compute integrity checksum over the file content with empty checksum
-    // placeholder, then rewrite the temp file with the real checksum value.
+    // F7: compute integrity checksum over the file content AS WRITTEN (the
+    // placeholder is already in place, blanking is the identity), then rewrite
+    // the temp file with the real checksum value substituted in place.
     Str fileContent = file::ReadFile(Str(tmpPath));
     if (fileContent) {
         TempStr hexChecksum = ProfComputeChecksumTemp(fileContent);
