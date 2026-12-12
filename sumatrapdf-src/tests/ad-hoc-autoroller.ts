@@ -101,6 +101,10 @@ export async function testit(): Promise<void> {
       expect(a.contBottom <= a.contTop, `line at top but continuation not empty: ${JSON.stringify(a)}`);
     }
 
+    // speed up first so the line reaches 1/4 of the viewport inside the wait bound
+    const speedUpEarly = cmdId("CmdAutoScrollSpeedUp");
+    for (let i = 0; i < 4; i++) await app.cmd(ControlCommand.TestRunCommand, [speedUpEarly]);
+
     // 5. geometry (the user's step2/step3): with the line at ~1/4 of the viewport, the continuation's
     //    draw rect STARTS at the VIEWPORT'S TOP (posY) and ENDS at the line minus the offset
     const g = await expectEventually(
@@ -139,8 +143,9 @@ export async function testit(): Promise<void> {
     const cyc = await expectEventually(
       async () => {
         const st = await readState(app);
+        if (st.cycleCount >= 1) return st; // end-of-document stop after the cycle is legitimate
         if (st.active === 0) throw new Error("roller stopped before cycling: " + JSON.stringify(st));
-        return st.cycleCount >= 1 ? st : null;
+        return null;
       },
       { timeoutMs: 60000, intervalMs: 250, label: "autoroller cycle" },
     );

@@ -984,8 +984,11 @@ static bool AutorollerContinuationGeom(MainWindow* win, Rect& drawRect, Rect& an
         colX = (contColX - curColX) * zoom;
     }
     // Anchor at the viewport top: shift the page's rect UP by one viewport height, so the content
-    // at aheadY lands exactly at viewPort.y (the viewport's top in canvas-client space).
-    Rect anchored = {pageRect.x + (int)colX, pageRect.y - viewPort.dy, pageRect.dx, pageRect.dy};
+    // at aheadY lands exactly at viewPort.y (the viewport's top in canvas-client space). If the page
+    // starts after aheadY (inter-page gap), clamp the anchor to the viewport top so the continuation's
+    // first line sits at the very top (the user's step2/step3).
+    int anchoredY = std::min(pageRect.y - viewPort.dy, viewPort.y);
+    Rect anchored = {pageRect.x + (int)colX, anchoredY, pageRect.dx, pageRect.dy};
     // Clip to the area above the line (minus the offset gap)
     Rect above = {viewPort.x, viewPort.y, viewPort.dx, avail};
     Rect isect = anchored.Intersect(above);
