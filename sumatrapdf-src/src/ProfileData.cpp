@@ -2890,17 +2890,68 @@ static bool ProfSaveInner() {
     // placeholder is already in place, blanking is the identity), then rewrite
     // the temp file with the real checksum value substituted in place.
     Str fileContent = file::ReadFile(Str(tmpPath));
+    TempStr withChecksum;
     if (fileContent) {
         TempStr hexChecksum = ProfComputeChecksumTemp(fileContent);
         if (hexChecksum) {
-            TempStr withChecksum = ProfSubstChecksumTemp(fileContent, hexChecksum);
-            if (withChecksum) {
-                if (!file::WriteFile(Str(tmpPath), Str(withChecksum))) {
-                    logf("[profile] save ERROR: failed to write checksum to '%s'\n", Str(tmpPath));
-                    return false;
-                }
+            withChecksum = ProfSubstChecksumTemp(fileContent, hexChecksum);
+            if (withChecksum && !file::WriteFile(Str(tmpPath), Str(withChecksum))) {
+                logf("[profile] save ERROR: failed to write checksum to '%s'\n", Str(tmpPath));
+                return false;
             }
         }
+    }
+    if (!withChecksum) {
+        logf("[profile] save ERROR: could not build checksummed content for '%s'\n", Str(tmpPath));
+        return false;
+    }
+
+    // TEST-ONLY hook (inert unless the env var is set): simulates a cloud-sync
+    // client (e.g. Google Drive) truncating the temp file to N bytes after
+    // EVERY write of it (persistent interference). Used by
+    // tests/ad-hoc-profile-checksum.ts V14-V16 to prove the verify-then-replace
+    // below rejects the fragment.
+    auto applyTestHook = [&]() {
+        const char* tr = getenv("TUMATRAPDF_TEST_TRUNCATE_PROFILE_TMP");
+        if (tr && *tr) {
+            int n = atoi(tr);
+            Str cur = file::ReadFile(Str(tmpPath));
+            if (cur && n >= 0 && n < len(cur)) {
+                file::WriteFile(Str(tmpPath), Str(cur.s, n));
+                logf("[profile] TEST HOOK: truncated %s to %d bytes\n", Str(tmpPath), n);
+            }
+        }
+    };
+    applyTestHook();
+
+    // VERIFY-THEN-REPLACE: a cloud-sync client can truncate the .tmp between our
+    // write and the read-back. Read the temp back and require the EXACT bytes we
+    // wrote (length + content + self-consistent checksum). Retry a few times,
+    // then ABORT — never replace a valid file with a fragment.
+    bool verified = false;
+    for (int attempt = 1; attempt <= 3 && !verified; attempt++) {
+        Str rb = file::ReadFile(Str(tmpPath));
+        if (rb && len(rb) == len(withChecksum) && memcmp(rb.s, withChecksum.s, (size_t)len(withChecksum)) == 0) {
+            TempStr stored = ProfReadChecksumTemp(rb);
+            TempStr exp = ProfComputeChecksumTemp(rb);
+            if (len(stored) > 0 && exp && str::Eq(Str(stored), Str(exp))) {
+                verified = true;
+            }
+        }
+        if (!verified) {
+            logf("[profile] save WARNING: temp read-back mismatch (attempt %d) — rewriting '%s'\n", attempt,
+                 Str(tmpPath));
+            file::WriteFile(Str(tmpPath), Str(withChecksum));
+            applyTestHook(); // the sync client truncates again
+        }
+    }
+    if (!verified) {
+        logf(
+            "[profile] save ERROR: '%s' could not be verified after write — ABORTING the replace, keeping the old "
+            "file\n",
+            Str(tmpPath));
+        file::Delete(Str(tmpPath));
+        return false; // dirty stays set; the next save retries
     }
 
     // MOVEFILE_REPLACE_EXISTING makes the swap single-step; fall back to
@@ -2915,6 +2966,29 @@ static bool ProfSaveInner() {
     if (!ok) {
         logf("[profile] save ERROR: failed to replace '%s'\n", Str(path));
         return false;
+    }
+
+    // post-replace verification: the target on disk must be exactly the
+    // verified bytes; if a sync client truncated it, restore from a backup slot
+    {
+        Str tgt = file::ReadFile(Str(path));
+        if (!tgt || len(tgt) != len(withChecksum)) {
+            logf(
+                "[profile] save ERROR: post-replace verify failed for '%s' (len %d != %d) — restoring from backup "
+                "slot\n",
+                Str(path), tgt ? len(tgt) : -1, len(withChecksum));
+            for (int i = 0; i < kProfBackupSlots; i++) {
+                TempStr slotDir = path::JoinTemp(ProfBackupDirTemp(), fmt("%02d", i));
+                TempStr srcPath = path::JoinTemp(Str(slotDir), kProfileDataFileName);
+                Str slotJson = file::ReadFile(Str(srcPath));
+                if (slotJson && ProfBlockInterior(slotJson)) {
+                    if (file::Copy(Str(path), Str(srcPath), false)) {
+                        logf("[profile] restored '%s' from backup slot %d\n", Str(path), i);
+                    }
+                    break;
+                }
+            }
+        }
     }
     logf("[profile] saved %d book(s), %d reading day(s), %d study day(s)\n", len(gProfile.books),
          len(gProfile.readingDaily), len(gProfile.studyDaily));

@@ -288,6 +288,37 @@ bool SidecarWrite(const char* name, const u8* data, size_t len) {
         file::Delete(Str(tempPath));
         return false;
     }
+    // VERIFY-THEN-REPLACE: a cloud-sync client can truncate the temp archive
+    // mid-write. Read it back and require the target entry to match the payload
+    // byte-for-byte; if not, rewrite once, then give up and KEEP the previous
+    // container (never replace it with a truncated archive).
+    bool verified = false;
+    for (int attempt = 1; attempt <= 3 && !verified; attempt++) {
+        Str rb = file::ReadFile(Str(tempPath));
+        if (rb) {
+            lzma::SimpleArchive arch;
+            if (lzma::ParseSimpleArchive((const u8*)rb.s, rb.len, &arch)) {
+                u8* entryData = lzma::GetFileDataByName(&arch, nm, nullptr);
+                if (entryData && (int)len == (int)arch.files[lzma::GetIdxFromName(&arch, nm)].uncompressedSize &&
+                    memcmp(entryData, payload.els, (size_t)len) == 0) {
+                    verified = true;
+                }
+            }
+        }
+        if (!verified) {
+            logf("[sidecar] write WARNING: temp archive read-back mismatch for '%s' (attempt %d) — rewriting\n",
+                 Str(name), attempt);
+            lzma::WriteSimpleArchive(Str(tempPath), names, payloads, timesPtr);
+        }
+    }
+    if (!verified) {
+        logf(
+            "[sidecar] write ERROR: temp archive '%s' could not be verified — ABORTING, keeping the previous "
+            "container\n",
+            Str(tempPath));
+        file::Delete(Str(tempPath));
+        return false;
+    }
     BOOL ok =
         MoveFileExW(CWStrTemp(tempPath), CWStrTemp(containerPath), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
     if (!ok) {

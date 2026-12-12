@@ -69,7 +69,7 @@ function logDelta(from: number): string {
     return "";
   }
 }
-async function launchControlled(appdataDir: string, pdf: string) {
+async function launchControlled(appdataDir: string, pdf: string, extraEnv?: Record<string, string>) {
   appdataCheck(appdataDir);
   // truncate the debug log so each launch's log is cleanly attributable
   try {
@@ -81,6 +81,7 @@ async function launchControlled(appdataDir: string, pdf: string) {
   const proc = Bun.spawn([EXE, "-for-testing", "-dbg-control", pipeName, "-appdata", appdataDir, pdf], {
     stdout: "ignore",
     stderr: "pipe",
+    env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
   });
   const client = await ControlClient.connect(pipeName, 30000);
   for (let i = 0; i < 60; i++) {
@@ -1113,6 +1114,153 @@ async function testit(): Promise<void> {
       if (!after.includes("markdoc.pdf")) throw new Error("V13 FAIL: perDoc entry lost after reload");
       console.log("V13 passed (perDoc marker survived save + reload)");
     }
+  }
+
+  // =====================================================================
+  // Phase V14: simulated cloud-sync tampering (TUMATRAPDF_TEST_TRUNCATE_
+  // PROFILE_TMP=4096 truncates the .tmp mid-write) — the app must NOT
+  // replace the valid loose profile with the fragment. Fail-before: the
+  // 4096-byte fragment replaces the good file (the live Drive symptom).
+  // =====================================================================
+  if (!ONLY || ONLY === "v14") {
+    console.log("=== Phase V14: tampered .tmp must not replace the valid profile ===");
+    const root = tmpPath("ad-hoc-profchk-v14");
+    appdataCheck(root);
+    rmSync(root, { recursive: true, force: true });
+    const ad = join(root, "appdata");
+    appdataCheck(ad);
+    mkdirSync(ad, { recursive: true });
+    const profPath = join(ad, "tumatraPDF-data_1.json");
+    // launch 1: write a big valid profile (no env hook)
+    const seed = bigValidProfile(20000);
+    await launchAndWriteProfile(ad, root, PDF, seed.text);
+    const goodBytes = readFileSync(profPath);
+    const goodLen = goodBytes.length;
+    console.log(`V14: good loose profile on disk, ${goodLen} bytes`);
+    // launch 2 WITH the tamper hook: force a save (tiny import merge)
+    {
+      const { client, proc } = await launchControlled(ad, PDF, { TUMATRAPDF_TEST_TRUNCATE_PROFILE_TMP: "4096" });
+      let delta = "";
+      try {
+        await client.request(ControlCommand.TestProfileStatus, []);
+        const tiny = join(root, "tiny.json");
+        writeFileSync(tiny, seedProfileJson());
+        await client.request(ControlCommand.TestProfileImport, [tiny, 0]); // dirty -> save
+        await sleep(1500);
+        delta = logDelta(0);
+      } finally {
+        await quitBounded(client, proc);
+      }
+      if (!delta.includes("ABORTING the replace")) {
+        throw new Error("V14 FAIL: the tampered write was NOT rejected (no 'ABORTING the replace' in log)");
+      }
+    }
+    const after = readFileSync(profPath);
+    if (after.length !== goodLen || !after.equals(goodBytes)) {
+      throw new Error(
+        `V14 FAIL: the valid ${goodLen}-byte profile was replaced by a ${after.length}-byte fragment (live Drive symptom)`,
+      );
+    }
+    const corruptFiles = readdirSync(ad).filter((f) => f.startsWith("tumatraPDF-data_1.json.corrupt-"));
+    if (corruptFiles.length > 0) throw new Error("V14 FAIL: .corrupt aside created: " + corruptFiles.join(","));
+    console.log("V14 passed (tampered write aborted, good file kept byte-identical, no aside)");
+  }
+
+  // =====================================================================
+  // Phase V15 (control): same save WITHOUT the hook — the heal must work
+  // (file rewritten with a fresh checksum, stores identical, 2nd launch OK).
+  // =====================================================================
+  if (!ONLY || ONLY === "v15") {
+    console.log("=== Phase V15: control — unhooked save heals normally ===");
+    const root = tmpPath("ad-hoc-profchk-v15");
+    appdataCheck(root);
+    rmSync(root, { recursive: true, force: true });
+    const ad = join(root, "appdata");
+    appdataCheck(ad);
+    mkdirSync(ad, { recursive: true });
+    const profPath = join(ad, "tumatraPDF-data_1.json");
+    const valid = bigValidProfile(6000);
+    const legacyText = valid.text.replace(
+      '"machine":"probe",',
+      '"machine":"probe","checksum":""0123456789abcdef0123456789abcdef"',
+    );
+    writeFileSync(profPath, legacyText);
+    {
+      const { client, proc } = await launchControlled(ad, PDF); // NO hook
+      try {
+        await client.request(ControlCommand.TestProfileStatus, []);
+        await sleep(1500);
+      } finally {
+        await quitBounded(client, proc);
+      }
+    }
+    const healed = readFileSync(profPath, "latin1");
+    if (!canonicalMd5Check(healed))
+      throw new Error("V15 FAIL: heal did not produce a fresh valid checksum (control case broken)");
+    {
+      const { client, proc } = await launchControlled(ad, PDF);
+      let delta = "";
+      try {
+        await client.request(ControlCommand.TestProfileStatus, []);
+        await sleep(1000);
+        delta = logDelta(0);
+        const entry = await scRead(client, "profile/tumatraPDF-data_1.json");
+        if (entry !== healed) throw new Error("V15 FAIL: container entry != healed loose file");
+      } finally {
+        await quitBounded(client, proc);
+      }
+      if (delta.includes("checksum mismatch")) throw new Error("V15 FAIL: 2nd launch still mismatches");
+      if (!delta.includes("checksum OK")) throw new Error("V15 FAIL: 2nd launch no checksum OK");
+      console.log("V15 passed (control: heal works without the hook; 2nd launch checksum OK; stores identical)");
+    }
+  }
+
+  // =====================================================================
+  // Phase V16: with the tamper hook set, the container's profile entry must
+  // keep the previous (valid) content — not the fragment.
+  // =====================================================================
+  if (!ONLY || ONLY === "v16") {
+    console.log("=== Phase V16: tampered write must not replace the container entry ===");
+    const root = tmpPath("ad-hoc-profchk-v16");
+    appdataCheck(root);
+    rmSync(root, { recursive: true, force: true });
+    const ad = join(root, "appdata");
+    appdataCheck(ad);
+    mkdirSync(ad, { recursive: true });
+    const seed = bigValidProfile(20000);
+    await launchAndWriteProfile(ad, root, PDF, seed.text);
+    let entryBefore = "";
+    {
+      const { client, proc } = await launchControlled(ad, PDF);
+      try {
+        entryBefore = await scRead(client, "profile/tumatraPDF-data_1.json");
+      } finally {
+        await quitBounded(client, proc);
+      }
+    }
+    if (entryBefore.length < 10000)
+      throw new Error("V16 setup: container entry unexpectedly small: " + entryBefore.length);
+    {
+      const { client, proc } = await launchControlled(ad, PDF, { TUMATRAPDF_TEST_TRUNCATE_PROFILE_TMP: "4096" });
+      try {
+        await client.request(ControlCommand.TestProfileStatus, []);
+        const tiny = join(root, "tiny.json");
+        writeFileSync(tiny, seedProfileJson());
+        await client.request(ControlCommand.TestProfileImport, [tiny, 0]);
+        await sleep(1500);
+        const entryAfter = await scRead(client, "profile/tumatraPDF-data_1.json");
+        if (entryAfter !== entryBefore) {
+          throw new Error(
+            `V16 FAIL: container entry replaced by a ${entryAfter.length}-byte fragment (was ${entryBefore.length})`,
+          );
+        }
+      } finally {
+        await quitBounded(client, proc);
+      }
+    }
+    console.log(
+      `V16 passed (container entry kept the valid ${entryBefore.length}-byte profile despite the tamper hook)`,
+    );
   }
 
   console.log("ALL STEPS PASS");
