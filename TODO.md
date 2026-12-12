@@ -50,11 +50,22 @@ Items ONLY the user can verify live (real book / real build). Flat list; details
 
 ## In progress / next
 
-### New function (similar to Two Columns)
-
-- [ ] **User to specify** — a new view/feature similar to the existing `Two Columns` (TC2, `CmdViewportCropV2Toggle`, `src/Toolbar.cpp` Two Columns button). Scope not defined yet: the user is writing the spec. Until then: no implementation, no file decisions.
-
 - [ ] Adaptive prewarm on a lighter machine (s64-R9p): warm jobs untested (dev box memory-degraded); verify no burden on a weaker machine / N degrade. LOG s90: the cross-tab background positioning now also switches the background tab to the card's PAGE.
+
+### Autoroller
+
+Same as autoscroll: reuse the SAME autoscroll toolbar button (with its `+` and `-` speed modifiers). A right-click on that button opens a dropdown with the option `Autoroller`, which REPLACES the `Autoscroll` button.
+
+How it works:
+when activated, draw a horizontal line across the FULL width of the screen, at the top of the screen. The line descends smoothly (per the speed) to the bottom of the screen; when it reaches the bottom of the viewport it reappears at the top and the cycle restarts.
+While the line descends, ABOVE the line we render the CONTINUATION of the current page, with a 10px offset (to be made configurable somewhere) so the last line of text is not bitten; the render is STATIC, as if we were unrolling a parchment with the next page above the page we are reading.
+
+Goal:
+this other mode will probably work better on e-readers, and it removes the screen-moves-up effect that can cause vertigo in some people.
+
+This system, like autoscroll, must be sensitive to the `Trim` and `Two Columns` settings. It must also predict the correct `ETA` calculation.
+
+It will basically use the same commands too. F9 for start/stop, F7 decreases the speed, F8 increases it, Ctrl pauses, and it counts the time into the profile.
 
 ### Study preload
 
