@@ -10,6 +10,9 @@ export async function testit(opts?: { silent?: boolean }): Promise<void> {
   const silent = opts?.silent ?? false;
   // runSuite handles --no-build from CLI
   await runSuite("release", { silent });
+  // fc-filter selection persistence probe (registered here only — NOT in manifest.ts / all.ts)
+  const { testit: fcFilterSelectionPersist } = await import("./ad-hoc-fc-filter-selection-persist.ts");
+  await fcFilterSelectionPersist();
 }
 
 if (import.meta.main) {

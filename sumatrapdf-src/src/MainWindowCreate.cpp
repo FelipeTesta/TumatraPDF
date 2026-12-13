@@ -155,6 +155,23 @@ MainWindow* CreateAndShowMainWindow(SessionData* data, bool showWin) {
     // CreateMainWindow can inadvertently change windowState (e.g. via layout); restore it
     gGlobalPrefs->windowState = windowState;
 
+    // apply the persisted flashcard session scope (Filter dialog) now that the prefs
+    // are loaded: Session-study switch + document selection ('\x1F'-joined paths)
+    for (MainWindow* w : gWindows) {
+        w->flashcard.crossDocSession = gGlobalPrefs->flashcardSettings.crossDocSession;
+        w->flashcard.sessionDocSelection.Reset();
+        Str selPaths = gGlobalPrefs->sessionDocSelection;
+        int start = 0;
+        for (int i = 0; i <= len(selPaths); i++) {
+            if (i == len(selPaths) || selPaths.s[i] == '\x1F') {
+                if (i > start) {
+                    w->flashcard.sessionDocSelection.Append(Str(selPaths.s + start, i - start));
+                }
+                start = i + 1;
+            }
+        }
+    }
+
     if (data) {
         windowState = data->windowState;
         Rect rect = ShiftRectToWorkArea(data->windowPos);

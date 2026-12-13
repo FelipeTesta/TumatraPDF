@@ -32,6 +32,12 @@ Below is an explanation of what the different settings mean and what their defau
 If you add or remove lines with square brackets, **make sure to always add/remove square brackets in pairs**! Else you risk losing all the data following them.
 
 ```
+; documents selected for session study in the flashcard Filter dialog: file
+; paths joined with '\x1F' (unit separator, cannot appear in Windows file
+; names). Empty = no restriction. Loaded into the window's flashcard state at
+; startup so the Filter dialog restores the checkboxes after a restart
+SessionDocSelection = 
+
 ; LEGACY override: directory where flashcard study history JSONs are stored
 ; (per-book files, MD5-named). Empty (recommended) = <ProfileDataDir>\study. Set
 ; only to keep per-book files in a separate (e.g. cloud-synced) folder; the
@@ -377,7 +383,7 @@ ViewportCrop = 0 0 0 0 0 false false false
 Trim = 0 0 false
 
 ; flashcard study settings (introduced in version 3.7)
-FlashcardSettings = true 2 10 30
+FlashcardSettings = true 2 10 30 false
 
 ; customization options for PDF, XPS, DjVu and PostScript UI
 FixedPageUI [

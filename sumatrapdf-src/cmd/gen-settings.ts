@@ -812,7 +812,12 @@ const fileSettings: Field[] = [
   field("ArchScaleStates", Str, "", "per-page scale states serialized for this document"),
   field("FlashcardCardsDone", Int, 0, "total flashcard cards rated (studied) for this document"),
   field("FlashcardStudyTimeSec", Int, 0, "total seconds of flashcard study for this document"),
-  field("LastActivityTs", Int, 0, "unix timestamp of last reading (auto-scroll) or flashcard study activity for this document"),
+  field(
+    "LastActivityTs",
+    Int,
+    0,
+    "unix timestamp of last reading (auto-scroll) or flashcard study activity for this document",
+  ),
 ];
 
 const tabState: Field[] = [
@@ -865,21 +870,48 @@ const trim: Field[] = [
 ];
 
 const flashcard: Field[] = [
-  field("RandomOrder", Bool, true, "if true, flashcard study presents cards in random order instead of document order; on by default"),
+  field(
+    "RandomOrder",
+    Bool,
+    true,
+    "if true, flashcard study presents cards in random order instead of document order; on by default",
+  ),
   field(
     "NewCardsPosition",
     Int,
     2,
     "where new (never rated) cards go relative to due reviews in the study queue: 0 = new first, 1 = new last, 2 = mixed (interleaved proportionally)",
   ),
-  field("FlashcardMarkerAlpha", Int, 10, "alpha (0-255) for the flashcard translucent gray marker. Lower values make the marker more subtle. Default 10 for very subtle highlighting."),
-  field("FlashcardChapterMaxChars", Int, 30, "max chars of the floating chapter/bookmark label shown during flashcard study (10-200). The label shows the TOC ancestor chain of the current page, truncated per-level to fit this budget."),
+  field(
+    "FlashcardMarkerAlpha",
+    Int,
+    10,
+    "alpha (0-255) for the flashcard translucent gray marker. Lower values make the marker more subtle. Default 10 for very subtle highlighting.",
+  ),
+  field(
+    "FlashcardChapterMaxChars",
+    Int,
+    30,
+    "max chars of the floating chapter/bookmark label shown during flashcard study (10-200). The label shows the TOC ancestor chain of the current page, truncated per-level to fit this budget.",
+  ),
+  field(
+    "CrossDocSession",
+    Bool,
+    false,
+    "flashcard session study scope: true = study all PDF tabs of this window, false = study only the documents listed in SessionDocSelection",
+  ),
 ];
 
 const globalPrefs: Field[] = [
   comment(""),
   emptyLine(),
 
+  field(
+    "SessionDocSelection",
+    Str,
+    "",
+    "documents selected for session study in the flashcard Filter dialog: file paths joined with '\\x1F' (unit separator, cannot appear in Windows file names). Empty = no restriction. Loaded into the window's flashcard state at startup so the Filter dialog restores the checkboxes after a restart",
+  ),
   field(
     "FlashcardStudyDir",
     Str,
@@ -892,12 +924,7 @@ const globalPrefs: Field[] = [
     false,
     "if true, flashcard sessions may preload books of this window's study session that are not loaded yet (lazy tabs) in the background; off by default - lazy books load on first visit as usual",
   ),
-  field(
-    "ShowScanModeButton",
-    Bool,
-    false,
-    "if true, show the Scan Mode (viewport crop) button in the main toolbar",
-  ),
+  field("ShowScanModeButton", Bool, false, "if true, show the Scan Mode (viewport crop) button in the main toolbar"),
   field(
     "ProfileDataDir",
     Str,
@@ -1156,12 +1183,7 @@ const globalPrefs: Field[] = [
     true,
     "if true, enables Arch Tools (scale and measure) feature: shows sidebar tab, toolbar buttons, and commands",
   ).ver("3.7"),
-  field(
-    "ArchUnit",
-    Int,
-    1,
-    "default unit for Arch Tools scale/measure: 0=mm,1=cm,2=m,3=in,4=ft",
-  ).ver("3.8"),
+  field("ArchUnit", Int, 1, "default unit for Arch Tools scale/measure: 0=mm,1=cm,2=m,3=in,4=ft").ver("3.8"),
   field(
     "ArchDecimalSeparator",
     Int,
@@ -1495,7 +1517,12 @@ const globalPrefs: Field[] = [
   emptyLine(),
   comment("Settings below are not recognized by the current version"),
   field("ActiveTabGroup", Str, "", "name of the tab group session this window auto-syncs to (empty = unsynced)"),
-  field("AutoUpdate", Bool, true, "if true, install a downloaded update silently and restart the app (no installer window)"),
+  field(
+    "AutoUpdate",
+    Bool,
+    true,
+    "if true, install a downloaded update silently and restart the app (no installer window)",
+  ),
   emptyLine(),
   comment("You're not expected to change those manually"),
 ];

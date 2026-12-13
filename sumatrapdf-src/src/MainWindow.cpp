@@ -19,6 +19,7 @@
 #include "wingui/FrameRateWnd.h"
 
 #include "Settings.h"
+#include "GlobalPrefs.h"
 #include "DocController.h"
 #include "EngineBase.h"
 #include "EngineAll.h"
@@ -89,6 +90,24 @@ MainWindow::MainWindow(HWND hwnd) {
     linkHandler = new LinkHandler(this);
     cbHandler = CreateControllerCallbackHandler(this);
     windowInstanceId = gNextWindowInstanceId++;
+    // restore the persisted flashcard session scope (Filter dialog): the Session-study
+    // switch + the document selection ('\x1F'-joined paths in flashcardSettings).
+    // NULL-SAFE: gGlobalPrefs may not be assigned yet at ctor time (it is loaded in
+    // AppSettings.cpp); CreateAndShowMainWindow applies the restore again once the
+    // prefs are loaded, so a null here is fine.
+    if (gGlobalPrefs) {
+        flashcard.crossDocSession = gGlobalPrefs->flashcardSettings.crossDocSession;
+        Str selPaths = gGlobalPrefs->sessionDocSelection;
+        int start = 0;
+        for (int i = 0; i <= len(selPaths); i++) {
+            if (i == len(selPaths) || selPaths.s[i] == '\x1F') {
+                if (i > start) {
+                    flashcard.sessionDocSelection.Append(Str(selPaths.s + start, i - start));
+                }
+                start = i + 1;
+            }
+        }
+    }
 }
 
 static WORD dotPatternBmp[8] = {0x00aa, 0x0055, 0x00aa, 0x0055, 0x00aa, 0x0055, 0x00aa, 0x0055};

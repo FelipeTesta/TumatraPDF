@@ -75,6 +75,10 @@ struct FlashcardSettings {
     // flashcard study (10-200). The label shows the TOC ancestor chain of
     // the current page, truncated per-level to fit this budget.
     int flashcardChapterMaxChars;
+    // flashcard session study scope: true = study all PDF tabs of this
+    // window, false = study only the documents listed in
+    // SessionDocSelection
+    bool crossDocSession;
 };
 
 // top, right, bottom and left margin (in that order) between window and
@@ -708,6 +712,12 @@ struct SessionData {
 
 // Preferences are persisted in SumatraPDF-settings.txt
 struct GlobalPrefs {
+    // documents selected for session study in the flashcard Filter dialog:
+    // file paths joined with '\x1F' (unit separator, cannot appear in
+    // Windows file names). Empty = no restriction. Loaded into the
+    // window's flashcard state at startup so the Filter dialog restores
+    // the checkboxes after a restart
+    Str sessionDocSelection;
     // LEGACY override: directory where flashcard study history JSONs are
     // stored (per-book files, MD5-named). Empty (recommended) =
     // <ProfileDataDir>\study. Set only to keep per-book files in a
@@ -1138,18 +1148,20 @@ static const FieldInfo gFlashcardSettingsFields[] = {
     {offsetof(FlashcardSettings, newCardsPosition), SettingType::Int, 2},
     {offsetof(FlashcardSettings, flashcardMarkerAlpha), SettingType::Int, 10},
     {offsetof(FlashcardSettings, flashcardChapterMaxChars), SettingType::Int, 30},
+    {offsetof(FlashcardSettings, crossDocSession), SettingType::Bool, false},
 };
 static const StructInfo gFlashcardSettingsInfo = {
     sizeof(FlashcardSettings),
-    4,
+    5,
     gFlashcardSettingsFields,
-    "RandomOrder\0NewCardsPosition\0FlashcardMarkerAlpha\0FlashcardChapterMaxChars",
+    "RandomOrder\0NewCardsPosition\0FlashcardMarkerAlpha\0FlashcardChapterMaxChars\0CrossDocSession",
     "if true, flashcard study presents cards in random order instead of document order; on by default\0where new "
     "(never rated) cards go relative to due reviews in the study queue: 0 = new first, 1 = new last, 2 = mixed "
     "(interleaved proportionally)\0alpha (0-255) for the flashcard translucent gray marker. Lower values make the "
     "marker more subtle. Default 10 for very subtle highlighting.\0max chars of the floating chapter/bookmark label "
     "shown during flashcard study (10-200). The label shows the TOC ancestor chain of the current page, truncated "
-    "per-level to fit this budget.",
+    "per-level to fit this budget.\0flashcard session study scope: true = study all PDF tabs of this window, false = "
+    "study only the documents listed in SessionDocSelection",
     false};
 
 static const FieldInfo gWindowMarginFields[] = {
@@ -1847,6 +1859,7 @@ static const FieldInfo gGlobalPrefsFields[] = {
     {(size_t)-1, SettingType::Comment,
      (intptr_t)"For documentation, see https://www.sumatrapdfreader.org/settings/settings3-7.html"},
     {(size_t)-1, SettingType::Comment, 0},
+    {offsetof(GlobalPrefs, sessionDocSelection), SettingType::String, (intptr_t)""},
     {offsetof(GlobalPrefs, flashcardStudyDir), SettingType::String, (intptr_t)""},
     {offsetof(GlobalPrefs, flashcardPreloadSessionBooks), SettingType::Bool, false},
     {offsetof(GlobalPrefs, showScanModeButton), SettingType::Bool, false},
@@ -2002,64 +2015,67 @@ static const FieldInfo gGlobalPrefsFields[] = {
 };
 static const StructInfo gGlobalPrefsInfo = {
     sizeof(GlobalPrefs),
-    154,
+    155,
     gGlobalPrefsFields,
-    "\0\0FlashcardStudyDir\0FlashcardPreloadSessionBooks\0ShowScanModeButton\0ProfileDataDir\0DefaultDisplayMode\0Defau"
-    "ltZoom\0DisableJavaScript\0AllowExternalImages\0EnableTeXEnhancements\0EscToExit\0FullPathInTitle\0InverseSearchCm"
-    "dLine\0LazyLoading\0MainWindowBackground\0NoHomeTab\0HomePageSortByFrequentlyRead\0HomePageViewMode\0FilePicker\0R"
-    "eloadModifiedDocuments\0RememberOpenedFiles\0RememberStatePerDocument\0RestoreSession\0ReuseInstance\0ShowMenubar"
-    "\0ShowMenubarWithTabs\0ShowTips\0CustomColors\0ShowToolbar\0Toolbar\0ToolbarPosition\0SearchUIFloating\0ShowFavori"
-    "tes\0SortFavoritesByName\0ShowToc\0ShowLinks\0AutoScrollShowEta\0AutoScrollTimerMinutes\0AutoScrollTimerEnabled\0A"
-    "utoScrollSpeedMultiplier\0AutorollerContinuationOffset\0ShowDocumentFocusIndicator\0ShowAnnotationNotification\0Sh"
-    "owTocPageNumbers\0ShowStartPage\0SidebarDx\0Scrollbars\0ScrollbarInSinglePage\0SmoothScroll\0PaddingAfterLastPage"
-    "\0CitationHoverDelay\0ReadAloudVoiceId\0ReadAloudSpeed\0DisableReadAloud\0DisableAIChat\0ArchToolsEnabled\0ArchUni"
-    "t\0ArchDecimalSeparator\0FastScrollOverScrollbar\0PreventSleepInFullscreen\0TabWidth\0Theme\0LastLightTheme\0LastD"
-    "arkTheme\0DocumentColorsFollowTheme\0TocDy\0ToolbarShowReadAloud\0ToolbarSize\0TreeFontName\0TreeFontSize\0UIFontS"
-    "ize\0DisableAntiAlias\0EngineeringDrawingEnhance\0DisableAutoLinks\0UseSysColors\0UseTabs\0SelectionToolbar\0TabsM"
-    "ru\0CtrlTabPre36Behavior\0ZoomLevels\0ZoomIncrement\0\0ViewportCrop\0Trim\0FlashcardSettings\0\0FixedPageUI\0\0EBo"
-    "okUI\0\0ComicBookUI\0\0ImageUI\0\0ChmUI\0\0MarkdownUI\0\0HtmlUI\0\0ClaudeCode\0\0GrokBuild\0\0CodexBuild\0\0AntiGr"
-    "avity\0\0AIChatSidebarDx\0\0TranslateToLang\0TranslateFromLang\0TranslateEngine\0\0Annotations\0\0ExternalViewers"
-    "\0\0ForwardSearch\0\0PrinterDefaults\0\0Fullscreen\0\0SelectionHandlers\0\0Shortcuts\0\0Themes\0\0TabGroups\0\0Cus"
-    "tomScreenDPI\0\0DefaultPasswords\0UiLanguage\0VersionToSkip\0WindowState\0WindowPos\0SearchUIWindowPos\0FileStates"
-    "\0SessionData\0ReopenOnce\0TimeOfLastUpdateCheck\0OpenCountWeek\0PropWinPos\0CheckForUpdates\0\0\0ActiveTabGroup\0"
-    "AutoUpdate\0\0",
-    "\0\0LEGACY override: directory where flashcard study history JSONs are stored (per-book files, MD5-named). Empty "
-    "(recommended) = <ProfileDataDir>\\study. Set only to keep per-book files in a separate (e.g. cloud-synced) "
-    "folder; the profile store already syncs the same states. Changing it migrates the files\0if true, flashcard "
-    "sessions may preload books of this window's study session that are not loaded yet (lazy tabs) in the background; "
-    "off by default - lazy books load on first visit as usual\0if true, show the Scan Mode (viewport crop) button in "
-    "the main toolbar\0data ROOT for ALL user study data (s64-R9o): single-file Profile Memory store "
-    "(tumatraPDF-data_1.json), the stats\\ sidecars (reading/flashcard stats) and, when FlashcardStudyDir is empty, "
-    "the per-book study JSONs under study\\. Empty = default app-data dir. Point it at a cloud-synced folder (e.g. "
-    "Google Drive) to sync everything between machines in ONE place\0default layout of pages. valid values: automatic, "
-    "single page, facing, book view, continuous, continuous facing, continuous book view\0default zoom. valid values: "
-    "fit page, fit width, fit height, fit content or percent like 100%\0if true, JavaScript in PDF documents is "
-    "disabled (e.g. form-field calculations won't run)\0if true, a PDF may load an image stored in a separate file "
-    "referenced by name (an external image stream); the file must sit next to the PDF. Off by default for security "
-    "(matches Acrobat)\0if true, show the SyncTeX inverse search command line in Settings -> Options, so a "
-    "double-click in the document can jump to the matching line in a LaTeX editor\0if true, Esc key closes "
-    "SumatraPDF\0if true, show the full path to the document in the title bar\0pattern used to launch the LaTeX editor "
-    "when doing inverse search\0if true, restoring a session delays loading each document until its tab is "
-    "selected\0background color of the area around the document, traditionally yellow. Only applies to the Light "
-    "theme; the default #80fff200 is a marker meaning \"use the theme's color\", so setting any other value also "
-    "colorizes the toolbar and sidebars\0if true, doesn't open Home tab\0if true, the home page lists documents by how "
-    "often they've been opened (the pre-3.6 behavior); if false, the most recently opened come first\0valid values: "
-    "thumbnails, list\0valid values: (empty), os, sumatrapdf\0if true, a document will be reloaded automatically "
-    "whenever it's changed (currently doesn't work for documents shown in the ebook UI)\0if true, remember which "
-    "documents were opened and their display settings\0if true, store display settings for each document separately "
-    "(i.e. everything after UseDefaultState in FileStates)\0if true and SessionData isn't empty, that session will be "
-    "restored at startup\0if true, open documents in the already running SumatraPDF instead of starting a new one\0if "
-    "true, show the menu bar (F9 toggles it; the choice is remembered across sessions)\0if true, show the menu bar "
-    "when using tabs (useTabs = true)\0if true, show tips on the home page\0up to 13 custom colors for the background "
-    "color picker, separated by space (e.g. '#ff0000 #00ff00 #0000ff')\0legacy bool for toolbar; if Toolbar is empty, "
-    "derived as show/hide (internal; use Toolbar instead)\0toolbar mode: show (pinned), hide (no toolbar), overlay "
-    "(toolbar floats over the page, sized to its natural width and centered, only shown when the mouse is near it). if "
-    "empty, derived from ShowToolbar\0where the toolbar is placed: top or bottom (applies to both show and overlay "
-    "modes)\0if true, the find UI is a floating, movable window with a results list instead of the compact toolbar "
-    "overlay\0if true, show the Favorites sidebar\0if true, favorites within each file are sorted alphabetically by "
-    "name (or page label); if false (the default), they are sorted by page number\0if true, show the table of contents "
-    "(Bookmarks) sidebar when the document has one\0if true, draw a blue border around links in the document\0Show ETA "
-    "label during auto-scroll\0Autoscroll timer duration in minutes (1-600, 0 = no timer)\0Enable autoscroll auto-stop "
+    "\0\0SessionDocSelection\0FlashcardStudyDir\0FlashcardPreloadSessionBooks\0ShowScanModeButton\0ProfileDataDir\0Defa"
+    "ultDisplayMode\0DefaultZoom\0DisableJavaScript\0AllowExternalImages\0EnableTeXEnhancements\0EscToExit\0FullPathInT"
+    "itle\0InverseSearchCmdLine\0LazyLoading\0MainWindowBackground\0NoHomeTab\0HomePageSortByFrequentlyRead\0HomePageVi"
+    "ewMode\0FilePicker\0ReloadModifiedDocuments\0RememberOpenedFiles\0RememberStatePerDocument\0RestoreSession\0ReuseI"
+    "nstance\0ShowMenubar\0ShowMenubarWithTabs\0ShowTips\0CustomColors\0ShowToolbar\0Toolbar\0ToolbarPosition\0SearchUI"
+    "Floating\0ShowFavorites\0SortFavoritesByName\0ShowToc\0ShowLinks\0AutoScrollShowEta\0AutoScrollTimerMinutes\0AutoS"
+    "crollTimerEnabled\0AutoScrollSpeedMultiplier\0AutorollerContinuationOffset\0ShowDocumentFocusIndicator\0ShowAnnota"
+    "tionNotification\0ShowTocPageNumbers\0ShowStartPage\0SidebarDx\0Scrollbars\0ScrollbarInSinglePage\0SmoothScroll\0P"
+    "addingAfterLastPage\0CitationHoverDelay\0ReadAloudVoiceId\0ReadAloudSpeed\0DisableReadAloud\0DisableAIChat\0ArchTo"
+    "olsEnabled\0ArchUnit\0ArchDecimalSeparator\0FastScrollOverScrollbar\0PreventSleepInFullscreen\0TabWidth\0Theme\0La"
+    "stLightTheme\0LastDarkTheme\0DocumentColorsFollowTheme\0TocDy\0ToolbarShowReadAloud\0ToolbarSize\0TreeFontName\0Tr"
+    "eeFontSize\0UIFontSize\0DisableAntiAlias\0EngineeringDrawingEnhance\0DisableAutoLinks\0UseSysColors\0UseTabs\0Sele"
+    "ctionToolbar\0TabsMru\0CtrlTabPre36Behavior\0ZoomLevels\0ZoomIncrement\0\0ViewportCrop\0Trim\0FlashcardSettings\0"
+    "\0FixedPageUI\0\0EBookUI\0\0ComicBookUI\0\0ImageUI\0\0ChmUI\0\0MarkdownUI\0\0HtmlUI\0\0ClaudeCode\0\0GrokBuild\0\0"
+    "CodexBuild\0\0AntiGravity\0\0AIChatSidebarDx\0\0TranslateToLang\0TranslateFromLang\0TranslateEngine\0\0Annotations"
+    "\0\0ExternalViewers\0\0ForwardSearch\0\0PrinterDefaults\0\0Fullscreen\0\0SelectionHandlers\0\0Shortcuts\0\0Themes"
+    "\0\0TabGroups\0\0CustomScreenDPI\0\0DefaultPasswords\0UiLanguage\0VersionToSkip\0WindowState\0WindowPos\0SearchUIW"
+    "indowPos\0FileStates\0SessionData\0ReopenOnce\0TimeOfLastUpdateCheck\0OpenCountWeek\0PropWinPos\0CheckForUpdates\0"
+    "\0\0ActiveTabGroup\0AutoUpdate\0\0",
+    "\0\0documents selected for session study in the flashcard Filter dialog: file paths joined with '\\x1F' (unit "
+    "separator, cannot appear in Windows file names). Empty = no restriction. Loaded into the window's flashcard state "
+    "at startup so the Filter dialog restores the checkboxes after a restart\0LEGACY override: directory where "
+    "flashcard study history JSONs are stored (per-book files, MD5-named). Empty (recommended) = "
+    "<ProfileDataDir>\\study. Set only to keep per-book files in a separate (e.g. cloud-synced) folder; the profile "
+    "store already syncs the same states. Changing it migrates the files\0if true, flashcard sessions may preload "
+    "books of this window's study session that are not loaded yet (lazy tabs) in the background; off by default - lazy "
+    "books load on first visit as usual\0if true, show the Scan Mode (viewport crop) button in the main toolbar\0data "
+    "ROOT for ALL user study data (s64-R9o): single-file Profile Memory store (tumatraPDF-data_1.json), the stats\\ "
+    "sidecars (reading/flashcard stats) and, when FlashcardStudyDir is empty, the per-book study JSONs under study\\. "
+    "Empty = default app-data dir. Point it at a cloud-synced folder (e.g. Google Drive) to sync everything between "
+    "machines in ONE place\0default layout of pages. valid values: automatic, single page, facing, book view, "
+    "continuous, continuous facing, continuous book view\0default zoom. valid values: fit page, fit width, fit height, "
+    "fit content or percent like 100%\0if true, JavaScript in PDF documents is disabled (e.g. form-field calculations "
+    "won't run)\0if true, a PDF may load an image stored in a separate file referenced by name (an external image "
+    "stream); the file must sit next to the PDF. Off by default for security (matches Acrobat)\0if true, show the "
+    "SyncTeX inverse search command line in Settings -> Options, so a double-click in the document can jump to the "
+    "matching line in a LaTeX editor\0if true, Esc key closes SumatraPDF\0if true, show the full path to the document "
+    "in the title bar\0pattern used to launch the LaTeX editor when doing inverse search\0if true, restoring a session "
+    "delays loading each document until its tab is selected\0background color of the area around the document, "
+    "traditionally yellow. Only applies to the Light theme; the default #80fff200 is a marker meaning \"use the "
+    "theme's color\", so setting any other value also colorizes the toolbar and sidebars\0if true, doesn't open Home "
+    "tab\0if true, the home page lists documents by how often they've been opened (the pre-3.6 behavior); if false, "
+    "the most recently opened come first\0valid values: thumbnails, list\0valid values: (empty), os, sumatrapdf\0if "
+    "true, a document will be reloaded automatically whenever it's changed (currently doesn't work for documents shown "
+    "in the ebook UI)\0if true, remember which documents were opened and their display settings\0if true, store "
+    "display settings for each document separately (i.e. everything after UseDefaultState in FileStates)\0if true and "
+    "SessionData isn't empty, that session will be restored at startup\0if true, open documents in the already running "
+    "SumatraPDF instead of starting a new one\0if true, show the menu bar (F9 toggles it; the choice is remembered "
+    "across sessions)\0if true, show the menu bar when using tabs (useTabs = true)\0if true, show tips on the home "
+    "page\0up to 13 custom colors for the background color picker, separated by space (e.g. '#ff0000 #00ff00 "
+    "#0000ff')\0legacy bool for toolbar; if Toolbar is empty, derived as show/hide (internal; use Toolbar "
+    "instead)\0toolbar mode: show (pinned), hide (no toolbar), overlay (toolbar floats over the page, sized to its "
+    "natural width and centered, only shown when the mouse is near it). if empty, derived from ShowToolbar\0where the "
+    "toolbar is placed: top or bottom (applies to both show and overlay modes)\0if true, the find UI is a floating, "
+    "movable window with a results list instead of the compact toolbar overlay\0if true, show the Favorites "
+    "sidebar\0if true, favorites within each file are sorted alphabetically by name (or page label); if false (the "
+    "default), they are sorted by page number\0if true, show the table of contents (Bookmarks) sidebar when the "
+    "document has one\0if true, draw a blue border around links in the document\0Show ETA label during "
+    "auto-scroll\0Autoscroll timer duration in minutes (1-600, 0 = no timer)\0Enable autoscroll auto-stop "
     "timer\0default autoscroll speed multiplier for new documents (last used speed is saved here)\0offset in device "
     "pixels between the descending line and the continuation content bottom (avoids biting last text line); applied in "
     "canvas-client space after CvtToScreen so 10px is always 10px on screen\0if true, draw a focus ring around the "
