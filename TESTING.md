@@ -42,6 +42,26 @@ English + caveman. Single source for test practices.
 - Fixture copy: `copyFixtureToTmp()` into `tests/tmp/` (gitignored)
 - Never write to tracked repo files
 
+### The instance ID (why a test never disturbs the user's app)
+
+- The app's single-instance identity is `hash(self exe path | app-data dir)`
+  (`SumatraStartup.cpp`, `FindExistingSumatraProcessHwnd`). The `-appdata` override is
+  applied BEFORE that hash, so **a unique `-appdata` per launch IS the instance ID**:
+  the test instance gets its own memory-mapping name and never matches the window of
+  the user's running app (the lookup also filters by the previous process id).
+- `-for-testing` additionally skips the reuse path entirely (`SumatraStartup.cpp`:
+  the reuse branch is skipped when `gForTesting`), so a test launch never forwards
+  its files to a running instance.
+- The DDE service/topic are GLOBAL: only a launch with `-dde` (or
+  `reuseInstance`) talks to another instance. A test launch must never pass `-dde`.
+- A launch WITHOUT `-for-testing` (a test that needs the settings to be saved on
+  Quit) reuses the identity of its own app-data dir: two such launches with the same
+  dir would be absorbed by the first one (the new process exits, the control pipe
+  never appears → `ENOENT`). Either use a fresh dir per launch or make sure the
+  previous instance is dead before the next launch.
+- The connect timeout is generous: the app can be slow to create its pipe on a
+  loaded machine (`connectTimeoutMs`, default 10 s in `launchApp`).
+
 ## Result contract
 
 - Console line per test: `RESULT|PASS|<name>|<ms>` or `RESULT|FAIL|<name>|<ms>|<message>`

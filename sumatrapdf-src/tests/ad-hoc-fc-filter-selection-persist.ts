@@ -126,12 +126,20 @@ async function spawnIsolated(
   let client: ControlClient | null = null;
   for (let i = 0; i < 40 && !client; i++) {
     try {
-      client = await ControlClient.connect(pipe, 5000);
+      // a loaded machine can make the app slow to create its pipe: be generous
+      client = await ControlClient.connect(pipe, 20000);
     } catch {
       await sleep(500);
     }
   }
-  if (!client) throw new Error("ASSERT: could not connect to control pipe of isolated spawn");
+  if (!client) {
+    throw new Error(
+      "ASSERT: could not connect to control pipe of isolated spawn. NOTE: this spawn has NO " +
+        "-for-testing (the settings must be saved on Quit), so another running SumatraPDF " +
+        "instance absorbs it (the launch is forwarded to it and exits) - close every " +
+        "TumatraPDF window and run the probe again",
+    );
+  }
   return { client, proc, pipe, appdata };
 }
 function findFileWith(dir: string, needle: string): string | null {
@@ -157,6 +165,19 @@ async function quitAndWait(proc: ChildProcess, client: ControlClient): Promise<v
     /* may already be gone */
   }
   await Promise.race([new Promise((r) => proc.on("exit", r)), sleep(15000)]);
+  // The instance ID of a launch is hash(exe path | app-data dir) (SumatraStartup.cpp:583),
+  // so a second launch with the SAME app-data dir would be absorbed by the first one
+  // (the file open is forwarded to it and the new process exits -> no control pipe).
+  // Leg C reuses the same dir on purpose (the settings must survive the restart), so
+  // the first instance MUST be gone before the next launch: kill it if it lingers.
+  if (proc.exitCode === null && proc.signalCode === null) {
+    try {
+      proc.kill();
+    } catch {
+      /* already gone */
+    }
+    await Promise.race([new Promise((r) => proc.on("exit", r)), sleep(5000)]);
+  }
 }
 
 export async function testit(): Promise<void> {
@@ -263,6 +284,9 @@ export async function testit(): Promise<void> {
       console.log("✅ legs A+B (+light shot): pass");
     },
     [pdf1, pdf2],
+    // the app can be slow to create its control pipe on a loaded machine (the default
+    // 10s connect timeout is too tight when a build runs in parallel)
+    { connectTimeoutMs: 30000 },
   );
 
   // ---- leg C: selection + switch survive an app restart (no -for-testing so the
