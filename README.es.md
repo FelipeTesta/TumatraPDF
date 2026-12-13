@@ -1,7 +1,7 @@
 [English](README.md) · **Español**
 
 > **Última actualización:** 2026-11-23 · base: [README.md](README.md) `v1.0.20`
-<!-- readme-sync: source-blob=947bb2875276fc496cf15660026cc706a17400df version=1.0.25 synced=2026-12-12 -->
+<!-- readme-sync: source-blob=c869832b4deac556223d63b10eadda8d0d26b0ca version=1.0.25 synced=2026-12-13 -->
 
 # TumatraPDF
 
@@ -90,7 +90,7 @@ Barra secundaria que te permite estudiar las tarjetas dentro de este PDF. Algori
 - `Delete`: elimina la _tarjeta_ activa
 - `Order`: modifica el orden de las tarjetas _repasadas_ y _nuevas_
 - `List`: tarjetas dentro de este documento
-- `Filter`: repasa tarjetas de una región específica o de un capítulo (marcadores) de un documento, O estudia entre varios documentos abiertos en la misma **sesión** — el diálogo lista los documentos de la sesión con su número de tarjetas y un interruptor "Session study" estudia toda la sesión de una vez; cada cambio se aplica inmediatamente (sin botón Aplicar)
+- `Filter`: repasa tarjetas de una región específica o de un capítulo (marcadores) de un documento, O estudia entre varios documentos abiertos en la misma **sesión** — el diálogo lista los documentos de la sesión con su número de tarjetas y un interruptor "Session study" estudia toda la sesión de una vez; **Apply** aplica el filtro y cierra el diálogo, y los documentos que desmarques se recuerdan la próxima vez que lo abras
 - `Import`:
 	- convierte resaltados normales en flashcards (los duplica para conservar el formato original)
 	- importa tarjetas del **mismo documento** editadas por otra persona. Puedes dividir las tarjetas para trabajar con tus compañeros de estudio e importar las suyas en un único archivo compartido.

@@ -1,3 +1,20 @@
+## 2026-12-13 (s95) — The Filter keeps the selection; the release notes match the app
+
+### Fixed
+- The Filter dialog wiped the user's per-document selection every time it opened: the session document list was rebuilt with every row checked and the selection rewritten. The checkboxes are now restored from the window state — the decision table: the switch ON → all checked + write all paths; the switch OFF + an empty selection → all checked + write all; the switch OFF + a selection → checked iff the path is in the selection (the selection is NOT rewritten); a selection that matches no open document → all checked + rebuild (the "at least one checked" invariant).
+- The persistence rides on the global prefs: the selection (the paths joined with `\x1F` — `;` is legal in a Windows file name, `\x1F` is not) + the Session-study switch, loaded back into the window at startup. A `Str` CANNOT live inside a `compactStruct` (the settings serializer asserts at startup and the app dies before the control pipe is up), so the selection is a TOP-LEVEL global pref and only the `Bool` switch stays in the compact `FlashcardSettings`. The restore in the MainWindow ctor is null-safe (`gGlobalPrefs` is assigned later, in AppSettings.cpp) and is applied again in `CreateAndShowMainWindow` once the prefs are loaded.
+
+### Added
+- The Filter dialog has an **Apply** button again (owner-drawn, right-aligned, the same theme tokens as the other bottom buttons): it applies the expression + the document selection and closes the dialog.
+
+### Verified
+- The Filter probe (`tests/ad-hoc-fc-filter-selection-persist.ts`, registered in `before-release.ts`): fail-before on the base (the reopen showed `selectedCount=2` and there was no Apply button) → pass-after. Leg A (the reopen keeps the selection), leg B (Apply applies + closes), leg C (the selection survives a REAL app restart: the settings file is written on Quit and the restored dialog shows the selection), leg D (a capture per theme). Build 0 errors / 0 warnings. The fast gate GREEN (6/6).
+- The theme evidence: the app follows the SYSTEM theme (dark on this machine), so the captures seed the theme explicitly — Light mean RGB 234 (95% light pixels), Dark mean RGB 8.4 (97% dark pixels), the Apply rect `526,505,664,560` in both.
+
+### Notes
+- The probe isolates the app with `-appdata <dir>` (the env `APPDATA`/`LOCALAPPDATA` overrides are ignored — the app resolves the dir via `SHGetKnownFolderPath`). With the default `RestoreSession=true` the app restores the saved session on start and replaces the command-line PDFs, so the probe seeds `RestoreSession=false`. An assert throw must kill the spawned app: an orphan swallows the next launch as a second instance and the control pipe never appears (ENOENT).
+- The release notes (the CHANGELOG v1.0.25 + the README) now describe the Filter as it is (the Apply button + the remembered selection); the Spanish README is re-synced.
+
 ## 2026-12-12 (s94) — Autoroller (the descending line + the viewport continuation); the profile freshness fix; the Filter's real card counts
 
 ### Added
