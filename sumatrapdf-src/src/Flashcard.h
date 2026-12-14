@@ -131,6 +131,15 @@ Vec<int> FlashcardVisibleCardIndices(const DisplayModel* dm, const Vec<Flashcard
 // merge. stars: importance level 0..3; default 2 = omit suffix (backward compat).
 Annotation* FlashcardCreateHighlightAnnot(EngineBase* engine, int pageNo, Vec<RectF>& rects, u64 groupToken = 0, int stars = 2);
 
+// Set the star level (0..3) of a flashcard by rewriting the annotation author
+// on ALL pages of the card (primary + extraPages for cross-page clozes).
+// The author format: PREFIX + optional #<8 hex> group token + optional |<digit>.
+// Level 2 (default) is omitted from the author for backward compatibility.
+// Marks the document as modified (via EngineMupdf::modifiedAnnotations).
+// The annotation content stays empty (per flashcard convention).
+// Returns true on success, false on failure (e.g., invalid level, engine error).
+bool FlashcardSetCardStars(EngineMupdf* engine, Flashcard& card, int stars);
+
 // Stable card key: FNV-1a hash of page + quantized bounds. Matches the key
 // computed during FlashcardLoadFromDocument (used to find the card for an
 // annotation under the cursor).

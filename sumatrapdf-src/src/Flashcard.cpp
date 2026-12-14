@@ -54,6 +54,10 @@ static Str FlashcardAuthorPrefix() {
     return StrL("TumatraPDF-Flashcard");
 }
 
+// Separator between the optional group token and the star level.
+// ASCII pipe '|' — chosen for zero encoding risk (the owner may change it here).
+static const Str FLASHCARD_AUTHOR_SEPARATOR = StrL("|");
+
 // Deterministic group token for a cross-page cloze: hash of the FIRST page's
 // first mask rect. Never 0 (0 is reserved for "single-page card").
 u64 FlashcardGroupToken(int firstPageNo, Vec<RectF>& firstPageRects) {
@@ -562,18 +566,18 @@ Annotation* FlashcardCreateHighlightAnnot(EngineBase* engine, int pageNo, Vec<Re
     fz_context* ctx = epdf->Ctx();
     ScopedRecursiveMutex cs(&epdf->docLock);
     fz_try(ctx) {
-        // Build author string: PREFIX + optional #token + optional |stars
+        // Build author string: PREFIX + optional #token + optional separator + stars
         // Level 2 is default and omitted for backward compatibility
         TempStr author;
         if (groupToken) {
             if (stars != 2) {
-                author = fmt("%s#%08X|%d", FlashcardAuthorPrefix(), (int)(u32)groupToken, stars);
+                author = fmt("%s#%08X%s%d", FlashcardAuthorPrefix(), (int)(u32)groupToken, FLASHCARD_AUTHOR_SEPARATOR, stars);
             } else {
                 author = fmt("%s#%08X", FlashcardAuthorPrefix(), (int)(u32)groupToken);
             }
         } else {
             if (stars != 2) {
-                author = fmt("%s|%d", FlashcardAuthorPrefix(), stars);
+                author = fmt("%s%s%d", FlashcardAuthorPrefix(), FLASHCARD_AUTHOR_SEPARATOR, stars);
             } else {
                 author = FlashcardAuthorPrefix();
             }
@@ -592,6 +596,110 @@ Annotation* FlashcardCreateHighlightAnnot(EngineBase* engine, int pageNo, Vec<Re
     SetQuadPointsAsRect(annot, rects);
     annot->bounds = GetBounds(annot);
     return annot;
+}
+
+// Set the star level (0..3) of a flashcard by rewriting the annotation author
+// on ALL pages of the card (primary + extraPages for cross-page clozes).
+// The author format: PREFIX + optional #<8 hex> group token + optional |<digit>.
+// Level 2 (default) is omitted from the author for backward compatibility.
+// Marks the document as modified (via EngineMupdf::modifiedAnnotations).
+// The annotation content stays empty (per flashcard convention).
+// Returns true on success, false on failure (e.g., invalid level, engine error).
+bool FlashcardSetCardStars(EngineMupdf* engine, Flashcard& card, int stars) {
+    if (!engine || stars < 0 || stars > 3) {
+        return false;
+    }
+
+    // No change needed
+    if (card.stars == stars) {
+        return true;
+    }
+
+    EngineMupdf* epdf = engine;
+    fz_context* ctx = epdf->Ctx();
+    ScopedRecursiveMutex cs(&epdf->docLock);
+
+    // Helper to rewrite author on a single annotation on a given page
+    auto rewriteAuthorOnPage = [&](int pageNo, int annotId, u64 groupToken) -> bool {
+        fz_try(ctx) {
+            pdf_page* pdfpage = nullptr;
+            pdf_annot* annot = nullptr;
+            fz_var(pdfpage);
+            fz_var(annot);
+            pdfpage = pdf_load_page(ctx, epdf->pdfdoc, pageNo - 1); // 1-based to 0-based
+            if (!pdfpage) {
+                logf("[fc] SetCardStars - failed to load page %d\n", pageNo);
+                return false;
+            }
+            for (pdf_annot* a = pdf_first_annot(ctx, pdfpage); a; a = pdf_next_annot(ctx, a)) {
+                int thisAnnotId = pdf_to_num(ctx, pdf_annot_obj(ctx, a));
+                if (thisAnnotId == annotId) {
+                    annot = a;
+                    break;
+                }
+            }
+            if (!annot) {
+                logf("[fc] SetCardStars - annot not found (id=%d on page %d)\n", annotId, pageNo);
+                fz_drop_page(ctx, (fz_page*)pdfpage);
+                return false;
+            }
+            // Build author string: PREFIX + optional #token + optional separator + stars
+            // Level 2 is default and omitted for backward compatibility
+            TempStr author;
+            if (groupToken) {
+                if (stars != 2) {
+                    author = fmt("%s#%08X%s%d", FlashcardAuthorPrefix(), (int)(u32)groupToken, FLASHCARD_AUTHOR_SEPARATOR, stars);
+                } else {
+                    author = fmt("%s#%08X", FlashcardAuthorPrefix(), (int)(u32)groupToken);
+                }
+            } else {
+                if (stars != 2) {
+                    author = fmt("%s%s%d", FlashcardAuthorPrefix(), FLASHCARD_AUTHOR_SEPARATOR, stars);
+                } else {
+                    author = FlashcardAuthorPrefix();
+                }
+            }
+            pdf_set_annot_author(ctx, annot, CStrTemp(author));
+            // Content must stay empty (non-empty content becomes page tooltip/comment)
+            pdf_set_annot_contents(ctx, annot, "");
+            fz_drop_page(ctx, (fz_page*)pdfpage);
+            return true;
+        }
+        fz_catch(ctx) {
+            fz_report_error(ctx);
+            return false;
+        }
+        return false; // unreachable (fz_catch longjmps), silences C4715
+    };
+
+    // Rewrite author on primary page's annotation
+    if (card.annotId >= 0) {
+        u64 groupToken = 0;
+        if (len(card.extraPages) > 0) {
+            groupToken = FlashcardGroupToken(card.pageNo, card.rects);
+        }
+        if (!rewriteAuthorOnPage(card.pageNo, card.annotId, groupToken)) {
+            return false;
+        }
+    }
+
+    // Rewrite author on extra pages' annotations
+    for (FlashcardPageGroup& g : card.extraPages) {
+        if (g.annotId >= 0) {
+            u64 groupToken = FlashcardGroupToken(card.pageNo, card.rects);
+            if (!rewriteAuthorOnPage(g.pageNo, g.annotId, groupToken)) {
+                return false;
+            }
+        }
+    }
+
+    // Update in-memory stars
+    card.stars = stars;
+
+    // Mark document as modified (canonical path for annotation edits)
+    epdf->modifiedAnnotations = true;
+
+    return true;
 }
 
 // True when `card` covers page `pageNo` with bounds within 1pt on x/y/dx/dy

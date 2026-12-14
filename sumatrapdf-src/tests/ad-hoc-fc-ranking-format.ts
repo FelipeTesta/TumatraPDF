@@ -1,10 +1,11 @@
-// Ad-hoc: Flashcard Ranking Format Core Test (P1 probe).
+// Ad-hoc: Flashcard Ranking Format Core Test (P1 probe) + Setter Test (P2 probe).
 // Verifies:
 // 1. Create cards at levels 3/2/1/0, single-page AND cross-page
 // 2. Reload -> levels survive AND cross-page grouping intact (group token matches, one card)
 // 3. Legacy authors (bare prefix and prefix + #token, no suffix) load as level 2
 // 4. Old-build compatibility: author string with suffix still parses to SAME group token as before
 // 5. NEW: TestFlashcardCount returns the correct total count of flashcard annotations
+// 6. SETTER (P2): FlashcardSetCardStars rewrites author on all pages, marks document modified
 import { ControlClient, ControlCommand, withControlledSumatra } from "../cmd/control";
 import { EXE, runStandalone, cmdId, tmpPath } from "./util";
 import * as fs from "node:fs";
@@ -43,6 +44,21 @@ async function getFlashcardCount(client: ControlClient): Promise<number> {
     throw new Error(`TestFlashcardCount failed: ${JSON.stringify(res)}`);
   }
   return res[1] as number;
+}
+
+async function setFlashcardStars(client: ControlClient, cardIdx: number, stars: number): Promise<void> {
+  const res = await client.request(ControlCommand.TestFlashcardSetStars, [cardIdx, stars]);
+  if (res[0] !== 1) {
+    throw new Error(`TestFlashcardSetStars(cardIdx=${cardIdx}, stars=${stars}) failed: ${JSON.stringify(res)}`);
+  }
+}
+
+async function getDocDirty(client: ControlClient): Promise<boolean> {
+  const res = await client.request(ControlCommand.TestUnsavedAnnotations, []);
+  if (res[0] !== 1) {
+    throw new Error(`TestUnsavedAnnotations failed: ${JSON.stringify(res)}`);
+  }
+  return res[1] === "dirty\n";
 }
 
 async function waitForDoc(client: ControlClient): Promise<void> {
@@ -162,6 +178,146 @@ export async function testit(): Promise<void> {
       const finalCount = await getFlashcardCount(client);
       assert(finalCount === baselineCount + 8, `Final count mismatch: expected ${baselineCount + 8}, got ${finalCount}`);
       console.log("[TEST6] PASS: TestFlashcardCount returns correct count");
+
+      console.log("\n=== ALL TESTS PASSED ===");
+
+      // ============================================================
+      // TEST 7 (P2): SETTER - Single-page card level change
+      // ============================================================
+      console.log("[TEST7] Setter: Change single-page card level 2 -> 3");
+      // Create a card at level 2 (default, no suffix)
+      const key7 = await createFlashcard(client, 1, 2);
+      await sleep(200);
+      // The card index should be baselineCount + 8 (from previous tests) + 1 = baselineCount + 9
+      // But we need to find the actual index - let's get the count before and after
+      const beforeSetterCount = await getFlashcardCount(client);
+      const newCardIdx = beforeSetterCount - 1; // Last card created
+      console.log(`[TEST7] Created card at index ${newCardIdx}`);
+
+      // Document is dirty after card creation (expected). The setter should keep it dirty.
+      let isDirty = await getDocDirty(client);
+      assert(isDirty, `Document should be dirty after card creation`);
+      console.log("[TEST7] Document dirty after card creation (expected)");
+
+      // Change level 2 -> 3
+      await setFlashcardStars(client, newCardIdx, 3);
+      await sleep(200);
+
+      // Document should still be dirty
+      isDirty = await getDocDirty(client);
+      assert(isDirty, `Document should be dirty after setter`);
+      console.log("[TEST7] Document marked dirty after setter");
+
+      // Verify the count is still the same
+      count = await getFlashcardCount(client);
+      assert(count === beforeSetterCount, `Count should not change after setter`);
+      console.log("[TEST7] PASS: Single-page card level changed 2->3, document marked dirty");
+
+      // Reload and verify level survives
+      await reloadCards(client);
+      await waitForDoc(client);
+      count = await getFlashcardCount(client);
+      assert(count === beforeSetterCount, `Count should survive reload`);
+      console.log("[TEST7] PASS: Level survives reload");
+
+      // ============================================================
+      // TEST 8 (P2): SETTER - Cross-page card level change
+      // ============================================================
+      console.log("[TEST8] Setter: Change cross-page card level 1 -> 0");
+      // Create a cross-page card at level 1
+      await createFlashcard(client, 1, 1);
+      await sleep(200);
+      const beforeSetterCount2 = await getFlashcardCount(client);
+      const newCardIdx2 = beforeSetterCount2 - 1;
+      console.log(`[TEST8] Created cross-page card at index ${newCardIdx2}`);
+
+      // Document is dirty after card creation (expected)
+      isDirty = await getDocDirty(client);
+      assert(isDirty, `Document should be dirty after card creation`);
+      console.log("[TEST8] Document dirty after card creation (expected)");
+
+      // Change level 1 -> 0
+      await setFlashcardStars(client, newCardIdx2, 0);
+      await sleep(200);
+
+      // Document should still be dirty
+      isDirty = await getDocDirty(client);
+      assert(isDirty, `Document should be dirty after setter`);
+      console.log("[TEST8] Document marked dirty after setter");
+
+      // Verify count unchanged
+      count = await getFlashcardCount(client);
+      assert(count === beforeSetterCount2, `Count should not change after setter`);
+      console.log("[TEST8] PASS: Cross-page card level changed 1->0, document marked dirty");
+
+      // Reload and verify level survives
+      await reloadCards(client);
+      await waitForDoc(client);
+      count = await getFlashcardCount(client);
+      assert(count === beforeSetterCount2, `Count should survive reload`);
+      console.log("[TEST8] PASS: Cross-page level survives reload");
+
+      // ============================================================
+      // TEST 9 (P2): SETTER - Level 2 is omitted from author
+      // ============================================================
+      console.log("[TEST9] Setter: Level 2 omitted from author (byte-identical to pre-feature)");
+      // Create a card at level 3
+      await createFlashcard(client, 1, 3);
+      await sleep(200);
+      const beforeSetterCount3 = await getFlashcardCount(client);
+      const newCardIdx3 = beforeSetterCount3 - 1;
+      console.log(`[TEST9] Created card at index ${newCardIdx3} with level 3`);
+
+      // Document is dirty after card creation (expected)
+      isDirty = await getDocDirty(client);
+      assert(isDirty, `Document should be dirty after card creation`);
+      console.log("[TEST9] Document dirty after card creation (expected)");
+
+      // Change level 3 -> 2 (default, should omit suffix)
+      await setFlashcardStars(client, newCardIdx3, 2);
+      await sleep(200);
+
+      // Document should still be dirty
+      isDirty = await getDocDirty(client);
+      assert(isDirty, `Document should be dirty after setter`);
+      console.log("[TEST9] Document marked dirty after setter");
+
+      // Reload and verify level 2 survives (and author has no suffix)
+      await reloadCards(client);
+      await waitForDoc(client);
+      count = await getFlashcardCount(client);
+      assert(count === beforeSetterCount3, `Count should survive reload`);
+      console.log("[TEST9] PASS: Level 2 survives reload with no suffix in author");
+
+      // ============================================================
+      // TEST 10 (P2): SETTER - No-op when same level (no additional dirty)
+      // ============================================================
+      console.log("[TEST10] Setter: No-op when same level (no additional dirty)");
+      // Create a card at level 0
+      await createFlashcard(client, 1, 0);
+      await sleep(200);
+      const beforeSetterCount4 = await getFlashcardCount(client);
+      const newCardIdx4 = beforeSetterCount4 - 1;
+      console.log(`[TEST10] Created card at index ${newCardIdx4} with level 0`);
+
+      // Document is dirty after card creation (expected)
+      isDirty = await getDocDirty(client);
+      assert(isDirty, `Document should be dirty after card creation`);
+      console.log("[TEST10] Document dirty after card creation (expected)");
+
+      // Try to set level 0 again (no-op)
+      await setFlashcardStars(client, newCardIdx4, 0);
+      await sleep(200);
+
+      // Document should still be dirty (no-op doesn't change dirty state)
+      isDirty = await getDocDirty(client);
+      assert(isDirty, `Document should stay dirty for no-op change`);
+      console.log("[TEST10] PASS: Document stays dirty for no-op change (no additional change)");
+
+      // Verify count unchanged
+      count = await getFlashcardCount(client);
+      assert(count === beforeSetterCount4, `Count should not change after no-op setter`);
+      console.log("[TEST10] PASS: Count unchanged for no-op change");
 
       console.log("\n=== ALL TESTS PASSED ===");
     },

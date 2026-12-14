@@ -215,6 +215,14 @@ export enum ControlCommand {
   // Request: none
   // Response: int32 ok (1=success), int32 count
   TestFlashcardCount = 122,
+  // Set the star level (0..3) of a flashcard in the current document.
+  // Request: int32 cardIdx (index in tab->flashcard.cards), int32 stars (0..3)
+  // Response: int32 ok (1=success, 0=error), string message
+  TestFlashcardSetStars = 123,
+  // Check if the current document has unsaved annotations.
+  // Request: none
+  // Response: int32 ok (1=has unsaved annotations, 0=clean), string "dirty\n" or "clean\n"
+  TestUnsavedAnnotations = 124,
 }
 
 export type ControlArg = number | string | Uint8Array | ControlArg[];
@@ -582,6 +590,10 @@ if (import.meta.main) {
     cmd = ControlCommand.TestFlashcardFlush;
   } else if (cmdName === "test-flashcard-count") {
     cmd = ControlCommand.TestFlashcardCount;
+  } else if (cmdName === "test-flashcard-set-stars") {
+    cmd = ControlCommand.TestFlashcardSetStars;
+  } else if (cmdName === "test-unsaved-annotations") {
+    cmd = ControlCommand.TestUnsavedAnnotations;
   } else if (cmdName === "test-rate-flashcard") {
     cmd = ControlCommand.TestRateFlashcard;
   } else if (cmdName === "test-create-flashcard") {
@@ -648,6 +660,8 @@ if (import.meta.main) {
     args[0] !== undefined
       ? [Number(args[0])]
       : cmdName === "test-create-flashcard" && args[1] !== undefined
+        ? [Number(args[0]), Number(args[1])]
+        : cmdName === "test-flashcard-set-stars" && args[1] !== undefined
         ? [Number(args[0]), Number(args[1])]
         : cmdName === "set-window-size" && args[0] !== undefined && args[1] !== undefined
           ? [Number(args[0]), Number(args[1])]

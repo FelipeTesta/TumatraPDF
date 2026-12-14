@@ -579,6 +579,14 @@ enum class ControlCmd : u16 {
     // Request: none
     // Response: int32 ok (1=success), int32 count
     TestFlashcardCount = 122,
+    // Set the star level (0..3) of a flashcard in the current document.
+    // Request: int32 cardIdx (index in tab->flashcard.cards), int32 stars (0..3)
+    // Response: int32 ok (1=success, 0=error), string message
+    TestFlashcardSetStars = 123,
+    // Check if the current document has unsaved annotations.
+    // Request: none
+    // Response: int32 ok (1=has unsaved annotations, 0=clean), string "dirty\n" or "clean\n"
+    TestUnsavedAnnotations = 124,
 };
 
 enum class ControlArgType : u16 {
@@ -3465,6 +3473,67 @@ static void ExecuteControlRequest(ControlRequest* req) {
             AppendArgInt(req->results, 1); // ok
             AppendArgInt(req->results, count);
             AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestFlashcardSetStars: {
+            // Set the star level (0..3) of a flashcard in the current document.
+            // Request: int32 cardIdx (index in tab->flashcard.cards), int32 stars (0..3)
+            // Response: int32 ok (1=success, 0=error), string message
+            i32 cardIdx = 0;
+            i32 stars = 0;
+            if (!IntArg(req, 0, cardIdx) || !IntArg(req, 1, stars)) {
+                AppendError(req, "TestFlashcardSetStars expects int cardIdx, int stars");
+                break;
+            }
+            if (len(gWindows) == 0) {
+                AppendError(req, "TestFlashcardSetStars no-window");
+                break;
+            }
+            MainWindow* win = gWindows[0];
+            if (!win || !win->ctrl) {
+                AppendError(req, "TestFlashcardSetStars no-doc");
+                break;
+            }
+            WindowTab* tab = win->CurrentTab();
+            if (!tab || !tab->filePath) {
+                AppendError(req, "TestFlashcardSetStars no-tab-or-file");
+                break;
+            }
+            if (cardIdx < 0 || cardIdx >= len(tab->flashcard.cards)) {
+                AppendError(req, "TestFlashcardSetStars cardIdx out of range");
+                break;
+            }
+            EngineBase* engine = tab->GetEngine();
+            EngineMupdf* mupdfEngine = AsEngineMupdf(engine);
+            if (!mupdfEngine || !mupdfEngine->pdfdoc) {
+                AppendError(req, "TestFlashcardSetStars not-pdf");
+                break;
+            }
+            Flashcard& card = tab->flashcard.cards[cardIdx];
+            bool ok = FlashcardSetCardStars(mupdfEngine, card, stars);
+            if (ok) {
+                AppendArgInt(req->results, 1);
+                AppendArgString(req->results, StrL("ok"));
+            } else {
+                AppendArgInt(req->results, 0);
+                AppendArgString(req->results, StrL("failed to set stars"));
+            }
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestUnsavedAnnotations: {
+            int dirty = 0;
+            if (len(gWindows) > 0) {
+                MainWindow* win = gWindows[0];
+                if (auto* tab = win->CurrentTab()) {
+                    if (auto* engine = tab->GetEngine()) {
+                        dirty = EngineHasUnsavedAnnotations(engine) ? 1 : 0;
+                    }
+                }
+            }
+            AppendTestResult(req, dirty, dirty ? StrL("dirty\n") : StrL("clean\n"));
             break;
         }
 
