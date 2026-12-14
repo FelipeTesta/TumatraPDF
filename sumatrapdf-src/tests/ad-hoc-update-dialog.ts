@@ -135,13 +135,13 @@ export async function testit(): Promise<void> {
 
   let client: ControlClient | undefined;
   try {
-    client = await ControlClient.connect(pipeName, 10000);
-  } catch (e) {
-    proc.kill();
-    await proc.exited;
-    releaseTestRunLock();
-    throw e;
-  }
+    try {
+      client = await ControlClient.connect(pipeName, 10000);
+    } catch (e) {
+      proc.kill();
+      await proc.exited;
+      throw e;
+    }
     console.log("[probe] connected to control pipe");
 
     // Fire the command WITHOUT awaiting - the dialog is modal and runs its own pump
@@ -381,16 +381,16 @@ async function runBothVariants() {
 
     let client: ControlClient | undefined;
     try {
-      client = await Promise.race([
-        ControlClient.connect(pipeName, 10000),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("connect timeout after 10s")), 10000)),
-      ]);
-    } catch (e) {
-      proc.kill();
-      await proc.exited;
-      releaseTestRunLock();
-      throw e;
-    }
+      try {
+        client = await Promise.race([
+          ControlClient.connect(pipeName, 10000),
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error("connect timeout after 10s")), 10000)),
+        ]);
+      } catch (e) {
+        proc.kill();
+        await proc.exited;
+        throw e;
+      }
       console.log("[probe] connected to control pipe");
 
       const requestPromise = client.request(ControlCommand.TestShowUpdateDialog, [variant.installerExists]);
