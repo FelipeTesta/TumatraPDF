@@ -47,6 +47,7 @@ static COLORREF gFcListBgColor = 0;
 struct FcListCols {
     int xLabel = 0; // left edge of the label column
     int labelMaxW = 0;
+    int xStarR = 0;  // right edge of the Stars column (n/3)
     int xPagR = 0;   // right edge of the Pág number
     int xDueR = 0;   // right edge of the Due countdown
     int xStatus = 0; // left edge of the Status word
@@ -58,11 +59,13 @@ static FcListCols FcListColumnAnchors(HWND hwnd, int w) {
     int wStatus = DpiScale(hwnd, 78);
     int wDue = DpiScale(hwnd, 64);
     int wPag = DpiScale(hwnd, 52);
+    int wStar = DpiScale(hwnd, 56); // ~44dpi for "0/3".."3/3" numeric column
     c.xStatus = w - gap - wStatus;
     c.xDueR = c.xStatus - gap;
     c.xPagR = c.xDueR - wDue - gap;
+    c.xStarR = c.xPagR - wPag - gap;
     c.xLabel = gap;
-    c.labelMaxW = c.xPagR - wPag - gap * 2 - c.xLabel;
+    c.labelMaxW = c.xStarR - wStar - gap - c.xLabel;
     if (c.labelMaxW < 40) {
         c.labelMaxW = 40;
     }
@@ -286,6 +289,11 @@ static void FcListDrawItem(MainWindow* win, const DRAWITEMSTRUCT* dis) {
         DrawTextW(dis->hDC, buf, (int)n, &rc, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
     }
 
+    TempStr starTxt = fmt("%d/3", row.stars);
+    RECT rcStar{dis->rcItem.left + cols.xStarR - 50, dis->rcItem.top, dis->rcItem.left + cols.xStarR, dis->rcItem.bottom};
+    WStr starW = ToWStrTemp(starTxt);
+    DrawTextW(dis->hDC, starW.s, len(starW), &rcStar, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
+
     TempStr pagTxt = (row.pageNoEnd > row.pageNo) ? fmt("%d-%d", row.pageNo, row.pageNoEnd) : fmt("%d", row.pageNo);
     RECT rcPag{dis->rcItem.left + cols.xPagR - 60, dis->rcItem.top, dis->rcItem.left + cols.xPagR, dis->rcItem.bottom};
     WStr pagW = ToWStrTemp(pagTxt);
@@ -342,6 +350,7 @@ static LRESULT CALLBACK WndProcListaHeader(HWND hwnd, UINT msg, WPARAM wp, LPARA
                 DrawTextW(hdc, s, -1, &rcCol, fmt);
             };
             drawCol(L"Flashcard", cols.xLabel, false);
+            drawCol(L"⭐", cols.xStarR, true);   // Stars column header (star glyph)
             drawCol(L"Page", cols.xPagR, true);
             drawCol(L"Due", cols.xDueR, true);
             drawCol(L"Status", cols.xStatus, false);
@@ -684,6 +693,7 @@ void FlashcardSidebarPopulate(MainWindow* win) {
         row.cardIdx = i;
         row.pageNo = card.pageNo;
         row.pageNoEnd = len(card.extraPages) > 0 ? card.extraPages[len(card.extraPages) - 1].pageNo : card.pageNo;
+        row.stars = card.stars; // star level for the Stars column
         // Binary search in sorted states
         int foundIdx = FlashcardStateFindIdx(tab->flashcard.studyDoc.states, card.key, nullptr);
         if (foundIdx >= 0) {
