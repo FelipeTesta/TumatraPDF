@@ -39,6 +39,7 @@ Controles de brillo y contraste para leer sesiones largas en pantalla.
 - `[] Timer` `Autoscroll` `+` `-` Desplazamiento automático continuo, con velocidad ajustable y temporizador.
 	- `F9`: iniciar/detener
 	- `F7 (bajar velocidad) / F8 (subir velocidad)`: ajustes rápidos
+- `Autoroller` El mismo botón `Autoscroll`, el modo se elige con un CLIC DERECHO (la etiqueta cambia `Autoscroll` <-> `Autoroller`): `F9` inicia/detiene, `F7`/`F8` cambian la velocidad, `Ctrl` pausa. Una línea horizontal desciende mientras la CONTINUACIÓN de la posición actual se revela por encima de ella: la página no se mueve. El hueco entre la línea y el contenido revelado se configura en el diálogo `Trim Config`. Funciona junto con `Trim:on` / `Two Columns:on`.
 - `ETA`: tiempo estimado para terminar el libro según la velocidad actual
 - Mantener `Ctrl`: pausa rápida → se reanuda al soltar
 - `[x]` 5m `Timer`: ingresa el tiempo que quieres que dure tu sesión de lectura

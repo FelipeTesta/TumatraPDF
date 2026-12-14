@@ -130,6 +130,8 @@ ___________
 |5.pagina2|
 
 ___
+representação visual de continuidade de páginas e recorte da viewport;
+imagine que estamos vendo as páginas em continuidade por uma vista lateral, rotacionando a 90º. como se fossem páginas em sequencia em cima de uma mesa onde estamos vendo de forma lateral.
 
 Viewport:
 |user view|
@@ -160,6 +162,8 @@ Autoroller:on:
 `AR` → autoroller: desenrolando user view2 (render progressivo) top→bottom na tela
 
 Pages: sensivel a outras ferramentas: `Trim`, `Two Columns`, `Selection`, Flashcard making.
+
+**Status (2026-12-14)**: IMPLEMENTED - landed on `main`. The continuation is a VIRTUAL SUB-WINDOW: the normal render is repeated with the viewport shifted one viewport ahead, clipped to the band above the descending line (no bitmap overlay). The line sits EXACTLY on the render's cut edge (one origin) and is drawn in peru (#CD853F) in both themes; the offset `A` lives above the revealed content (the last sentence is never cut). The cycle advances ONE viewport height per cycle (a page boundary is crossed by itself in the continuous layout). Proven by `tests/ad-hoc-autoroller.ts`: the pixel proof with the grid fixture (the cells' colors decode to the exact position - the zoom case reads the cells one viewport below, the two-columns case the warm column on the left, the 8-page case an advance of exactly one viewport) + the pre-jump/post-jump pixel-for-pixel equivalence.
 
 ### Study preload
 

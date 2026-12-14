@@ -363,7 +363,9 @@ int DisplayModel::GetRotation() const {
 }
 
 Rect DisplayModel::GetViewPort() const {
-    return viewPort;
+    Rect r = viewPort;
+    r.y += paintViewPortOffsetY; // the Autoroller preview paints with the viewport one ahead
+    return r;
 }
 
 bool DisplayModel::IsHScrollbarVisible() const {
@@ -1104,6 +1106,23 @@ bool DisplayModel::PageVisibleNearby(int pageNo) const {
             return true;
         }
     }
+    // the Autoroller preview (active) paints the next viewport: its pages must render too.
+    // pageOnScreen is viewport-relative; make it canvas-absolute with the CURRENT viewport and
+    // test against the next viewport's band [vp.y+dy, vp.y+2*dy).
+    if (autorollerPreviewActive) {
+        Rect vp = GetViewPort();
+        Rect nextVp = vp;
+        nextVp.y += vp.dy;
+        nextVp.dy = vp.dy;
+        PageInfo* pi = GetPageInfo(pageNo);
+        if (pi && !pi->pageOnScreen.IsEmpty()) {
+            Rect r = pi->pageOnScreen;
+            r.Offset(vp.x, vp.y);
+            if (!r.Intersect(nextVp).IsEmpty()) {
+                return true;
+            }
+        }
+    }
     return false;
 }
 
@@ -1756,6 +1775,7 @@ void DisplayModel::RecalcVisibleParts() const {
     // per page + a second full pass) EVERY scroll tick, which dominated drag
     // and autoscroll cost with two-columns v2 (2× virtual pages)
     Rect vp = viewPort;
+    vp.y += paintViewPortOffsetY; // the Autoroller preview: shift the page rects WITH the viewport (one origin)
     int nPages = PageCount();
     for (int pageNo = 1; pageNo <= nPages; ++pageNo) {
         PageInfo* pageInfo = GetPageInfo(pageNo);

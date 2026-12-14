@@ -58,4 +58,17 @@ void RecalcAutorollerEta(MainWindow* win);
 // Report the Autoroller geometry (canvas-client space): lineY, posY (viewPort.y = the continuous
 // reading position), vpDy, and the continuation's draw rect (contTop/contBottom; equal when empty).
 void AutorollerGetGeometry(MainWindow* win, int& lineY, int& posY, int& vpDy, int& contTop, int& contBottom);
+
+// One page's contribution to the continuation band: the page's rect anchored into the preview
+// space (feeds GetTileOnScreen / the render request) and the draw rect (clipped above the line).
+struct AutorollerContPart {
+    int pageNo;
+    Rect anchored;   // the page's rect anchored into the preview space (blit space, canvas-client)
+    Rect draw;       // clipped to the area above the line
+    Rect pageCanvas; // the page's REAL canvas rect (for mapping the render's user-space rect)
+};
+
+// The continuation geometry: clipRect (area above the line) + one part per segment page.
+// Non-static so the test hook can dump the parts (Step 1 diagnostics).
+bool AutorollerContinuationGeom(MainWindow* win, Rect& clipRect, Vec<AutorollerContPart>& parts);
 // --- end Autoroller feature ---

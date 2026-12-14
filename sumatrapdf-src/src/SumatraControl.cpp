@@ -42,6 +42,7 @@ extern "C" {
 #include "AutoScroll.h"
 #include "Canvas.h"
 #include "ReadingStats.h"
+#include "DisplayMode.h"
 #include "LinkFollow.h"
 #include "SelectTextKeyboard.h"
 #include "HomePage.h"
@@ -3429,6 +3430,27 @@ static void ExecuteControlRequest(ControlRequest* req) {
                 nLead++;
             }
             AppendArgString(req->results, ToUtf8Temp(WStr(lblBuf + nLead)));
+            // Step-1 diagnostics: display mode + the segment parts the geometry produced
+            // (0 parts = the geometry is the problem, not the render)
+            auto dmH = win->AsFixed();
+            AppendArgInt(req->results, dmH && IsContinuous(dmH->GetDisplayMode()) ? 1 : 0);
+            AppendArgInt(req->results, dmH ? dmH->CurrentPageNo() : 0);
+            AppendArgInt(req->results, dmH ? dmH->VirtualPageCount() : 0);
+            Rect clipD;
+            Vec<AutorollerContPart> partsD;
+            int nParts = AutorollerContinuationGeom(win, clipD, partsD) ? len(partsD) : 0;
+            AppendArgInt(req->results, nParts);
+            for (int i = 0; i < nParts && i < 6; i++) {
+                AppendArgInt(req->results, partsD[i].pageNo);
+                AppendArgInt(req->results, partsD[i].anchored.x);
+                AppendArgInt(req->results, partsD[i].anchored.y);
+                AppendArgInt(req->results, partsD[i].anchored.dx);
+                AppendArgInt(req->results, partsD[i].anchored.dy);
+                AppendArgInt(req->results, partsD[i].draw.x);
+                AppendArgInt(req->results, partsD[i].draw.y);
+                AppendArgInt(req->results, partsD[i].draw.dx);
+                AppendArgInt(req->results, partsD[i].draw.dy);
+            }
             AppendArgEnd(req->results);
             break;
         }

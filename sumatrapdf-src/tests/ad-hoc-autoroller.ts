@@ -7,12 +7,14 @@
 // NOT registered in tests/manifest.ts — runs only via `bun tests/ad-hoc-autoroller.ts`.
 import { join } from "node:path";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { inflateSync } from "node:zlib";
 import { ControlCommand } from "../cmd/control.ts";
 import { launchApp, type LaunchedApp } from "./harness/app.ts";
 import { expect, expectEventually } from "./harness/expect.ts";
 import { ROOT, TMP_DIR, cmdId, runStandalone, tmpPath } from "./util.ts";
+import { cellFromColor } from "./gen-autoroller-grid.ts";
 import { CANVAS_CLASS, FRAME_CLASS } from "./win-automation.ts";
-import { captureWindowToPng, enumChildWindows, enumWindows, getClassName } from "./winapi.ts";
+import { captureWindowToPng, enumChildWindows, enumWindows, getClassName, getWindowText } from "./winapi.ts";
 
 // local sleep (NOT exported from tests/util.ts — it lives in tests/winapi.ts)
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -21,14 +23,15 @@ const OFFSET_UNUSED = 0; // (PDF is generated at runtime in testit — see makeT
 
 // 2-page colour fixture generated at RUNTIME into tests/tmp (page 1 = full-page RED,
 // page 2 = full-page BLUE) — no tracked binary fixture.
-function makeTwoPageColorPdf(path: string): void {
-  const red = "1 0 0 rg 0 0 612 792 re f\n";
-  const blue = "0 0 1 rg 0 0 612 792 re f\n";
+function makeColorPdf(path: string, pageW: number, pageH: number): string {
+  // page 1 = full-page RED, page 2 = full-page BLUE
+  const red = `1 0 0 rg 0 0 ${pageW} ${pageH} re f\n`;
+  const blue = `0 0 1 rg 0 0 ${pageW} ${pageH} re f\n`;
   const objs: string[] = [];
   objs[1] = "<< /Type /Catalog /Pages 2 0 R >>";
   objs[2] = "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>";
-  objs[3] = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R /Resources << >> >>";
-  objs[4] = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R /Resources << >> >>";
+  objs[3] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageW} ${pageH}] /Contents 5 0 R /Resources << >> >>`;
+  objs[4] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageW} ${pageH}] /Contents 6 0 R /Resources << >> >>`;
   objs[5] = `<< /Length ${red.length} >>\nstream\n${red}endstream`;
   objs[6] = `<< /Length ${blue.length} >>\nstream\n${blue}endstream`;
   let pdf = "%PDF-1.4\n";
@@ -42,18 +45,36 @@ function makeTwoPageColorPdf(path: string): void {
   for (let i = 1; i <= 6; i++) pdf += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
   pdf += `trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
   writeFileSync(path, pdf, "latin1");
+  return path;
 }
 
 // find the canvas child window (SUMATRA_PDF_CANVAS) under the frame — findWindowW("TumatraPDF", null) returns 0
-function findCanvasHwnd(): number {
+function findCanvasHwnd(pdfName: string): number {
+  // find THE launched app's frame by its title (contains the fixture's file name);
+  // fallback: any PDF frame (the paint-check leg may run while another fixture is open)
   let frame = 0;
   enumWindows((h) => {
     if (getClassName(h) === FRAME_CLASS) {
-      frame = h;
-      return false;
+      const t = getWindowText(h);
+      if (t && t.includes(pdfName)) {
+        frame = h;
+        return false;
+      }
     }
     return true;
   });
+  if (!frame) {
+    enumWindows((h) => {
+      if (getClassName(h) === FRAME_CLASS) {
+        const t = getWindowText(h);
+        if (t && t.includes(".pdf")) {
+          frame = h;
+          return false;
+        }
+      }
+      return true;
+    });
+  }
   let canvas = 0;
   if (frame) {
     enumChildWindows(frame, (h) => {
@@ -65,6 +86,171 @@ function findCanvasHwnd(): number {
     });
   }
   return canvas;
+}
+
+// --- minimal PNG decoder (8-bit RGB/RGBA, zlib IDAT) for the pixel checks ---
+interface PngImg {
+  w: number;
+  h: number;
+  bpp: number;
+  data: Buffer;
+}
+
+function decodePng(buf: Buffer): PngImg {
+  let pos = 8;
+  let w = 0;
+  let h = 0;
+  let colorType = 0;
+  const idat: Buffer[] = [];
+  while (pos + 8 <= buf.length) {
+    const len = buf.readUInt32BE(pos);
+    const type = buf.toString("latin1", pos + 4, pos + 8);
+    const data = buf.subarray(pos + 8, pos + 8 + len);
+    if (type === "IHDR") {
+      w = data.readUInt32BE(0);
+      h = data.readUInt32BE(4);
+      colorType = data[9];
+    } else if (type === "IDAT") {
+      idat.push(data);
+    }
+    pos += 12 + len;
+    if (type === "IEND") break;
+  }
+  const raw = inflateSync(Buffer.concat(idat));
+  const bpp = colorType === 6 ? 4 : 3;
+  const stride = w * bpp;
+  const out = Buffer.alloc(h * stride);
+  let prev = Buffer.alloc(stride);
+  let rp = 0;
+  for (let y = 0; y < h; y++) {
+    const filter = raw[rp++];
+    const line = raw.subarray(rp, rp + stride);
+    rp += stride;
+    const cur = out.subarray(y * stride, (y + 1) * stride);
+    for (let x = 0; x < stride; x++) {
+      const a = x >= bpp ? cur[x - bpp] : 0;
+      const b = prev[x];
+      const c = x >= bpp ? prev[x - bpp] : 0;
+      let v = line[x];
+      if (filter === 1) v = (v + a) & 0xff;
+      else if (filter === 2) v = (v + b) & 0xff;
+      else if (filter === 3) v = (v + ((a + b) >> 1)) & 0xff;
+      else if (filter === 4) {
+        const p = a + b - c;
+        const pa = Math.abs(p - a);
+        const pb = Math.abs(p - b);
+        const pc = Math.abs(p - c);
+        v = (v + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 0xff;
+      }
+      cur[x] = v;
+    }
+    prev = Buffer.from(cur);
+  }
+  return { w, h, bpp, data: out };
+}
+
+function rowColorFraction(img: PngImg, y: number, kind: "blue" | "red"): number {
+  let hits = 0;
+  let total = 0;
+  for (let x = 0; x < img.w; x += 8) {
+    const i = y * img.w * img.bpp + x * img.bpp;
+    const r = img.data[i];
+    const g = img.data[i + 1];
+    const b = img.data[i + 2];
+    total++;
+    if (kind === "blue" ? b > 150 && r < 100 && g < 100 : r > 150 && b < 100 && g < 100) hits++;
+  }
+  return total ? hits / total : 0;
+}
+
+function countColorRows(img: PngImg, kind: "blue" | "red", fromRow = 0, toRow = img.h): number {
+  let n = 0;
+  for (let y = fromRow; y < toRow; y++) if (rowColorFraction(img, y, kind) > 0.5) n++;
+  return n;
+}
+
+// Pixel check on a 2-page red/blue fixture: the band above the descending line must be the
+// NEXT VIEWPORT POSITION's content (blue grows as the line descends) and the current page (red)
+// must stay visible below the line. Fails on the old single-page continuation ("no blue band").
+async function pixelCheckOnFixture(pdf: string, tag: string, minLineFrac: number, continuous: boolean): Promise<void> {
+  const app = await launchApp({ args: [pdf], isolate: true });
+  try {
+    await app.cmd(ControlCommand.SetWindowSize, [1200, 900]);
+    await sleep(500);
+    // force the display mode under test and REPORT it (a continuous-only impl must not pass silently)
+    await app.cmd(ControlCommand.TestRunCommand, [
+      cmdId(continuous ? "CmdZoomFitWidthAndContinuous" : "CmdZoomFitPageAndSinglePage"),
+    ]);
+    await sleep(700);
+    const started = parseState(await app.cmd(ControlCommand.TestAutorollerState, [1]));
+    expect(!!started && started.active === 1, "autoroller did not start on " + tag);
+    const vpDy = started.vpDy;
+    // speed up so the line crosses the requested fraction inside the wait bound
+    const speedUp = cmdId("CmdAutoScrollSpeedUp");
+    for (let i = 0; i < 8; i++) await app.cmd(ControlCommand.TestRunCommand, [speedUp]);
+    const canvasHwnd = findCanvasHwnd(pdf.split("\\").pop()!.split("/").pop()!);
+    expect(canvasHwnd !== 0, "canvas not found on " + tag);
+    const shot1 = tmpPath(`autoroller-px-${tag}-1.png`);
+    const shot2 = tmpPath(`autoroller-px-${tag}-2.png`);
+    captureWindowToPng(canvasHwnd, shot1);
+    const g = await expectEventually(
+      async () => {
+        const st = await readState(app);
+        if (st.active === 0) {
+          await app.cmd(ControlCommand.TestAutorollerState, [1]);
+          return null;
+        }
+        return st.lineY > vpDy * minLineFrac && st.lineY < vpDy * 0.98 ? st : null;
+      },
+      { timeoutMs: 60000, intervalMs: 100, label: "line past " + minLineFrac + " (" + tag + ")" },
+    );
+    // Step-1 diagnostics AT THE CAPTURE MOMENT (lineY past the fraction): display mode + parts
+    console.log(
+      `[autoroller-diag] ${tag}: continuous=${g.isCont} page=${g.curPage}/${g.vPage} lineY=${g.lineY} parts=${g.nParts} ` +
+        g.parts
+          .map(
+            (p) =>
+              `#${p.pageNo} anchored=${p.anchored.x},${p.anchored.y} ${p.anchored.dx}x${p.anchored.dy} draw=${p.draw.x},${p.draw.y} ${p.draw.dx}x${p.draw.dy}`,
+          )
+          .join(" | "),
+    );
+    // the tiles land one or more ticks AFTER the request — poll with a bounded timeout
+    // until the blue band appears (first frames are empty by design)
+    const p1 = readFileSync(shot1);
+    let p2 = p1;
+    let img2 = decodePng(p1);
+    let blue2 = 0;
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline) {
+      await sleep(300);
+      captureWindowToPng(canvasHwnd, shot2);
+      p2 = readFileSync(shot2);
+      img2 = decodePng(p2);
+      blue2 = countColorRows(img2, "blue");
+      if (blue2 > 0) break;
+    }
+    expect(!p1.equals(p2), "canvas did not repaint on " + tag);
+    const img1 = decodePng(p1);
+    const blue1 = countColorRows(img1, "blue");
+    const lineRow = Math.min(img2.h - 1, Math.max(0, g.lineY));
+    const redBelow = countColorRows(img2, "red", Math.min(lineRow + 20, img2.h), img2.h);
+    expect(blue2 > 0, `no blue band above the line on ${tag} (old continuation selection shows only the current page)`);
+    expect(blue2 > blue1, `blue band did not grow as the line descended on ${tag} (blue1=${blue1} blue2=${blue2})`);
+    expect(redBelow > 0, "no red (current page) below the line on " + tag);
+    console.log(
+      `[autoroller-px] ${tag}: blue rows ${blue1} -> ${blue2}, red rows below line ${redBelow}, lineY=${g.lineY}`,
+    );
+    // the line must sit EXACTLY on the render's cut edge (one origin, no tolerance):
+    // clip bottom == posY + lineY == the line's own y; the offset A lives ABOVE the revealed
+    // content (clip top == posY + OFFSET). The line's color (peru, both themes) is a fixed
+    // constant, so no pixel-contrast test is needed.
+    expect(
+      g.contBottom === g.posY + g.lineY && g.contTop === g.posY + OFFSET,
+      `line not on the cut edge: contBottom=${g.contBottom} contTop=${g.contTop} posY=${g.posY} lineY=${g.lineY} (expected bottom=${g.posY + g.lineY} top=${g.posY + OFFSET})`,
+    );
+  } finally {
+    await app.close();
+  }
 }
 const OFFSET = 10; // gGlobalPrefs->autorollerContinuationOffset default (device px)
 
@@ -92,6 +278,11 @@ interface AutorollerState {
   chkRect: Rect4;
   edRect: Rect4;
   label: string;
+  isCont: number;
+  curPage: number;
+  vPage: number;
+  nParts: number;
+  parts: { pageNo: number; anchored: Rect4; draw: Rect4 }[];
 }
 
 function rect4(res: unknown[], i: number): Rect4 {
@@ -130,6 +321,19 @@ function parseState(res: unknown): AutorollerState | null {
     chkRect: rect4(res, 19),
     edRect: rect4(res, 23),
     label: String(res[27] ?? ""),
+    isCont: Number(res[28] ?? -1),
+    curPage: Number(res[29] ?? -1),
+    vPage: Number(res[30] ?? -1),
+    nParts: Number(res[31] ?? 0),
+    parts: (() => {
+      const n = Math.min(Number(res[31] ?? 0), 6);
+      const arr = [];
+      for (let i = 0; i < n; i++) {
+        const o = 32 + i * 9;
+        arr.push({ pageNo: Number(res[o]), anchored: rect4(res, o + 1), draw: rect4(res, o + 5) });
+      }
+      return arr;
+    })(),
   };
 }
 
@@ -147,14 +351,125 @@ function collectReadSecs(node: unknown, out: number[]): void {
   }
 }
 
+// Grid proof with the committed grid fixtures: sample flat cell centers (never edges), map each
+// sampled RGB to its cell via cellFromColor, and assert the band above the line shows cells with
+// HIGHER row numbers (one viewport height lower on the page) than the current view below the line.
+// With Two Columns on, the left half must decode to WARM (low column) cells, the right to COLD.
+// With checkCycle (8-page fixture), assert the cycle advance == exactly one viewport height.
+async function gridCheckOnFixture(pdf: string, tag: string, twoColumns: boolean, checkCycle: boolean): Promise<void> {
+  const app = await launchApp({ args: [pdf], isolate: true });
+  try {
+    await app.cmd(ControlCommand.SetWindowSize, [1200, 900]);
+    await sleep(500);
+    await app.cmd(ControlCommand.TestRunCommand, [cmdId("CmdZoomFitWidthAndContinuous")]);
+    if (twoColumns) {
+      await app.cmd(ControlCommand.TestRunCommand, [cmdId("CmdViewportCropV2Toggle")]);
+    }
+    await sleep(700);
+    await app.cmd(ControlCommand.TestAutorollerState, [1]);
+    const up = cmdId("CmdAutoScrollSpeedUp");
+    for (let i = 0; i < 8; i++) await app.cmd(ControlCommand.TestRunCommand, [up]);
+    const g = await expectEventually(
+      async () => {
+        const st = await readState(app);
+        return st.active === 1 && st.lineY > st.vpDy * 0.4 && st.lineY < st.vpDy * 0.9 ? st : null;
+      },
+      { timeoutMs: 60000, intervalMs: 100, label: "grid line past 40% (" + tag + ")" },
+    );
+    const canvasHwnd = findCanvasHwnd(pdf.split("\\").pop()!.split("/").pop()!);
+    expect(canvasHwnd !== 0, "canvas not found on " + tag);
+    const shot = tmpPath(`autoroller-grid-${tag}.png`);
+    captureWindowToPng(canvasHwnd, shot);
+    const img = decodePng(readFileSync(shot));
+    const st2 = await readState(app); // read AFTER the capture: the line keeps moving
+    const lineRow = Math.min(img.h - 1, Math.max(0, st2.lineY));
+    const above: { col: number; row: number; x: number }[] = [];
+    const below: { col: number; row: number; x: number }[] = [];
+    for (let y = 8; y < img.h - 8; y += 20) {
+      for (let x = 8; x < img.w - 8; x += 20) {
+        const i = (y * img.w + x) * 4;
+        const c = cellFromColor(img.data[i], img.data[i + 1], img.data[i + 2]);
+        if (!c) continue;
+        (y < lineRow ? above : below).push({ ...c, x });
+      }
+    }
+    expect(
+      above.length > 10 && below.length > 10,
+      `not enough grid cells on ${tag}: above=${above.length} below=${below.length}`,
+    );
+    const med = (a: number[]): number => {
+      const s = a.slice().sort((p, q) => p - q);
+      return s[Math.floor(s.length / 2)];
+    };
+    const rowAbove = med(above.map((c) => c.row));
+    const rowBelow = med(below.map((c) => c.row));
+    // cell row 0 = the page's BOTTOM (PDF space), so "one viewport lower on the page" = SMALLER
+    // row numbers: the band above the line must decode to lower rows than the current view below
+    expect(
+      rowBelow - rowAbove >= 2,
+      `band does not show the next viewport position on ${tag}: median cell row above line=${rowAbove} below=${rowBelow} (lineY=${st2.lineY} vpDy=${st2.vpDy})`,
+    );
+    if (twoColumns) {
+      const all = above.concat(below);
+      const left = med(all.filter((c) => c.x < img.w / 2).map((c) => c.col));
+      const right = med(all.filter((c) => c.x >= img.w / 2).map((c) => c.col));
+      expect(left < right, `two columns not warm-left/cold-right on ${tag}: left col=${left} right col=${right}`);
+      console.log(`[autoroller-grid] ${tag}: 2col left col=${left} right col=${right}`);
+    }
+    if (checkCycle) {
+      const posBefore = st2.posY;
+      for (let i = 0; i < 8; i++) await app.cmd(ControlCommand.TestRunCommand, [up]); // max speed: cross a cycle inside the bound
+      const cyc = await expectEventually(
+        async () => {
+          const st = await readState(app);
+          if (st.active === 0) {
+            await app.cmd(ControlCommand.TestAutorollerState, [1]); // end-of-document stop is legitimate: restart to observe the advance
+          }
+          return st.cycleCount >= 1 ? st : null;
+        },
+        { timeoutMs: 150000, intervalMs: 250, label: "grid cycle (" + tag + ")" },
+      );
+      const delta = cyc.posY - posBefore;
+      expect(
+        Math.abs(delta - st2.vpDy) <= 10,
+        `cycle advance != one viewport height on ${tag}: posY ${posBefore} -> ${cyc.posY} (vpDy=${st2.vpDy})`,
+      );
+      console.log(`[autoroller-grid] ${tag}: cycle posY ${posBefore} -> ${cyc.posY} (vpDy=${st2.vpDy})`);
+    }
+    console.log(
+      `[autoroller-grid] ${tag}: median cell row above line=${rowAbove} below=${rowBelow} lineY=${st2.lineY} vpDy=${st2.vpDy}`,
+    );
+  } finally {
+    await app.close();
+  }
+}
+
 export async function testit(): Promise<void> {
   if ((ControlCommand as unknown as Record<string, unknown>).TestAutorollerState === undefined) {
     throw new Error(
       "FAIL-BEFORE: the Autoroller control hook TestAutorollerState is missing (base code has no Autoroller)",
     );
   }
-  // zlib.3.pdf (2 pages) loads reliably; the paint check byte-compares two cycle
-  // captures, which works on any doc — the red/blue fixture is for visual validation
+  // pixel checks on two runtime-generated red/blue fixtures (tall page + fitting page)
+  mkdirSync(TMP_DIR, { recursive: true });
+  // portrait (page taller than the viewport) in BOTH display modes + landscape (page fits) in the default mode
+  const portraitPdf = makeColorPdf(join(TMP_DIR, "autoroller-portrait.pdf"), 595, 650);
+  await pixelCheckOnFixture(portraitPdf, "portrait-single", 0.6, false);
+  await pixelCheckOnFixture(portraitPdf, "portrait-cont", 0.6, true);
+  await pixelCheckOnFixture(
+    makeColorPdf(join(TMP_DIR, "autoroller-landscape.pdf"), 842, 420),
+    "landscape-single",
+    0.25,
+    false,
+  );
+
+  // grid fixtures (committed): the cell color encodes the exact position, so the probe can prove
+  // the band shows the content ONE VIEWPORT HEIGHT below the current view
+  await gridCheckOnFixture(join(ROOT, "tests", "autoroller-grid.pdf"), "grid-zoom", false, false);
+  await gridCheckOnFixture(join(ROOT, "tests", "autoroller-grid.pdf"), "grid-2col", true, false);
+  await gridCheckOnFixture(join(ROOT, "tests", "autoroller-grid-8p.pdf"), "grid-8p-cycle", false, true);
+
+  // zlib.3.pdf (2 pages) loads reliably for the state/geometry assertions
   const PDF = join(ROOT, "ext", "a-zlib", "zlib.3.pdf");
   const app = await launchApp({ args: [PDF], isolate: true });
   try {
@@ -215,7 +530,7 @@ export async function testit(): Promise<void> {
 
     // 2b. PAINT CHECK: the canvas must actually repaint while the line descends —
     // two captures at different cycle moments must NOT be byte-identical (content compare)
-    const canvasHwnd = findCanvasHwnd();
+    const canvasHwnd = findCanvasHwnd(portraitPdf.split("\\").pop()!.split("/").pop()!);
     expect(canvasHwnd !== 0, "canvas window (SUMATRA_PDF_CANVAS) not found");
     const shot1 = tmpPath("autoroller-paint-1.png");
     const shot2 = tmpPath("autoroller-paint-2.png");
@@ -254,10 +569,12 @@ export async function testit(): Promise<void> {
     const png1 = readFileSync(shot1);
     const png2 = readFileSync(shot2);
     expect(!png1.equals(png2), "canvas did not repaint: the two cycle captures are byte-identical (line invisible)");
-    expect(g.contTop === g.posY, `continuation not anchored at viewport top: contTop=${g.contTop} posY=${g.posY}`);
+    expect(g.contTop === g.posY + OFFSET, `continuation top != posY + offset A: contTop=${g.contTop} posY=${g.posY}`);
     expect(
-      Math.abs(g.contBottom - (g.posY + g.lineY - OFFSET)) <= 1,
-      `continuation bottom != line - offset: contBottom=${g.contBottom} posY=${g.posY} lineY=${g.lineY}`,
+      // EXACT (no tolerance): the cut edge is at posY + lineY - OFFSET and the line at posY + lineY,
+      // i.e. the line sits exactly the documented gap A below the render's cut edge
+      g.contBottom === g.posY + g.lineY && g.contTop === g.posY + OFFSET,
+      `line not on the cut edge: contBottom=${g.contBottom} contTop=${g.contTop} posY=${g.posY} lineY=${g.lineY} (expected bottom=${g.posY + g.lineY} top=${g.posY + OFFSET})`,
     );
 
     // 6. F8 (CmdAutoScrollSpeedUp via cmdId, dispatched through TestRunCommand) must make the line
@@ -294,8 +611,8 @@ export async function testit(): Promise<void> {
       { timeoutMs: 60000, intervalMs: 250, label: "autoroller cycle" },
     );
     expect(
-      cyc.posY - posBefore >= vpDy - 10, // tolerance: page-top offset / scroll clamping can shave a few px
-      `position did not advance one viewport: posY ${posBefore} -> ${cyc.posY} (vpDy=${vpDy})`,
+      cyc.posY - posBefore >= vpDy - 10 && cyc.posY - posBefore <= vpDy + 10, // EXACTLY one viewport height, NOT a page jump (a page is ~3000pt here)
+      `position did not advance exactly one viewport: posY ${posBefore} -> ${cyc.posY} (vpDy=${vpDy})`,
     );
     expect(cyc.lineY < vpDy / 2, `line not reset to top after cycle: lineY=${cyc.lineY} vpDy=${vpDy}`);
 

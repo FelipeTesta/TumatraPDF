@@ -326,6 +326,13 @@ struct DisplayModel : DocController {
        part of the canvase available for content (totalViewPortSize minus scroll bars)
        (canvasSize is always at least as big as viewPort.Size()) */
     Rect viewPort;
+    // scoped paint-time viewport shift (the Autoroller virtual sub-window): while non-zero,
+    // GetViewPort() returns the viewport shifted down by this many px — set only for the
+    // duration of the preview paint, restored to 0 right after
+    int paintViewPortOffsetY = 0;
+    // while the Autoroller is active, its preview paints the NEXT viewport: the pages there
+    // must count as "visible nearby" so the render worker does not drop their tile requests
+    bool autorollerPreviewActive = false;
     /* total size of view port (draw area), including scroll bars */
     Size totalViewPortSize;
 

@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "base/Base.h"
+#include "base/Pixmap.h"
 #include "base/BitManip.h"
 #include "base/WinDynCalls.h"
 #include "base/Dpi.h"
@@ -752,6 +753,8 @@ void AutoScrollMiddleClickTick(MainWindow* win, HWND hwnd) {
 
 // --- Autoroller feature ---
 
+static void AutorollerFreePreviewBmps();
+
 // Toggle Autoroller mode on/off
 void AutorollerToggle(MainWindow* win) {
     if (!win) {
@@ -766,6 +769,19 @@ void AutorollerToggle(MainWindow* win) {
     if (mm) {
         LogInfo("[autoroller] refused: markdown not supported");
         return;
+    }
+    // The preview needs the pages below laid out: switch to continuous (announced, restored
+    // on stop). Never switched when the mode is refused (markdown above, Page Hold below).
+    if (win->ctrl && !IsContinuous(win->ctrl->GetDisplayMode())) {
+        win->autoScroll.autorollerSavedMode = (int)win->ctrl->GetDisplayMode();
+        win->autoScroll.autorollerHadModeSwitch = true;
+        win->ctrl->SetDisplayMode(DisplayMode::Continuous);
+        LogInfo("[autoroller] display mode -> continuous (the preview needs the pages below)");
+    } else {
+        win->autoScroll.autorollerHadModeSwitch = false;
+    }
+    if (dm) {
+        dm->autorollerPreviewActive = true; // the render worker must keep the next viewport's tiles
     }
     // Mutually exclusive with autoscroll
     if (win->autoScroll.active && !win->autoScroll.autorollerMode) {
@@ -807,8 +823,10 @@ void AutorollerToggle(MainWindow* win) {
                 for (int p = 1; p <= vPageCount; p++) {
                     PageInfo* pi = dm->GetPageInfo(p);
                     if (pi && pi->isShown && pi->pageOnScreen.Bottom() > aheadY) {
-                        gRenderCache->RequestRenderingSpeculativeTile(dm, p);
-                        break;
+                        USHORT tileRes = gRenderCache->GetTileRes(dm, p);
+                        // speculative + valid renderFinishedCb (RenderCache.cpp:750) so the worker does NOT drop
+                        // this off-screen page (RenderCache.cpp:1168); top tile only — cap is 2, tick re-asks
+                        gRenderCache->RequestRenderingSpeculative(dm, p, TilePosition(tileRes, 0, 0), false, nullptr);
                     }
                 }
             }
@@ -821,8 +839,17 @@ void AutorollerToggle(MainWindow* win) {
     } else {
         // Manual toggle off clears hold suspension intent
         win->autoScroll.autoSuspendedByHold = false;
+        if (win->autoScroll.autorollerHadModeSwitch && win->ctrl) {
+            win->ctrl->SetDisplayMode((DisplayMode)win->autoScroll.autorollerSavedMode);
+            LogInfo("[autoroller] display mode restored");
+            win->autoScroll.autorollerHadModeSwitch = false;
+        }
+        if (dm) {
+            dm->autorollerPreviewActive = false;
+        }
         KillTimer(win->hwndCanvas, kContinuousAutoScrollTimerID);
         InvalidateRect(win->hwndCanvas, nullptr, FALSE); // stop: erase the line + continuation
+        AutorollerFreePreviewBmps();
         UpdateToolbarEtaText(win, -1);
         ReadingStatsFlush(true);
         LogInfo("[autoroller] stop");
@@ -945,6 +972,20 @@ void AutorollerContinuousTick(MainWindow* win, HWND hwnd) {
         win->autoScroll.etaLastShown = remaining;
         UpdateToolbarEtaText(win, remaining);
     }
+    // Pre-warm the tiles of every page in the next-viewport segment (the preview blits them)
+    {
+        int aheadY2 = dm->GetViewPort().y + dm->GetViewPort().dy;
+        int vPageCount2 = dm->VirtualPageCount();
+        for (int p = 1; p <= vPageCount2; p++) {
+            PageInfo* pi = dm->GetPageInfo(p);
+            if (pi && !pi->pageOnScreen.IsEmpty() && pi->pageOnScreen.Bottom() > aheadY2) {
+                USHORT tileRes = gRenderCache->GetTileRes(dm, p);
+                // speculative + valid renderFinishedCb (RenderCache.cpp:750) so the worker does NOT drop
+                // this off-screen page (RenderCache.cpp:1168); top tile only — cap is 2, tick re-asks
+                gRenderCache->RequestRenderingSpeculative(dm, p, TilePosition(tileRes, 0, 0), false, nullptr);
+            }
+        }
+    }
     // Repaint: the line only moved in memory — without this invalidate the canvas
     // never shows the line or the continuation. Cover BOTH the previous and the new
     // line position (the cycle reset to 0 must erase the stale continuation above
@@ -952,7 +993,10 @@ void AutorollerContinuousTick(MainWindow* win, HWND hwnd) {
     {
         Rect viewPort = dm->GetViewPort(); // CANVAS-CLIENT space
         int lineNow = (int)win->autoScroll.autorollerLineY;
-        int top = std::min(prevLineY, lineNow);
+        // invalidate the WHOLE band (not just the strip at the line): the preview repaints the
+        // band every tick and the buffer flush uses the paint rect - a strip-only invalidation
+        // leaves the upper band showing the stale placeholder forever
+        int top = 0;
         int bottom = std::max(prevLineY, lineNow) + 4; // 2px pen + offset gap
         RECT rc{viewPort.x, viewPort.y + top, viewPort.x + viewPort.dx, viewPort.y + bottom};
         InvalidateRect(win->hwndCanvas, &rc, FALSE);
@@ -967,7 +1011,16 @@ void AutorollerContinuousTick(MainWindow* win, HWND hwnd) {
 // (viewPort.y) and clipped to the area ABOVE the descending line, minus the offset gap.
 // We never call CvtToScreen on a non-displayed page: the continuation page is found by scanning
 // the displayed pages' valid pageOnScreen rects for the first one reaching past aheadY.
-static bool AutorollerContinuationGeom(MainWindow* win, Rect& drawRect, Rect& anchoredPageOnScreen, int& contPageNo) {
+// SPEC (user 2026-12-12, corrected): the continuation = the content of the NEXT VIEWPORT
+// POSITION — the stream segment [viewPort.y + viewPort.dy, viewPort.y + 2*viewPort.dy) — rendered
+// as if the viewport had jumped forward exactly one viewport height (the same jump the cycle
+// advance does via MoveDocBy). The segment's FIRST pixel lands at the viewport's TOP (viewPort.y);
+// the band is clipped to the area ABOVE the line minus the offset gap. The segment can SPAN
+// SEVERAL PAGES, so every page whose pageOnScreen intersects the segment contributes a part,
+// anchored at anchoredY = pageRect.y - aheadY + viewPort.y. In continuous mode every page is laid
+// out (isShown), so pageOnScreen is valid for all pages — never CvtToScreen on a non-displayed page.
+// Fills clipRect (area above the line, canvas-client) and parts (one per segment page).
+bool AutorollerContinuationGeom(MainWindow* win, Rect& clipRect, Vec<AutorollerContPart>& parts) {
     auto dm = win->AsFixed();
     if (!dm) {
         return false;
@@ -979,48 +1032,68 @@ static bool AutorollerContinuationGeom(MainWindow* win, Rect& drawRect, Rect& an
     if (avail <= 0) {
         return false; // line at the top: nothing above it
     }
-    int aheadY = viewPort.y + viewPort.dy; // canvas-client y where the one-viewport-ahead content starts
-    int vPageCount = dm->VirtualPageCount();
-    PageInfo* contPi = nullptr;
-    int foundPage = 0;
-    for (int p = 1; p <= vPageCount; p++) {
-        PageInfo* pi = dm->GetPageInfo(p);
-        if (pi && pi->isShown && pi->pageOnScreen.Bottom() > aheadY) {
-            contPi = pi;
-            foundPage = p;
-            break;
-        }
-    }
-    if (!contPi) {
-        return false; // no content one viewport ahead (end of document)
-    }
-    Rect pageRect = contPi->pageOnScreen; // CANVAS-CLIENT, valid rect of a displayed page
-    float zoom = dm->GetZoomReal(foundPage);
-    // TC2: column offset between the current page and the continuation page, in device px
-    float colX = 0.0f;
+    int aheadY = viewPort.y + viewPort.dy; // segment start: one viewport ahead
+    int segEnd = aheadY + viewPort.dy;
+    // NOTE: no canvasSize end-check here — in single-page mode the canvas is only one page
+    // tall, so aheadY is always past it; the parts loop below yields 0 parts at the document
+    // end (no page intersects the segment), which is the correct "no preview" signal.
+    // The offset A lives ABOVE the revealed content (gap between the band's top and the revealed
+    // content); the clip's BOTTOM is exactly viewPort.y + lineY = the line's own y (one origin).
+    clipRect = {viewPort.x, viewPort.y + offset, viewPort.dx, avail};
     int curPage = dm->CurrentPageNo();
-    if (dm->IsViewportCropV2Active()) {
-        float curColX, contColX;
+    bool tc2 = dm->IsViewportCropV2Active();
+    float curColX = 0.0f;
+    if (tc2) {
         dm->ColumnOffsetXForPage(curPage, &curColX);
-        dm->ColumnOffsetXForPage(foundPage, &contColX);
-        colX = (contColX - curColX) * zoom;
     }
-    // Anchor at the viewport top: shift the page's rect UP by one viewport height, so the content
-    // at aheadY lands exactly at viewPort.y (the viewport's top in canvas-client space). If the page
-    // starts after aheadY (inter-page gap), clamp the anchor to the viewport top so the continuation's
-    // first line sits at the very top (the user's step2/step3).
-    int anchoredY = std::min(pageRect.y - viewPort.dy, viewPort.y);
-    Rect anchored = {pageRect.x + (int)colX, anchoredY, pageRect.dx, pageRect.dy};
-    // Clip to the area above the line (minus the offset gap)
-    Rect above = {viewPort.x, viewPort.y, viewPort.dx, avail};
-    Rect isect = anchored.Intersect(above);
-    if (isect.IsEmpty()) {
-        return false;
+    int vPageCount = dm->VirtualPageCount();
+    // Pages after the current one may NOT be laid out (single-page mode has no pageOnScreen for
+    // them) — derive their rects from the FLOW geometry: the current page's rect + the page
+    // heights (PageMediaBox, PAGE coords, trimmed when Trim on) * zoom + dm->pageSpacing (the
+    // DPI-scaled inter-page gap). Never CvtToScreen on a non-displayed page.
+    PageInfo* curPi = dm->GetPageInfo(curPage);
+    if (!curPi || curPi->pageOnScreen.IsEmpty()) {
+        return false; // the current page must be laid out (it is displayed)
     }
-    drawRect = isect;
-    anchoredPageOnScreen = anchored;
-    contPageNo = foundPage;
-    return true;
+    Rect curRect = curPi->pageOnScreen; // CANVAS-CLIENT, valid
+    float curZoom = dm->GetZoomReal(curPage);
+    int flowY = curRect.Bottom() + (int)dm->pageSpacing.dy; // screen-space flow position of the next page
+    for (int p = curPage; p <= vPageCount; p++) {
+        Rect r;
+        PageInfo* pi = dm->GetPageInfo(p);
+        if (pi && !pi->pageOnScreen.IsEmpty()) {
+            r = pi->pageOnScreen; // laid out (continuous mode lays out every page)
+        } else {
+            RectF mb = dm->PageMediaBox(p); // PAGE coords (trimmed when Trim on)
+            int h = (int)(mb.dy * curZoom);
+            r = {curRect.x, flowY, curRect.dx, h};
+        }
+        flowY = r.Bottom() + (int)dm->pageSpacing.dy;
+        if (r.Bottom() <= aheadY || r.y >= segEnd) {
+            continue; // page outside the next-viewport segment
+        }
+        // anchor: the part of the page at aheadY lands exactly at the viewport's top
+        int anchoredY = r.y - aheadY + viewPort.y;
+        float colX = 0.0f;
+        if (tc2) {
+            float contColX = 0.0f;
+            dm->ColumnOffsetXForPage(p, &contColX);
+            float zoom = dm->GetZoomReal(p);
+            colX = (contColX - curColX) * zoom; // TC2 column offset, device px
+        }
+        Rect anchored = {r.x + (int)colX, anchoredY, r.dx, r.dy};
+        Rect isect = anchored.Intersect(clipRect);
+        if (isect.IsEmpty()) {
+            continue;
+        }
+        AutorollerContPart part;
+        part.pageNo = p;
+        part.anchored = anchored;
+        part.draw = isect;
+        part.pageCanvas = r;
+        parts.Append(part);
+    }
+    return len(parts) > 0;
 }
 
 // Report the geometry for the test hook (the same numbers the paint uses)
@@ -1034,17 +1107,212 @@ void AutorollerGetGeometry(MainWindow* win, int& lineY, int& posY, int& vpDy, in
     Rect viewPort = dm->GetViewPort(); // CANVAS-CLIENT; viewPort.y = reading position
     posY = viewPort.y;
     vpDy = viewPort.dy;
-    Rect drawRect, anchored;
-    int contPage = 0;
-    if (AutorollerContinuationGeom(win, drawRect, anchored, contPage)) {
-        contTop = drawRect.y;
-        contBottom = drawRect.Bottom();
+    Rect clipRect;
+    Vec<AutorollerContPart> parts;
+    if (AutorollerContinuationGeom(win, clipRect, parts)) {
+        contTop = clipRect.y;           // == posY + offset (the gap A above the revealed content)
+        contBottom = clipRect.Bottom(); // == posY + lineY == the line's own y (the render's cut edge)
     } else {
         contTop = contBottom = -1; // empty: nothing above the line
     }
 }
 
 // Paint the continuation content above the descending line, anchored at the viewport's top
+// Request the preview tiles that are still missing, with the ANCHORED rect as the request's
+// pageRect — the SAME rect the paint passes to GetTileOnScreen, so the worker's bitmap and the
+// blit agree (RenderCache.h:246 Render(...)). Only missing tiles (Exists check = the throttle),
+// at most 2 per pass (the speculative cap, RenderCache.cpp:841-852); later paints re-ask. The
+// speculative request carries a valid renderFinishedCb (DisplayModel::RenderFinishedAsync), so
+// the worker renders the off-screen page instead of dropping it (RenderCache.cpp:1168).
+// ---- direct preview bitmaps (owned by the Autoroller) ----
+// Sidesteps the tile cache, whose visibility guards drop/evict off-screen pages
+// (RenderCache.cpp:1168 worker drop, :443-450 FreeNotVisible eviction, speculative cap).
+// The preview pixmap is rendered with the ANCHORED rect and blitted directly by the paint.
+struct AutorollerPreviewBmp {
+    int pageNo = 0;
+    Rect anchored{};
+    float zoom = 0.0f;
+    int rotation = 0;
+    Pixmap* bmp = nullptr; // owned
+    bool inFlight = false;
+};
+static Vec<AutorollerPreviewBmp> sPreviewBmps;
+static CRITICAL_SECTION sPreviewLock;
+static bool sPreviewLockInit = false;
+
+static void AutorollerPreviewLock() {
+    if (!sPreviewLockInit) {
+        InitializeCriticalSection(&sPreviewLock);
+        sPreviewLockInit = true;
+    }
+    EnterCriticalSection(&sPreviewLock);
+}
+
+// (the preview bitmap is rendered synchronously via the engine, so no render-thread callback
+// is needed anymore; the function was removed)
+static void AutorollerPreviewRenderFinishedUnused(PageRenderRequest* req) {
+    LogInfo("[autoroller] preview cb page=%d bmp=%d %dx%d err=%d abort=%d userRect=%.1f,%.1f %.1fx%.1f",
+            req ? req->pageNo : -1, req && req->bmp ? 1 : 0, req && req->bmp ? req->bmp->width : 0,
+            req && req->bmp ? req->bmp->height : 0, req ? req->errorCode : -1, req ? (int)req->abort : -1,
+            req ? req->pageRect.x : 0, req ? req->pageRect.y : 0, req ? req->pageRect.dx : 0,
+            req ? req->pageRect.dy : 0);
+    if (!req || req->abort || req->errorCode != 0 || !req->bmp) {
+        return;
+    }
+    Pixmap* copy = ClonePixmap(req->bmp);
+    if (!copy) {
+        return;
+    }
+    AutorollerPreviewLock();
+    int i2 = 0;
+    for (i2 = 0; i2 < len(sPreviewBmps); i2++) {
+        if (sPreviewBmps[i2].pageNo == req->pageNo) {
+            break;
+        }
+    }
+    if (i2 == len(sPreviewBmps)) {
+        AutorollerPreviewBmp e;
+        e.pageNo = req->pageNo;
+        sPreviewBmps.Append(e);
+        i2 = len(sPreviewBmps) - 1;
+    }
+    AutorollerPreviewBmp& e = sPreviewBmps[i2];
+    e.inFlight = false;
+    e.anchored = {(int)req->pageRect.x, (int)req->pageRect.y, (int)req->pageRect.dx, (int)req->pageRect.dy};
+    e.zoom = req->zoom;
+    e.rotation = req->rotation;
+    FreePixmap(e.bmp);
+    e.bmp = copy;
+    LeaveCriticalSection(&sPreviewLock);
+}
+
+static void AutorollerFreePreviewBmps() {
+    AutorollerPreviewLock();
+    for (int k = 0; k < len(sPreviewBmps); k++) {
+        FreePixmap(sPreviewBmps[k].bmp);
+        sPreviewBmps[k].bmp = nullptr;
+        sPreviewBmps[k].inFlight = false;
+    }
+    (void)&AutorollerPreviewRenderFinishedUnused; // referenced: kept for the async path
+    LeaveCriticalSection(&sPreviewLock);
+}
+
+// UI thread: queue a direct render for every part whose bitmap is missing or stale
+// (rect/zoom/rotation changed); at most one in-flight request per part.
+static void AutorollerRequestPreviewBitmaps(DisplayModel* dm, Vec<AutorollerContPart>& parts) {
+    if (!gRenderCache || !dm) {
+        return;
+    }
+    int rotation = dm->GetRotation();
+    for (int i = 0; i < len(parts); i++) {
+        AutorollerContPart& part = parts[i];
+        float zoom = dm->GetZoomReal(part.pageNo);
+        if (zoom <= 0.0f) {
+            continue;
+        }
+        AutorollerPreviewLock();
+        int idx = -1;
+        for (int k = 0; k < len(sPreviewBmps); k++) {
+            if (sPreviewBmps[k].pageNo == part.pageNo) {
+                idx = k;
+                break;
+            }
+        }
+        bool inFlight = idx >= 0 && sPreviewBmps[idx].inFlight;
+        bool stale = idx < 0 || sPreviewBmps[idx].bmp == nullptr || sPreviewBmps[idx].anchored.x != part.anchored.x ||
+                     sPreviewBmps[idx].anchored.y != part.anchored.y ||
+                     sPreviewBmps[idx].anchored.dx != part.anchored.dx ||
+                     sPreviewBmps[idx].anchored.dy != part.anchored.dy || sPreviewBmps[idx].zoom != zoom ||
+                     sPreviewBmps[idx].rotation != rotation;
+        if (idx >= 0 && stale && !sPreviewBmps[idx].inFlight) {
+            sPreviewBmps[idx].inFlight = true;
+        }
+        LeaveCriticalSection(&sPreviewLock);
+        if (!stale || inFlight) {
+            continue;
+        }
+        // the render's pageRect is in PAGE USER SPACE (it goes into RenderPageArgs,
+        // RenderCache.cpp:1184), NOT canvas-client: map the band's canvas rect back through the
+        // page's real canvas rect + zoom into the page's media box (PAGE coords, trimmed when
+        // Trim on — the same box the tile path uses via GetTileRectUser)
+        // render the WHOLE page once (user space = the page's media box, PAGE coords, trimmed
+        // when Trim on); the paint blits only the band sub-region of the cached bitmap
+        RectF mb = dm->PageMediaBox(part.pageNo);
+        RectF anchoredF = mb;
+        LogInfo("[autoroller] preview render page=%d userRect=%.1f,%.1f %.1fx%.1f draw=%d,%d %dx%d", part.pageNo,
+                anchoredF.x, anchoredF.y, anchoredF.dx, anchoredF.dy, part.draw.x, part.draw.y, part.draw.dx,
+                part.draw.dy);
+        // OPTION 3: the preview OWNS its bitmap — render DIRECTLY via the engine (Selection.cpp
+        // precedent) and never touch the shared render cache (its Add can trip ReportIf(!hasSpace),
+        // RenderCache.cpp:282). The engine returns a Native palette pixmap (hbmp-backed DIB) for
+        // few-colour pages; convert it to 32bpp ONCE here (PixmapCopyAs32bppDIB BitBlts the palette
+        // DIB into a 32bpp DIB), because BlitPixmapRegion reads Native as 32bpp and paints garbage.
+        RenderPageArgs args(part.pageNo, zoom, rotation, &anchoredF, RenderTarget::View, nullptr);
+        Pixmap* bmp = dm->GetEngine()->RenderPage(args);
+        if (bmp && bmp->format == PixmapFormat::Native) {
+            Pixmap* conv = PixmapCopyAs32bppDIB(bmp);
+            LogInfo("[autoroller] convert page=%d hbmp=%d conv=%d", part.pageNo, bmp->hbmp ? 1 : 0, conv ? 1 : 0);
+            if (conv) {
+                FreePixmap(bmp);
+                bmp = conv;
+            }
+        }
+        LogInfo("[autoroller] render result page=%d bmp=%d %dx%d fmt=%d", part.pageNo, bmp ? 1 : 0,
+                bmp ? bmp->width : 0, bmp ? bmp->height : 0, bmp ? (int)bmp->format : -1);
+        if (bmp && bmp->data) {
+            // DECISIVE DUMP: read the bitmap's OWN pixels (BGRA order) at a few points
+            auto pxAt = [&](int x, int y) {
+                u8* p = bmp->data + (size_t)y * bmp->stride + (size_t)x * PixmapBytesPerPixel(bmp->format);
+                return fmt("%d,%d,%d", p[2], p[1], p[0]);
+            };
+            LogInfo(
+                "[autoroller] bmp pixels fmt=%d data=%d stride=%d hbmp=%d %dx%d p(10,10)=%s p(300,300)=%s "
+                "p(600,700)=%s",
+                (int)bmp->format, bmp->data ? 1 : 0, bmp->stride, bmp->hbmp ? 1 : 0, bmp->width, bmp->height,
+                pxAt(10, 10), pxAt(300, 300), pxAt(600, 700));
+        }
+        if (bmp) {
+            AutorollerPreviewLock();
+            int idx2 = 0;
+            for (idx2 = 0; idx2 < len(sPreviewBmps); idx2++) {
+                if (sPreviewBmps[idx2].pageNo == part.pageNo) {
+                    break;
+                }
+            }
+            if (idx2 == len(sPreviewBmps)) {
+                AutorollerPreviewBmp e;
+                e.pageNo = part.pageNo;
+                sPreviewBmps.Append(e);
+                idx2 = len(sPreviewBmps) - 1;
+            }
+            AutorollerPreviewBmp& e = sPreviewBmps[idx2];
+            e.inFlight = false;
+            e.anchored = part.anchored;
+            e.zoom = zoom;
+            e.rotation = rotation;
+            FreePixmap(e.bmp);
+            e.bmp = bmp;
+            LeaveCriticalSection(&sPreviewLock);
+        }
+    }
+}
+
+// UI thread: the owned 32bpp bitmap for a part (borrowed; valid until the next free)
+static Pixmap* AutorollerGetPreviewBmp(int pageNo, const Rect& anchored, float zoom, int rotation) {
+    AutorollerPreviewLock();
+    Pixmap* bmp = nullptr;
+    for (int k = 0; k < len(sPreviewBmps); k++) {
+        AutorollerPreviewBmp& e = sPreviewBmps[k];
+        if (e.pageNo == pageNo && e.bmp && e.anchored.x == anchored.x && e.anchored.y == anchored.y &&
+            e.anchored.dx == anchored.dx && e.anchored.dy == anchored.dy && e.zoom == zoom && e.rotation == rotation) {
+            bmp = e.bmp;
+            break;
+        }
+    }
+    LeaveCriticalSection(&sPreviewLock);
+    return bmp;
+}
+
 void AutorollerPaintContinuation(MainWindow* win, HDC hdc) {
     if (!win->autoScroll.autorollerMode || !win->autoScroll.active) {
         return;
@@ -1054,45 +1322,70 @@ void AutorollerPaintContinuation(MainWindow* win, HDC hdc) {
         return;
     }
     Rect viewPort = dm->GetViewPort(); // CANVAS-CLIENT space
-    Rect drawRect, contPageOnScreen;
-    int contPage = 0;
-    bool hasCont = AutorollerContinuationGeom(win, drawRect, contPageOnScreen, contPage);
-    if (hasCont) {
+    Rect clipRect;
+    Vec<AutorollerContPart> parts;
+    // the band content is painted by the normal DrawDocument with the shifted viewport
+    // (Canvas.cpp OnPaintDocument); the old bitmap preview is disabled
+    if (false && AutorollerContinuationGeom(win, clipRect, parts)) {
+        AutorollerRequestPreviewBitmaps(dm, parts); // queue direct renders for missing/stale preview bitmaps
         int rotation = dm->GetRotation();
-        float zoom = dm->GetZoomReal(contPage);
-        USHORT targetRes = gRenderCache->GetTileRes(dm, contPage);
-        USHORT maxRes = gRenderCache->GetMaxTileRes(dm, contPage, rotation);
-        maxRes = std::max(maxRes, targetRes);
-        // Blit the continuation page's tiles. GetTileOnScreen is fed the page rect SHIFTED UP by
-        // one viewport (contPageOnScreen), so the tile rects come out in the anchored space and the
-        // content one viewport ahead lands at the viewport's top. Clip to the area above the line.
+        for (int i = 0; i < len(parts); i++) {
+            AutorollerContPart& part = parts[i];
+            // blit the OWN 32bpp preview bitmap (converted at render time); the bitmap covers
+            // the whole page, the band's sub-region in bitmap pixels = draw - anchored
+            Pixmap* previewBmp =
+                AutorollerGetPreviewBmp(part.pageNo, part.anchored, dm->GetZoomReal(part.pageNo), rotation);
+            if (previewBmp) {
+                Rect src{part.draw.x - part.anchored.x, part.draw.y - part.anchored.y, part.draw.dx, part.draw.dy};
+                // the engine pixmap may be a bottom-up DIB: take the source from the mirrored
+                // end so the band's TOP shows the page region's TOP (not the bottom margin)
+                src.y = previewBmp->height - src.y - src.dy;
+                LogInfo("[autoroller] preview blit page=%d bmp=%dx%d fmt=%d draw=%d,%d %dx%d src=%d,%d %dx%d",
+                        part.pageNo, previewBmp->width, previewBmp->height, (int)previewBmp->format, part.draw.x,
+                        part.draw.y, part.draw.dx, part.draw.dy, src.x, src.y, src.dx, src.dy);
+                BlitPixmapRegion(previewBmp, hdc, part.draw, src);
+                continue;
+            }
+            int contPage = part.pageNo;
+            float zoom = dm->GetZoomReal(contPage);
+            USHORT targetRes = gRenderCache->GetTileRes(dm, contPage);
+            // Blit the continuation page's tiles. GetTileOnScreen is fed the page rect SHIFTED UP by
+            // one viewport (contPageOnScreen), so the tile rects come out in the anchored space and the
+            // content one viewport ahead lands at the viewport's top. Clip to the area above the line.
 
-        for (USHORT res = 0; res <= targetRes; res++) {
-            int tilesX = 1 << res;
-            int tilesY = 1 << res;
-            for (int tileY = 0; tileY < tilesY; tileY++) {
-                for (int tileX = 0; tileX < tilesX; tileX++) {
-                    TilePosition tile(res, (USHORT)tileY, (USHORT)tileX);
-                    Rect tileOnScreen = RenderCache::GetTileOnScreen(dm, contPage, rotation, zoom, tile,
-                                                                     contPageOnScreen, dm->marginTrimEnabled);
-                    Rect isect = drawRect.Intersect(tileOnScreen);
-                    if (isect.IsEmpty()) {
-                        continue;
-                    }
-                    bool renderOutOfDateCue = false;
-                    bool renderedReplacement = false;
-                    int renderDelay = gRenderCache->PaintTile(hdc, isect, dm, contPage, tile, tileOnScreen, true,
-                                                              &renderOutOfDateCue, &renderedReplacement);
-                    if (renderDelay != 0) {
-                        // Tile not ready, will be filled in on next paint
+            for (USHORT res = 0; res <= targetRes; res++) {
+                int tilesX = 1 << res;
+                int tilesY = 1 << res;
+                for (int tileY = 0; tileY < tilesY; tileY++) {
+                    for (int tileX = 0; tileX < tilesX; tileX++) {
+                        TilePosition tile(res, (USHORT)tileY, (USHORT)tileX);
+                        Rect tileOnScreen = RenderCache::GetTileOnScreen(dm, contPage, rotation, zoom, tile,
+                                                                         part.anchored, dm->marginTrimEnabled);
+                        Rect isect = part.draw.Intersect(tileOnScreen);
+                        if (isect.IsEmpty()) {
+                            continue;
+                        }
+                        bool renderOutOfDateCue = false;
+                        bool renderedReplacement = false;
+                        int renderDelay = gRenderCache->PaintTile(hdc, isect, dm, contPage, tile, tileOnScreen, true,
+                                                                  &renderOutOfDateCue, &renderedReplacement);
+                        if (renderDelay != 0) {
+                            // Tile not ready, will be filled in on next paint
+                        }
                     }
                 }
             }
         }
     }
-    // Draw the descending line (2px)
+    // Draw the descending line (2px). Color = peru (#CD853F) in BOTH themes (the owner's accepted
+    // answer; the theme-edge and invert attempts were reverted as less visible). One named
+    // constant, same pattern as the Page Hold frame in DisplayModel.cpp.
+    // Geometry (one origin): the line is drawn at viewPort.y + lineY - EXACTLY the preview clip's
+    // bottom (the render's cut edge); the offset A lives above the revealed content, not between
+    // the cut and the line.
+    static const COLORREF kAutorollerLineColor = RGB(205, 133, 63); // peru #CD853F
     int lineY = (int)win->autoScroll.autorollerLineY;
-    COLORREF lineColor = ThemeWindowTextColor();
+    COLORREF lineColor = kAutorollerLineColor;
     HPEN hPen = CreatePen(PS_SOLID, 2, lineColor);
     HPEN hOldPen = (HPEN)SelectObject(hdc, hPen);
     MoveToEx(hdc, viewPort.x, viewPort.y + lineY, nullptr);

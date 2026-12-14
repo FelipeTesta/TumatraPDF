@@ -403,6 +403,8 @@ struct MainWindow {
         float autorollerLineSpeed = 0.0f; // px per second (shared with autoscroll speed)
         u64 autorollerLastTick = 0;       // time base for line animation
         int autorollerCycleCount = 0;     // completed cycles; each advances the reading position one viewport
+        bool autorollerHadModeSwitch = false; // the preview switched the display mode to continuous
+        int autorollerSavedMode = 0; // the saved DisplayMode (int — MainWindow.h has no DisplayMode), restored on stop
         // --- end autoroller feature ---
     } autoScroll;
     // Reading-stats webview path: per-window wall-clock reference so two

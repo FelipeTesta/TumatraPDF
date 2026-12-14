@@ -1,0 +1,230 @@
+// dot-sync: verified=2026-12-12 refs=autoroller
+// FLOW/DEBUG/autoroller_debug.dot
+// METHOD (repo AGENTS.md sec. 2 "Debug Methods"): the whole function+symbol tree of the
+// Autoroller, the coordinate spaces it mixes, and the hypotheses from the bug origin.
+// Kept updated until the bug is solved. flow-sync ignores FLOW/DEBUG/.
+// SYMBOLS verified with tree-sitter (project "tumatrapdf", find_usage) on 2026-12-12.
+//
+// THE BUG (as reported): "autoroller nao funciona" + the user's spec:
+//   the Autoroller is relative to the VIEWPORT, not to the page: with a zoomed page what
+//   unfolds is the NEXT VIEWPORT POSITION in jumps (the segment one viewport height
+//   ahead), unrolled top->bottom over the current view, with an offset A so the last
+//   sentence is never cut. It must be sensitive to Trim, Two Columns, Selection and
+//   the flashcard tools.
+//
+// MEASURED FACTS (the architect, 2026-12-12):
+//   F1 the canvas captures during the cycle were BYTE-IDENTICAL (sha 3BEF5525 x4)
+//      -> nothing was painted at all.
+//   F2 after the repaint fix every capture has its own sha -> the canvas repaints,
+//      but the pixel classifier found ZERO blue pixels and the red area shrank from
+//      the TOP (717 -> 632 rows) -> the band above the line held the CURRENT page's
+//      own bottom sliver, not the next viewport position.
+//   F3 the line moves: lineY 1 -> 118 over 6 s; the band height = lineY - 10 (the
+//      offset A), the label stays "Autoroller" for the whole cycle.
+//
+// LEARNINGS (write them here for the next agents):
+//   L1 "the content one viewport ahead" is ambiguous when a page is TALLER than the
+//      viewport: the geometry shortcut (the page straddling aheadY) then selects the
+//      CURRENT page. The user's spec decides it: the next VIEWPORT POSITION.
+//   L2 the segment can span several pages -> one anchored part per page, never a
+//      single page rect.
+//   L3 the render cache renders only pages that are "visible nearby"; an off-screen
+//      preview needs the SPECULATIVE request path (the prewarmer's precedent).
+//   L4 a PNG can be measured deterministically (inflate + unfilter + a row
+//      classifier): no vision model, and the vision model was refused by the
+//      content-safety filter anyway.
+digraph AutorollerDebug {
+    rankdir=TB;
+    node [shape=box, style=rounded, fontname="Consolas", fontsize=9];
+    edge [fontname="Consolas", fontsize=8];
+    compound=true;
+
+    // ===================== INPUT / TOGGLE =====================
+    subgraph cluster_input {
+        label="INPUT - how the mode is turned on";
+        color="#1565c0"; fontname="Consolas"; fontsize=10;
+        menu [label="Right-click dropdown on the\nAuto-scroll button\nSumatraPDF.cpp\n* builds the menu from\n  win->autoScroll.autorollerMode\n* check mark = the ACTIVE mode", fillcolor="#bbdefb"];
+        toolbar_btn [label="Toolbar button\nToolbar.cpp\n* SetAutoScrollButtonLabelForMode\n* the label is derived from the mode\n  at EVERY button rebuild\n  (AddAllToolbarButtons)\n* H4 CONFIRMED: the label used to\n  revert to Autoscroll after 500 ms\n  (the rebuild reset the static text)", fillcolor="#bbdefb"];
+        hook [label="Test hook\nSumatraControl.cpp\n* TestAutorollerState\n  action 1 = start, 2 = stop,\n  3 = back to Autoscroll\n* AutorollerGetGeometry\n  (AutoScroll.cpp)\n  reports lineY/posY/vpDy/\n  contTop/contBottom/label", fillcolor="#e1bee7"];
+        toggle [label="AutorollerToggle\nAutoScroll.cpp\n* refuses markdown/webview\n* refuses when Page Hold is active\n* autorollerMode = !autorollerMode\n* active = autorollerMode\n* starts the timer\n  (SetTimer kContinuousAutoScrollTimerID)\n* resets autorollerLineY = 0", fillcolor="#c8e6c9"];
+        menu -> toggle [label="menu case"];
+        toolbar_btn -> toggle [label="same button, the mode\nis a toggle"];
+        hook -> toggle [label="the probe starts it"];
+    }
+
+    // ===================== THE STATE =====================
+    subgraph cluster_state {
+        label="STATE - win->autoScroll";
+        color="#2e7d32"; fontname="Consolas"; fontsize=10;
+        st_mode [label="autorollerMode (bool)\n* THE source of truth for\n  the label + the check mark", fillcolor="#c8e6c9"];
+        st_active [label="active (bool)", fillcolor="#c8e6c9"];
+        st_line [label="autorollerLineY (float)\n* the line position, in\n  CANVAS-CLIENT px below\n  the viewport top", fillcolor="#c8e6c9"];
+        st_cycle [label="autorollerCycleCount", fillcolor="#c8e6c9"];
+        st_speed [label="speedMultiplier\n* F7 slower / F8 faster\n* AutoScrollPxPerSec\n  (AutoScroll.cpp)", fillcolor="#c8e6c9"];
+        st_timer [label="timerMinutes + timerEnabled\n* shared by both modes\n* the trio lives in its own\n  toolbar slot BEFORE the button\n  (H5 CONFIRMED)", fillcolor="#c8e6c9"];
+        st_offset [label="gGlobalPrefs->\nautorollerContinuationOffset\n* THE OFFSET A (default 10)\n* the band ends A px ABOVE\n  the line: the last sentence\n  is never cut", fillcolor="#fff9c4"];
+    }
+
+    // ===================== THE TICK =====================
+    subgraph cluster_tick {
+        label="THE TICK - one step of the unroll";
+        color="#6a1b9a"; fontname="Consolas"; fontsize=10;
+        timer [label="WM_TIMER on the canvas\nCanvas.cpp\n-> AutorollerContinuousTick", fillcolor="#bbdefb"];
+        tick [label="AutorollerContinuousTick\nAutoScroll.cpp\n* Ctrl held = pause\n* shift = quick view = pause\n* end of document = stop\n* the timer expiry = stop\n* elapsed -> autorollerLineY +=\n  pxPerSec * elapsedSec\n* line >= viewport height:\n  the cycle ends", fillcolor="#c8e6c9"];
+        cycle [label="Cycle advance\nAutoScroll.cpp\n* lineY = 0\n* cycleCount++\n* MoveDocBy(0, viewPortDy)\n  (MainWindow.cpp ->\n   WindowTab.cpp)\n* THE JUMP = exactly one\n  viewport height", fillcolor="#c8e6c9"];
+        eta [label="RecalcAutorollerEta\nAutoScroll.cpp\n* remaining canvas px -> minutes\n* UpdateToolbarEtaText", fillcolor="#c8e6c9"];
+        invalidate [label="InvalidateRect(hwndCanvas)\nAutoScroll.cpp (round 7)\n* rc = the viewport width,\n  from viewPort.y + min(prev,now)\n  to viewPort.y + max(prev,now) + 4\n* prevLineY MUST be included:\n  the cycle reset shrinks the\n  band to 0 and the stale pixels\n  would stay\n* every STOP path invalidates too\n  (the line must be erased)", fillcolor="#f8bbd0"];
+        timer -> tick;
+        tick -> cycle [label="line >= vpDy"];
+        tick -> eta;
+        tick -> invalidate [label="every tick"];
+    }
+
+    // ===================== THE GEOMETRY =====================
+    subgraph cluster_geom {
+        label="THE GEOMETRY - what is shown above the line";
+        color="#c62828"; fontname="Consolas"; fontsize=10;
+        geom [label="AutorollerContinuationGeom\nAutoScroll.cpp\n* THE SEGMENT = the content of the\n  NEXT VIEWPORT POSITION:\n  [viewPort.y + viewPort.dy,\n   viewPort.y + 2*viewPort.dy)\n* ONE PART PER PAGE that\n  intersects the segment\n* each part anchored at\n  pageRect.y - aheadY + viewPort.y\n* clipped to the area ABOVE the line:\n  avail = lineY - offset(A)\n* NO CvtToScreen on a page that is\n  not displayed (coordinate trap)", fillcolor="#c8e6c9"];
+        pick [label="The page selection\n* H2 CONFIRMED (the bug):\n  the old code took THE PAGE\n  STRADDLING aheadY -> with a\n  page taller than the viewport\n  it selected the CURRENT page ->\n  only its white tail was drawn\n  (F2: 0 blue pixels)\n* now: the pages of the segment", fillcolor="#f8bbd0"];
+        trim [label="Trim\n* dm->marginTrimEnabled\n* the anchored rect must be the\n  TRIMMED page rect\n* GetTileOnScreen(..., marginTrim)", fillcolor="#fff9c4"];
+        tc2 [label="Two Columns (TC2)\n* ColumnOffsetXForPage\n  (DisplayModel.cpp/1887/1937)\n* the current AND the segment page,\n  scaled by the zoom\n* PER PAGE of the segment", fillcolor="#fff9c4"];
+        zoom [label="zoom + rotation\n* dm->GetZoomReal(contPage)\n* gRenderCache->GetTileRes\n* gRenderCache->GetMaxTileRes", fillcolor="#bbdefb"];
+        geom -> pick;
+        geom -> trim;
+        geom -> tc2;
+        geom -> zoom;
+    }
+
+    // ===================== THE PAINT =====================
+    subgraph cluster_paint {
+        label="THE PAINT - what lands on the screen";
+        color="#ef6c00"; fontname="Consolas"; fontsize=10;
+        wmpaint [label="Canvas WM_PAINT\nCanvas.cpp\n* DrawDocument -> buffer flush\n* THEN the Autoroller overlay\n  (drawn OVER the page)", fillcolor="#bbdefb"];
+        paintcont [label="AutorollerPaintContinuation\nAutoScroll.cpp\n* if (!mode || !active) return\n* for each segment part:\n  for each tile:\n    tileOnScreen =\n      GetTileOnScreen(dm, page,\n        rotation, zoom, tile,\n        anchoredRect, marginTrim)\n    isect = drawRect AND tileOnScreen\n    PaintTile(hdc, isect, ...)\n* THEN the 2 px line at\n  viewPort.y + lineY", fillcolor="#c8e6c9"];
+        tilepaint [label="RenderCache::PaintTile\nRenderCache.cpp\n* Find(dm, page, rotation, zoom, tile)\n* no isShown guard HERE\n  (that guard is in Paint:1347,\n  the canvas painter's path)\n* if the tile is missing and\n  renderMissing: the NORMAL\n  RequestRendering -> dropped\n  for a page that is not visible\n  nearby (H3)", fillcolor="#f8bbd0"];
+        line [label="The descending line\nAutoScroll.cpp\n* 2 px, ThemeWindowTextColor()\n* MoveToEx(viewPort.x,\n  viewPort.y + lineY)", fillcolor="#c8e6c9"];
+        wmpaint -> paintcont;
+        paintcont -> tilepaint;
+        paintcont -> line;
+    }
+
+    // ===================== THE RENDER PIPELINE =====================
+    subgraph cluster_render {
+        label="THE RENDER PIPELINE - why the off-screen tiles never land (H3)";
+        color="#37474f"; fontname="Consolas"; fontsize=10;
+        req [label="RequestRendering\nRenderCache.cpp/622\n* NORMAL path: the request is\n  dropped for a page that is not\n  visible nearby", fillcolor="#f8bbd0"];
+        spec [label="RequestRenderingSpeculativeTile\nRenderCache.cpp\n* the SPECULATIVE path: it sets a\n  valid renderFinishedCb\n* the flashcard prewarmer already\n  uses it for a page that is not\n  on screen\n* ALSO: RenderCache::Render\n  (RenderCache.h) accepts the\n  ANCHORED rect + the exact tile", fillcolor="#c8e6c9"];
+        worker [label="The worker guard\nRenderCache.cpp\nif (!PageVisibleNearby(page) &&\n    !renderFinishedCb.IsValid())\n  continue;   <- THE BLOCKER", fillcolor="#f8bbd0"];
+        queue [label="The queue guards\nRenderCache.cpp / 675\n* queued requests for pages that\n  are not visible nearby are\n  dropped\n* 675 aborts an in-flight non-visible\n  render when a NON-speculative\n  request arrives", fillcolor="#f8bbd0"];
+        evict [label="FreeNotVisible\nRenderCache.cpp\n* frees every cache entry of a page\n  that is not visible nearby\n* the preview's tiles can be freed\n  BEFORE the paint uses them", fillcolor="#f8bbd0"];
+        cap [label="The speculative cap\nRenderCache.cpp\n* at most 2 speculative requests\n  queued; the rest are dropped\n* the queue-full eviction prefers\n  dropping a speculative one\n* => request SPARINGLY", fillcolor="#fff9c4"];
+        spec -> worker [label="the callback makes the\nworker render it"];
+        worker -> evict;
+        queue -> evict;
+        cap -> spec;
+    }
+
+    // ===================== THE SPACES =====================
+    subgraph cluster_spaces {
+        label="THE SPACES - never mix these two operands";
+        color="#5d4037"; fontname="Consolas"; fontsize=10;
+        canvas_space [label="CANVAS-CLIENT space\n* viewPort = dm->GetViewPort()\n  (DisplayModel.cpp)\n  x/y/dx/dy\n* the line: viewPort.y + lineY\n* the anchored part rects\n* the blit targets\n* the invalidate rect", fillcolor="#c8e6c9"];
+        page_space [label="PAGE / USER space\n* the tile rects (GetTileRectUser)\n* the trim margins\n* the annotation + selection\n  coordinates", fillcolor="#bbdefb"];
+        view_space [label="THE STREAM SEGMENT\n* the continuous flow of the pages\n* [aheadY, aheadY + vpDy)\n* aheadY = viewPort.y + viewPort.dy\n* the segment may span several pages\n* it is NOT a page: it is a window", fillcolor="#fff9c4"];
+        canvas_space -> view_space [label="the segment lives in\nthe canvas flow"];
+    }
+
+    // ===================== THE OTHER TOOLS =====================
+    subgraph cluster_tools {
+        label="THE OTHER TOOLS - the preview must not break them";
+        color="#455a64"; fontname="Consolas"; fontsize=10;
+        selection [label="Selection\n* the preview is a VISUAL overlay:\n  it must not change the page\n  coordinate mapping\n* it must not swallow the mouse\n  events the selection needs", fillcolor="#fff9c4"];
+        flashcard [label="Flashcard making\n* same: no coordinate change,\n  no mouse swallowing\n* the Autoroller already refuses\n  markdown/webview\n* the ETA overlay has its OWN HWND:\n  never reuse its slot", fillcolor="#fff9c4"];
+        chapter [label="The chapter label overlay\n* its own HWND\n* UpdateChapterOverlayText\n  (Canvas.cpp)", fillcolor="#bbdefb"];
+    }
+
+    // ===================== THE HYPOTHESES =====================
+    subgraph cluster_hyp {
+        label="HYPOTHESES - from the bug origin, with the status";
+        color="#ad1457"; fontname="Consolas"; fontsize=10;
+        h1 [label="H1 CONFIRMED\nThe tick never invalidated the\ncanvas -> no repaint at all\n* F1: the captures were identical\n* FIX: 1b3f958 (main 815f38d)\n  the invalidate + the stop paths", fillcolor="#c8e6c9"];
+        h2 [label="H2 CONFIRMED\nThe continuation selected the page\nstraddling aheadY = the CURRENT\npage (when the page is taller than\nthe viewport) -> only its white\ntail was drawn\n* F2: 0 blue pixels\n* FIX: 3ec6402 the segment model\n  + one anchored part per page", fillcolor="#c8e6c9"];
+        h3 [label="H3 REJECTED (the architecture was wrong)\nThe preview was painted by BLITTING a raw\nbitmap of the next page (the engine render +\na palette->32bpp conversion + BlitPixmapRegion).\n* it bypasses EVERY functional layer of the\n  normal render (the frames, the trim, the\n  overlays, the selection, the TC2 columns)\n* the blit painted the page's bottom margin\n  (white) -> the band was white, never blue\n* FIX: replace it with the VIRTUAL SUB-WINDOW\n  (see the architecture cluster)", fillcolor="#f8bbd0"];
+        h4 [label="H4 CONFIRMED\nThe label reverted 500 ms after\nthe switch (the toolbar rebuild\nreset the static text)\n* FIX: 815f38d derive the label\n  from the mode at every rebuild", fillcolor="#c8e6c9"];
+        h5 [label="H5 CONFIRMED\nThe timer slot was AFTER the\nAuto-scroll button\n* FIX: 7f73ac0 the slot moved\n  BEFORE (the probe asserts\n  slot.x + slot.dx <= button.x)", fillcolor="#c8e6c9"];
+        h6 [label="H6 OPEN (not the Autoroller)\nThe PROFILE data loss: the stub in\nthe container shadowed the valid\nprofile + TrimWSInPlace memmoved\nthe buffer mid-ProfForEachMember\n(56 books -> 1)\n* FIX: 2a982e3 + the round 4\n  (the .corrupt noise, the healing,\n  the container as a real source)", fillcolor="#f8bbd0"];
+    }
+
+    // ===================== THE WIRING =====================
+    toggle -> st_mode [label="sets"];
+    toggle -> st_active [label="sets"];
+    toggle -> st_line [label="= 0"];
+    st_mode -> toolbar_btn [label="the label"];
+    st_mode -> menu [label="the check mark"];
+    st_active -> tick;
+    st_line -> tick;
+    st_speed -> tick;
+    st_timer -> tick;
+    st_offset -> geom;
+    tick -> geom [label="the line moved"];
+    geom -> paintcont [label="the parts"];
+    paintcont -> spec [label="ask the tiles"];
+    spec -> worker;
+    worker -> tilepaint [label="the bitmap lands"];
+    evict -> tilepaint [label="may take it away"];
+    req -> worker [label="the normal path\nis dropped"];
+    zoom -> tilepaint;
+    trim -> tilepaint;
+    tc2 -> tilepaint;
+    canvas_space -> geom [label="the viewport rect"];
+    canvas_space -> invalidate;
+    canvas_space -> paintcont;
+    view_space -> geom;
+    page_space -> trim;
+    page_space -> tc2;
+    paintcont -> selection [label="a visual overlay only"];
+    paintcont -> flashcard [label="a visual overlay only"];
+    h1 -> invalidate [label="FIXED HERE"];
+    h2 -> geom [label="FIXED HERE"];
+    h3 -> spec [label="FIXED HERE"];
+    h4 -> toolbar_btn [label="FIXED HERE"];
+    h5 -> st_timer [label="FIXED HERE"];
+    h6 -> view_space [label="the same class of bug:\na stale copy shadowing\na valid one"];
+
+    // ===================== THE NORMAL RENDER (the inventory to duplicate) =====================
+    subgraph cluster_normal {
+        label="THE NORMAL RENDER - everything the Autoroller must DUPLICATE (Canvas.cpp)";
+        color="#37474f"; fontname="Consolas"; fontsize=10;
+        wmpaint2 [label="Canvas WM_PAINT\nCanvas.cpp:6485 (the canvas-fixed handler)\n* BeginPaint -> the clip = the\n  update rect\n* the offscreen BUFFER\n* EndPaint", fillcolor="#bbdefb"];
+        drawdoc [label="DrawDocument(win, hdc, rcArea)\nCanvas.cpp:4457 (called at :5069 with\nthe BUFFER's DC)\n* the document background: the theme\n  colors, the per-tab bgColor, the\n  checkerboard, the gradient\n  (:4472-4551)\n* the page FRAMES + the shadows\n  (PaintPageFrameAndShadow :4673)\n* the pages: the render cache's tiles\n  (RenderCache::Paint :1346 ->\n   PaintTile :1437/:1450 -> :1263)\n  => the trim, the zoom, the rotation,\n  the TC2 columns, the dark mode, the\n  placeholders come from HERE\n* the page hold frame (:4771)", fillcolor="#c8e6c9"];
+        flush [label="win->buffer->Flush(hdc, paintRc)\nCanvas.cpp:5439\n* only the repainted region is blitted\n  (the strip-scroll path)", fillcolor="#c8e6c9"];
+        overlays [label="THE POST-FLUSH OVERLAYS (on the screen DC)\nCanvas.cpp\n* the edit tools' image overlays (:5453)\n* the trim config lines (:5459)\n* the keyboard focus (:5473)\n* the chapter label (:5477 ->\n  FlashcardChapterPath.cpp:390) - a\n  SEPARATE HWND, not in the canvas\n* TO BE MAPPED by the agent: the in-canvas\n  selection + annotation painting\n  (the text selection lives in\n  dm->textSelection)", fillcolor="#fff9c4"];
+        otherhwnds [label="THE OTHER HWNDs (not the canvas)\n* the flashcard toolbar\n* the chapter label overlay (its own HWND)\n* the auto-scroll ETA overlay (its own HWND)\n* the selection toolbar\n=> they are NOT part of the canvas paint;\n   the Autoroller must not touch their slots", fillcolor="#e1bee7"];
+        wmpaint2 -> drawdoc;
+        drawdoc -> flush;
+        flush -> overlays;
+    }
+
+    // ===================== THE VIRTUAL SUB-WINDOW ARCHITECTURE =====================
+    subgraph cluster_virt {
+        label="THE AUTOROLLER AS A VIRTUAL SUB-WINDOW (the user's architecture)";
+        color="#6a1b9a"; fontname="Consolas"; fontsize=10;
+        virt_model [label="THE MODEL\nThe Autoroller is NOT a bitmap overlay.\nIt is a SECOND, VIRTUAL VIEWPORT:\nthe same window, the same engine, the\nsame display model - but with the viewport\nshifted ONE VIEWPORT AHEAD, painted into\nthe band that grows over the current render\n(like a split-screen pane expanding inside\nthe window: VS Code, Chrome).", fillcolor="#e1bee7"];
+        virt_steps [label="THE STEPS (per paint)\n1. compute the band = the region ABOVE\n   the line (the clip rect)\n2. save the display model's viewport state\n3. shift the viewport to the NEXT position\n   (viewPort.y + viewPort.dy) - the pages\n   BELOW must be laid out (the single-page\n   view does not lay them out: the virtual\n   layout / the continuous layout can)\n4. run the NORMAL paint (DrawDocument +\n   the overlays) with that viewport\n5. restore the viewport + the clip\n=> Trim, TC2, Selection, the flashcard\n   overlays, the frames, the dark mode all\n   come for free - nothing is re-implemented", fillcolor="#c8e6c9"];
+        virt_clip [label="THE CLIP = THE BAND\n* the band grows top->bottom: from\n  viewPort.y to viewPort.y + (lineY - A)\n* the offset A keeps the last sentence safe\n* the current view stays visible below", fillcolor="#fff9c4"];
+        virt_open [label="THE OPEN QUESTION (the agent must solve it)\n* the display model computes the page rects\n  (pageOnScreen) from the viewport\n  (BuildPagesInfo, DisplayModel.cpp:471/537)\n* the next viewport needs the rects of the\n  pages BELOW the current one\n* options: (a) a paint-time viewport OFFSET\n  in the display model (the page rects are\n  computed as if the viewport were lower),\n  (b) a second DisplayModel over the same\n  engine, (c) the continuous layout\n* the answer decides the implementation", fillcolor="#f8bbd0"];
+        virt_model -> virt_steps;
+        virt_steps -> virt_clip;
+        virt_steps -> virt_open;
+    }
+
+    // ===================== THE WIRING (the new architecture) =====================
+    virt_model -> drawdoc [label="duplicates the WHOLE\nnormal pipeline"];
+    virt_steps -> flush [label="the same buffer +\nflush path"];
+    virt_steps -> overlays [label="the same overlays"];
+    virt_clip -> paintcont [label="REPLACES the bitmap blit"];
+    paintcont -> virt_steps [label="the paint drives\nthe virtual window"];
+    virt_open -> geom [label="the segment defines\nthe next position"];
+    h7 -> virt_model [label="THE FIX"];
+    h3 -> virt_model [label="the bitmap path is\nreplaced"];
+}

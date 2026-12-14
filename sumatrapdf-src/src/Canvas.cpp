@@ -5067,6 +5067,35 @@ static void OnPaintDocument(MainWindow* win) {
     } else {
         Rect paintRc = ToRect(ps.rcPaint);
         bool shouldPaint = DrawDocument(win, win->buffer->GetDC(), paintRc);
+        // Autoroller virtual sub-window: paint the NEXT VIEWPORT POSITION into the band above
+        // the descending line by shifting the viewport one viewport ahead for a second
+        // DrawDocument into the same buffer — every normal layer is duplicated (frames, trim,
+        // TC2, selection, annotations, dark mode, placeholders). The band region was invalidated
+        // by the tick, so paintRc covers it and the flush at :5439 brings it to the screen.
+        if (win->autoScroll.autorollerMode && win->autoScroll.active) {
+            auto* dm = win->AsFixed();
+            if (dm) {
+                Rect vp = dm->GetViewPort(); // unshifted
+                int lineY = (int)win->autoScroll.autorollerLineY;
+                int offset = gGlobalPrefs->autorollerContinuationOffset;
+                if (lineY - offset > 0) {
+                    HDC bufHdc = win->buffer->GetDC();
+                    int saved = SaveDC(bufHdc);
+                    // same clip as the hook's clipRect: top = vp.y + offset (the gap A above the
+                    // revealed content), bottom = vp.y + lineY = the line's own y (one origin)
+                    RECT band{vp.x, vp.y + offset, vp.x + vp.dx, vp.y + lineY};
+                    IntersectClipRect(bufHdc, band.left, band.top, band.right, band.bottom);
+                    dm->paintViewPortOffsetY = vp.dy; // the viewport one viewport ahead
+                    dm->RecalcVisibleParts();         // page rects + visibility follow the shifted viewport
+                    DrawDocument(win, bufHdc, paintRc);
+                    dm->paintViewPortOffsetY = 0; // scoped to the preview paint only (mouse hits the real view)
+                    dm->RecalcVisibleParts();     // restore the real page rects
+                    if (saved) {
+                        RestoreDC(bufHdc, saved);
+                    }
+                }
+            }
+        }
         // Flush when the focus ring is needed so DrawFocusRect is not XOR'd
         // on top of a stale frame that already had a ring.
         bool showFocus = CanvasShouldShowKeyboardFocus(win);

@@ -36,6 +36,7 @@ ___
 - `[] Timer` `Autoscroll` `+` `-` Continuous speed adjustable auto-scroll with a timer.
 	- `F9 key`: start/stop
 	- `F7 (speed down) / F8 (speed up) key` quick adjustments
+- `Autoroller` Same `Autoscroll` button, mode picked with a RIGHT-CLICK (the label swaps `Autoscroll` <-> `Autoroller`): `F9` starts/stops, `F7`/`F8` change the speed, `Ctrl` pauses. A horizontal line descends while the CONTINUATION of the current position is revealed above it - the page does not move. The gap between the line and the revealed content is set in the `Trim Config` dialog. Works together with `Trim:on` / `Two Columns:on`.
 - `ETA` estimated time to finish the book based on current speed
 - `Ctrl:hold` quick pauses → resume when `Ctrl:release`
 - `[x]` 5m `Timer`: Insert the time you want your reading session to last
