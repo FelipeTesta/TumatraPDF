@@ -207,7 +207,7 @@ bool FlashcardStudyResync(const char* jsonPath, const char* newPdfPath);
 int FlashcardStudyRecoverBackup();
 
 // SM-2 algorithm: compute next interval and ease factor
-void FlashcardSm2Update(FlashcardStudyState& state, int rating);
+void FlashcardSm2Update(FlashcardStudyState& state, int rating, int stars = 2);
 
 // Get the JSON file path for a document's flashcard study state
 TempStr FlashcardStudyPath(const char* filePath);

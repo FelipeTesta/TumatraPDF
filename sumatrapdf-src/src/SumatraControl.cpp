@@ -587,6 +587,10 @@ enum class ControlCmd : u16 {
     // Request: none
     // Response: int32 ok (1=has unsaved annotations, 0=clean), string "dirty\n" or "clean\n"
     TestUnsavedAnnotations = 124,
+    // Test the SM-2 algorithm with specific parameters (for P3 probe).
+    // Request: int32 rating (1=Again, 2=Hard, 3=Good, 4=Easy), int32 stars (0..3), int32 storedEaseFactor (x100, e.g. 200=2.0), int32 storedInterval (days)
+    // Response: int32 ok (1=success), int32 newInterval, int32 newEaseFactor (x100), int32 effectiveEaseFactor (x100)
+    TestFlashcardSm2 = 125,
 };
 
 enum class ControlArgType : u16 {
@@ -3534,6 +3538,45 @@ static void ExecuteControlRequest(ControlRequest* req) {
                 }
             }
             AppendTestResult(req, dirty, dirty ? StrL("dirty\n") : StrL("clean\n"));
+            break;
+        }
+
+        case ControlCmd::TestFlashcardSm2: {
+            // Test the SM-2 algorithm with specific parameters (for P3 probe).
+            // Request: int32 rating (1=Again, 2=Hard, 3=Good, 4=Easy), int32 stars (0..3), int32 storedEaseFactor (x100, e.g. 200=2.0), int32 storedInterval (days)
+            // Response: int32 ok (1=success), int32 newInterval, int32 newEaseFactor (x100), int32 effectiveEaseFactor (x100)
+            i32 rating = 0;
+            i32 stars = 0;
+            i32 storedEaseFactor = 0;
+            i32 storedInterval = 0;
+            if (!IntArg(req, 0, rating) || !IntArg(req, 1, stars) || !IntArg(req, 2, storedEaseFactor) || !IntArg(req, 3, storedInterval)) {
+                AppendError(req, "TestFlashcardSm2 expects int rating, int stars, int storedEaseFactor(x100), int storedInterval");
+                break;
+            }
+            if (rating < 1 || rating > 4 || stars < 0 || stars > 3 || storedEaseFactor < 130 || storedEaseFactor > 250 || storedInterval < 0) {
+                AppendError(req, "TestFlashcardSm2 invalid parameters");
+                break;
+            }
+            FlashcardStudyState state = {};
+            state.easeFactor = storedEaseFactor / 100.0f;
+            state.interval = storedInterval;
+            // Save stored ease for comparison
+            float storedEaseBefore = state.easeFactor;
+            // Call the SM-2 update with the stars parameter
+            FlashcardSm2Update(state, rating, stars);
+            // Compute effective ease used
+            float effectiveEase = state.easeFactor;
+            if (rating == 3 || rating == 4) {
+                float delta = (2.0f - (float)stars) * 0.15f;
+                effectiveEase = storedEaseBefore + delta;
+                if (effectiveEase < 1.3f) effectiveEase = 1.3f;
+                if (effectiveEase > 2.5f) effectiveEase = 2.5f;
+            }
+            AppendArgInt(req->results, 1); // ok
+            AppendArgInt(req->results, state.interval);
+            AppendArgInt(req->results, (int)(state.easeFactor * 100.0f + 0.5f));
+            AppendArgInt(req->results, (int)(effectiveEase * 100.0f + 0.5f));
+            AppendArgEnd(req->results);
             break;
         }
 

@@ -1982,13 +1982,33 @@ int FlashcardStudyListDocs(Vec<FlashcardStudyDocInfo>& out) {
 
 // SM-2 algorithm (lite version) for spaced repetition
 // rating: 1=Again, 2=Hard, 3=Good, 4=Easy
-void FlashcardSm2Update(FlashcardStudyState& state, int rating) {
-    logf("[fc] FlashcardSm2Update - rating=%d interval=%d ease=%.2f\n", rating, state.interval, state.easeFactor);
+// stars: card's importance level (0..3). Default 2 = no transient effect.
+// The star level creates a TRANSIENT effective ease used ONLY for Good/Easy
+// interval computation: effectiveEase = clamp(storedEase + (2 - level) * 0.15, 1.3, 2.5).
+// - Level 3 (important): -0.15 -> shorter interval (review sooner)
+// - Level 2 (default): 0 -> no change (backward compatible)
+// - Level 1: +0.15 -> longer interval
+// - Level 0 (dash): +0.30 -> longest interval
+// The STORED easeFactor is NEVER modified by the level (classic SM-2 updates apply).
+// Hard/Again intervals are NOT affected by the level (they ignore ease entirely).
+void FlashcardSm2Update(FlashcardStudyState& state, int rating, int stars) {
+    logf("[fc] FlashcardSm2Update - rating=%d interval=%d ease=%.2f stars=%d\n", rating, state.interval, state.easeFactor, stars);
     i64 now = (i64)time(nullptr) * 1000; // milliseconds since epoch
 
     state.rating = rating;
     state.lastReviewedAt = now;
     state.reviewCount++;
+
+    // Compute transient effective ease for Good/Easy interval computation
+    // delta = (2 - level) * 0.15, clamped to [1.3, 2.5]
+    float effectiveEase = state.easeFactor;
+    if (rating == 3 || rating == 4) { // Good or Easy
+        float delta = (2.0f - (float)stars) * 0.15f;
+        effectiveEase = state.easeFactor + delta;
+        // Clamp to SM-2 bounds [1.3, 2.5]
+        if (effectiveEase < 1.3f) effectiveEase = 1.3f;
+        if (effectiveEase > 2.5f) effectiveEase = 2.5f;
+    }
 
     if (rating == 1) { // Again
         state.interval = 0;
@@ -2000,22 +2020,22 @@ void FlashcardSm2Update(FlashcardStudyState& state, int rating) {
         if (state.interval == 0) {
             state.interval = 1;
         } else {
-            state.interval = std::max(1, (int)((float)state.interval * state.easeFactor));
+            state.interval = std::max(1, (int)((float)state.interval * effectiveEase));
         }
         // easeFactor unchanged
     } else if (rating == 4) { // Easy
         if (state.interval == 0) {
             state.interval = 1;
         } else {
-            state.interval = std::max(1, (int)((float)state.interval * state.easeFactor * 1.3f));
+            state.interval = std::max(1, (int)((float)state.interval * effectiveEase * 1.3f));
         }
         state.easeFactor += 0.15f;
     }
 
-    // Clamp ease factor to the SM-2 range [1.3, 2.5]
+    // Clamp stored ease factor to the SM-2 range [1.3, 2.5]
     state.easeFactor = std::max(1.3f, std::min(2.5f, state.easeFactor));
 
     state.nextReviewAt = now + (i64)state.interval * 86400000LL; // interval days * 24*60*60*1000
 
-    logf("[fc] FlashcardSm2Update - new interval=%d ease=%.2f\n", state.interval, state.easeFactor);
+    logf("[fc] FlashcardSm2Update - new interval=%d ease=%.2f (effective=%.2f)\n", state.interval, state.easeFactor, effectiveEase);
 }

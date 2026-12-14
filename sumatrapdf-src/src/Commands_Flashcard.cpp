@@ -1386,7 +1386,7 @@ static void HandleFlashcardRate(MainWindow* win, int rating) {
     if (foundIdx >= 0) {
         state = e.tab->flashcard.studyDoc.states[foundIdx].state;
     }
-    FlashcardSm2Update(state, rating);
+    FlashcardSm2Update(state, rating, card.stars);
 
     // Relearn: rating 1 (Again) reinserts this card at the end of the session
     // queue so it is presented again (matching Anki's relearning behavior).

@@ -223,6 +223,10 @@ export enum ControlCommand {
   // Request: none
   // Response: int32 ok (1=has unsaved annotations, 0=clean), string "dirty\n" or "clean\n"
   TestUnsavedAnnotations = 124,
+  // Test the SM-2 algorithm with specific parameters (for P3 probe).
+  // Request: int32 rating (1=Again, 2=Hard, 3=Good, 4=Easy), int32 stars (0..3), int32 storedEaseFactor (x100, e.g. 200=2.0), int32 storedInterval (days)
+  // Response: int32 ok (1=success), int32 newInterval, int32 newEaseFactor (x100), int32 effectiveEaseFactor (x100)
+  TestFlashcardSm2 = 125,
 }
 
 export type ControlArg = number | string | Uint8Array | ControlArg[];
@@ -594,6 +598,8 @@ if (import.meta.main) {
     cmd = ControlCommand.TestFlashcardSetStars;
   } else if (cmdName === "test-unsaved-annotations") {
     cmd = ControlCommand.TestUnsavedAnnotations;
+  } else if (cmdName === "test-flashcard-sm2") {
+    cmd = ControlCommand.TestFlashcardSm2;
   } else if (cmdName === "test-rate-flashcard") {
     cmd = ControlCommand.TestRateFlashcard;
   } else if (cmdName === "test-create-flashcard") {
@@ -663,6 +669,8 @@ if (import.meta.main) {
         ? [Number(args[0]), Number(args[1])]
         : cmdName === "test-flashcard-set-stars" && args[1] !== undefined
         ? [Number(args[0]), Number(args[1])]
+        : cmdName === "test-flashcard-sm2" && args[3] !== undefined
+        ? [Number(args[0]), Number(args[1]), Number(args[2]), Number(args[3])]
         : cmdName === "set-window-size" && args[0] !== undefined && args[1] !== undefined
           ? [Number(args[0]), Number(args[1])]
           : cmdName === "test-scroll-page" && args[0] !== undefined && args[1] !== undefined
