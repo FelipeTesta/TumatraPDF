@@ -92,106 +92,110 @@ export enum ControlCommand {
   // Flashcard study perf test commands.
   // Rate a flashcard in the current study session: int cardIdx, int rating (1-4)
   TestRateFlashcard = 87,
-  // Create a test flashcard at a specific page: int pageNo, int rating
-  // Creates a flashcard and optionally rates it immediately
+  // Create a test flashcard at a specific page: int pageNo [, int stars=2]
+  // Creates a flashcard with the given star level (0..3)
   TestCreateFlashcard = 88,
+  // Get the total flashcard count in the current document (all pages, not just visible)
+  // Request: none
+  // Response: int32 ok (1=success), int32 count
+  TestFlashcardCount = 89,
   // Flush deferred flashcard bookkeeping (prune/save/sidebar)
-  TestFlushFlashcardBookkeeping = 89,
+  TestFlashcardFlush = 90,
   // Flush flashcard bookkeeping and return detailed stats:
   // Request: int32 mode (0=full flush, 1=save-only)
   // Response: int32 ok, int32 pendingTabCount, int32 stateCount, string studyDocPath
-  TestFlashcardFlush = 90,
+  TestFlashcardFlushDetailed = 91,
   // Test FlashcardVisibleCardIndices helper (flashcard paint perf optimization)
   // Request: none
   // Response: int32 ok (1=passed, 0=failed), string message
-  TestFlashcardVisibleCardIndices = 91,
+  TestFlashcardVisibleCardIndices = 92,
   // Home page geometry probe (ITEM 1-3): returns layout rects, cell sizes, month mapping, hover state
-  TestHomeGeometry = 92,
+  TestHomeGeometry = 93,
   // Resize the main window for responsiveness testing (ITEM D1)
   // Request: int width, int height
   // Response: OK newClientWidth=<w> newClientHeight=<h>
-  SetWindowSize = 93,
+  SetWindowSize = 94,
   // Show the update dialog for testing (modal, runs on UI thread via WM_APP+0x430)
   // Request: int installerExists (0/1)
   // Response: int exitCode, string result (dialog button pressed or error)
-  TestShowUpdateDialog = 94,
+  TestShowUpdateDialog = 95,
   // Create an annotation at a specific point (for testing TC2 virtual→physical pageNo routing)
   // Request: int32 x, int32 y, int32 commandId (CmdCreateAnnotText/CmdCreateAnnotStamp/...)
   // Response: int32 ok (1=created, 0=error), int32 virtualPageNo, int32 physPageNo
-  TestCreateAnnotationAtPoint = 95,
+  TestCreateAnnotationAtPoint = 96,
   // Get canvas info for testing: canvas rect, page rects
   // Request: none
   // Response: int32 ok, int32 canvasX, int32 canvasY, int32 canvasW, int32 canvasH, int32 pageCount, list of page rects [x,y,w,h,pageNo]...
-  TestGetCanvasInfo = 96,
+  TestGetCanvasInfo = 97,
   // Report the REAL main-toolbar button state for a command id (TB_GETBUTTONINFO
   // fsState — the same bits the UI paints). Request: int32 cmdId.
   // Response: int32 exitCode, string "present=%d enabled=%d text=%s"
-  TestToolbarButtonEnabled = 97,
+  TestToolbarButtonEnabled = 98,
   // Flashcard rebar geometry (band cyChild vs wrapped rows vs window heights).
   // Request: none
   // Response: int32 exitCode, string "ok=%d fcOn=%d bandCy=%d rebarWinDy=%d rebarClientDy=%d tbWinDy=%d tbClientDy=%d tbClientDx=%d rows=%d"
-  TestFlashcardRebarInfo = 98,
+  TestFlashcardRebarInfo = 99,
   // Resize the frame window (restores first if maximized). Request: int32 w, int32 h.
   // Response: int32 exitCode, string "ok=%d frameW=%d frameH=%d"
-  TestResizeFrame = 99,
+  TestResizeFrame = 100,
   // Dump session stats rows for testing per-window attribution. Request: none.
   // Response: list of rows [name, readSec, fcSec, fcCards, lastUsedTs, windowId]
-  TestSessionStatsDump = 100,
+  TestSessionStatsDump = 101,
   // Credit reading time for a specific window. Request: int32 windowIndex, int32 seconds.
   // Response: int32 exitCode
-  TestCreditReadingTime = 101,
+  TestCreditReadingTime = 102,
   // Credit study time for a specific window. Request: int32 windowIndex, int32 seconds.
   // Response: int32 exitCode
-  TestCreditStudyTime = 102,
+  TestCreditStudyTime = 103,
   // Credit flashcard card for a specific window. Request: int32 windowIndex.
   // Response: int32 exitCode
-  TestCreditFlashcardCard = 103,
+  TestCreditFlashcardCard = 104,
   // Rename a session group and dump stats to verify migration. Request: string oldName, string newName.
   // Response: list of rows [name, readSec, fcSec, fcCards, lastUsedTs, windowId]
-  TestSessionRenameAndDump = 104,
+  TestSessionRenameAndDump = 105,
   // Flashcard Study Filter dialog: open the filter dialog by POSTING CmdFlashcardFilter.
   // Request: none. Response: int32 exitCode, string "OK posted\n"
-  TestFlashcardFilterOpen = 105,
+  TestFlashcardFilterOpen = 106,
   // Dump the filter dialog state: list of key=value strings. Request: none.
   // Response: list of strings
-  TestFlashcardFilterGetState = 106,
+  TestFlashcardFilterGetState = 107,
   // Toggle the idx-th document checkbox in the session document selector.
   // Request: int32 idx. Response: int32 ok
-  TestFlashcardFilterToggleDoc = 107,
+  TestFlashcardFilterToggleDoc = 108,
   // Set the Session study switch. Request: int32 on (0/1). Response: int32 ok
-  TestFlashcardFilterSetSessionStudy = 108,
+  TestFlashcardFilterSetSessionStudy = 109,
   // Dump the current study order: per entry, [string filePath, int32 cardIdx]. Request: none.
   // Response: list
-  TestFlashcardFilterDumpOrder = 109,
+  TestFlashcardFilterDumpOrder = 110,
   // Get the current flashcard chapter label text (formatted string). Request: none.
   // Response: int32 ok, string labelText ("" when no label / no TOC / page before first bookmark)
-  TestGetChapterLabel = 110,
+  TestGetChapterLabel = 111,
   // Get the raw TOC path levels for the current page. Request: none.
   // Response: int32 ok, list of strings (the ancestor chain, root->item)
-  TestGetChapterPathLevels = 111,
+  TestGetChapterPathLevels = 112,
   // Report the ETA overlay state: handle, visible, rect, caption. Request: none.
   // Response: int32 ok, int32 handle, int32 visible, int32 left, int32 top, int32 right, int32 bottom, string caption
-  TestGetEtaOverlayState = 112,
+  TestGetEtaOverlayState = 113,
   // Report the chapter label overlay state: handle, visible, rect, caption. Request: none.
   // Response: int32 ok, int32 handle, int32 visible, int32 left, int32 top, int32 right, int32 bottom, string caption
-  TestGetChapterOverlayState = 113,
+  TestGetChapterOverlayState = 114,
   // Flashcard toolbar: dump button list order (command IDs) to verify Focus position.
   // Request: none. Response: int32 ok, list of int32 command IDs
-  TestFlashcardToolbarButtons = 115,
+  TestFlashcardToolbarButtons = 116,
   // Flashcard study: get active card rect (screen coords) and viewport rect.
   // Request: none. Response: int32 ok, int32 cardRectL, T, R, B, vpL, T, R, B
-  TestFlashcardActiveCardRect = 116,
+  TestFlashcardActiveCardRect = 117,
   // Scroll the document by a delta. Request: int32 dx, int32 dy.
   // Response: int32 ok, int32 newYOffset
-  TestScrollPage = 117,
+  TestScrollPage = 118,
   // Get the previous chapter's TOC path levels. Request: none.
   // Response: int32 ok, list of strings (the prevLevels ancestor chain)
-  TestGetPreviousChapterPathLevels = 118,
+  TestGetPreviousChapterPathLevels = 119,
   // Sidecar container (.tmt) test hook: drives SidecarRead/Write/Exists/
   // SidecarMigrateLegacy for the ad-hoc-sidecar-container test.
   // Request: string mode ("path"|"migrate"|"exists"|"read"|"roundtrip") [, string name [, string payload]].
   // Response: int32 exitCode, string result.
-  TestSidecarContainer = 119,
+  TestSidecarContainer = 120,
   // Get tab state for a specific tab index in the window's tab list.
   // Request: int32 tabIndex (0-based), int32 cardIndex (card index into
   // tab->flashcard.cards; -1 = no card)
@@ -203,14 +207,14 @@ export enum ControlCommand {
   // (pageOnScreen is the page rect in viewport coords for the current virtual page;
   // cardX..cardY2 are the card's rect in VIEWPORT coords, computed as
   // dm->CvtToScreen(cardVirtualPage, card.bounds))
-  TestGetTabState = 120,
+  TestGetTabState = 121,
   // Autoroller state/control (test-only). Request: optional int32 action
   // (absent/0 = read, 1 = switch to Autoroller mode and start, 2 = stop, 3 = switch back to Autoscroll).
   // Response: ok, autorollerMode, active, lineY, lineSpeed, cycleCount, etaMinutes,
   //           posY, vpDy, contTop, contBottom (canvas-client geometry),
   //           slotRect[4], autoscrollBtnRect[4], timerCheckRect[4], timerEditRect[4] (toolbar-client),
   //           buttonLabel (string, leading pad spaces trimmed)
-  TestAutorollerState = 121,
+  TestAutorollerState = 122,
 }
 
 export type ControlArg = number | string | Uint8Array | ControlArg[];
@@ -576,6 +580,8 @@ if (import.meta.main) {
     cmd = ControlCommand.TestFlashcardVisibleCardIndices;
   } else if (cmdName === "test-flashcard-flush") {
     cmd = ControlCommand.TestFlashcardFlush;
+  } else if (cmdName === "test-flashcard-count") {
+    cmd = ControlCommand.TestFlashcardCount;
   } else if (cmdName === "test-rate-flashcard") {
     cmd = ControlCommand.TestRateFlashcard;
   } else if (cmdName === "test-create-flashcard") {

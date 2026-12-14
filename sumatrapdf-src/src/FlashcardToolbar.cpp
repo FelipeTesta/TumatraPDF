@@ -2006,7 +2006,7 @@ static int ImportAnnotDoImport(ImportDialog* d) {
             }
 
             // Create the flashcard Highlight annotation with identical quad points
-            Annotation* newAnnot = FlashcardCreateHighlightAnnot(engine, pageNo, rects, 0);
+            Annotation* newAnnot = FlashcardCreateHighlightAnnot(engine, pageNo, rects, 0, 2);
             if (newAnnot) {
                 created++;
                 seenThisRun.Append({pageNo, bounds});

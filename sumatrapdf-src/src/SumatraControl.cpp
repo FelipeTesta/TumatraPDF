@@ -2188,7 +2188,7 @@ static void ExecuteControlRequest(ControlRequest* req) {
             Vec<RectF> rects;
             rects.Append(rect);
             u64 groupToken = 0; // single-page card
-            Annotation* annot = FlashcardCreateHighlightAnnot(engine, pageNo, rects, groupToken);
+            Annotation* annot = FlashcardCreateHighlightAnnot(engine, pageNo, rects, groupToken, 2);
             if (!annot) {
                 AppendError(req, "TestCreateFlashcard failed to create annotation");
                 break;

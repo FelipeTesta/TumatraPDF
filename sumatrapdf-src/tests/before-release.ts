@@ -16,6 +16,9 @@ export async function testit(opts?: { silent?: boolean }): Promise<void> {
   // '5' / numpad 5 trigger Flashcard Focus (recenter active card)
   const { testit: fcShortcutFocus } = await import("./ad-hoc-fc-shortcut-focus.ts");
   await fcShortcutFocus();
+  // fc-ranking format core probe (format, parser, writer, cross-page, legacy compat)
+  const { testit: fcRankingFormat } = await import("./ad-hoc-fc-ranking-format.ts");
+  await fcRankingFormat();
 }
 
 if (import.meta.main) {

@@ -1836,7 +1836,7 @@ bool HandleCommandFlashcard(MainWindow* win, int cmd) {
                     if (pageNo != sel.pageNo) continue;
                     rects.Append(sel.rect);
                 }
-                annot = FlashcardCreateHighlightAnnot(engine, pageNo, rects, groupToken);
+                annot = FlashcardCreateHighlightAnnot(engine, pageNo, rects, groupToken, 2);
             }
 
             if (annot) {

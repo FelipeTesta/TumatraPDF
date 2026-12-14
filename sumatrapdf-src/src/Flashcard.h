@@ -20,6 +20,7 @@ struct FlashcardPageGroup {
     int pageNo = -1;  // 1-based PHYSICAL page number
     RectF bounds;     // union bbox of this page's mask rects, PAGE coords
     Vec<RectF> rects; // per quad-point subrects, PAGE coords
+    int annotId = -1; // MuPDF annotation object number for this page's annot
 };
 
 // Flashcard — represents a card saved as a PDF Highlight annotation.
@@ -37,6 +38,7 @@ struct Flashcard {
     // for the common single-page card). pageNo/bounds/rects above always
     // describe the PRIMARY page; study masks every page here at once.
     Vec<FlashcardPageGroup> extraPages;
+    int stars = 2;    // importance level: 0=dash/lowest, 1/2/3=stars; default 2 (absent suffix)
 };
 
 // FlashcardStudyState — per-card study progress (stored in external JSON)
@@ -96,6 +98,8 @@ struct FcListRow {
     int rating = 0;       // last rating 1-4 (0 = new)
     int interval = 0;     // SM-2 interval in days
     i64 nextReviewAt = 0; // timestamp (ms)
+    int stars = 2;        // importance level: 0=dash/lowest, 1/2/3=stars; default 2
+    WindowTab* tab = nullptr; // source tab (for session List tab-switch)
 };
 
 // Load flashcards from PDF annotations in the current document
@@ -124,8 +128,8 @@ Vec<int> FlashcardVisibleCardIndices(const DisplayModel* dm, const Vec<Flashcard
 // (author/color/opacity per the flashcard recipe). groupToken != 0 tags the
 // annotation as part of a cross-page cloze (encoded in the author) so all of
 // its pages re-group into one card. Used by CmdFlashcardAdd and the import
-// merge.
-Annotation* FlashcardCreateHighlightAnnot(EngineBase* engine, int pageNo, Vec<RectF>& rects, u64 groupToken = 0);
+// merge. stars: importance level 0..3; default 2 = omit suffix (backward compat).
+Annotation* FlashcardCreateHighlightAnnot(EngineBase* engine, int pageNo, Vec<RectF>& rects, u64 groupToken = 0, int stars = 2);
 
 // Stable card key: FNV-1a hash of page + quantized bounds. Matches the key
 // computed during FlashcardLoadFromDocument (used to find the card for an
