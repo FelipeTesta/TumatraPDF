@@ -82,6 +82,10 @@ struct FlashcardTabState {
     Str filterExpr;
     bool filterEnabled = true; // ON/OFF switch (keeps the expression)
     bool cardsLoaded = false;  // lazy: true once FlashcardLoadFromDocument ran
+    // Star level filter: which importance levels (0..3) are included in the study queue.
+    // Bit 0 = level 0 (dash), Bit 1 = level 1, Bit 2 = level 2 (default), Bit 3 = level 3.
+    // Default: all included (0xF). A card with no level (stars=2) uses level 2.
+    uint8_t starFilterMask = 0xF;
     // Per-page card index: physical page number (1-based) -> list of card indices
     // that have a mask on that page (primary or extraPages). Built by
     // FlashcardBuildPageIndex() when cards are loaded. Invalidated when

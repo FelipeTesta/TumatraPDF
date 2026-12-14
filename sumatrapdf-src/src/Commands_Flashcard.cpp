@@ -278,9 +278,17 @@ static void CollectTabCards(MainWindow* win, WindowTab* tab, i64 now, Vec<Flashc
         int leftColumn = 2 * physicalPageNo - 1;
         return virtualPageInFilter(leftColumn) || virtualPageInFilter(leftColumn + 1);
     };
+    // Star level filter: check if card's stars level is included in the tab's starFilterMask
+    auto starInFilter = [&](int stars) {
+        return (tab->flashcard.starFilterMask & (1 << stars)) != 0;
+    };
     int nBefore = len(newCards) + len(dueCards);
     for (int i = 0; i < len(tab->flashcard.cards); i++) {
         Flashcard& card = tab->flashcard.cards[i];
+        // Star level filter: skip cards whose star level is not included
+        if (!starInFilter(card.stars)) {
+            continue;
+        }
         if (filtered) {
             bool ok = pageInFilter(card.pageNo);
             for (int k = 0; !ok && k < len(card.extraPages); k++) {

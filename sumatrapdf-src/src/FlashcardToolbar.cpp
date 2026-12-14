@@ -2943,6 +2943,7 @@ enum {
     IDC_FC_FILTER_EDIT = 60001,
     IDC_FC_FILTER_LIST = 60002,
     IDC_FC_FILTER_SESSION_DOCS = 60003,
+    IDC_FC_FILTER_STARS = 60004,
 };
 
 struct FilterBookmarkItem {
@@ -2959,18 +2960,23 @@ struct FilterOptionsDialog {
     HWND hwndEdit = nullptr;
     HWND hwndList = nullptr;        // bookmark listbox (owner-drawn)
     HWND hwndListSession = nullptr; // session document listbox (owner-drawn)
+    HWND hwndListStars = nullptr;   // star level selector listbox (owner-drawn)
     Vec<FilterBookmarkItem> bmItems;
     Vec<bool> bmChecked;
     Vec<Str> sessionDocPaths;      // document paths of the session's loaded PDF tabs
     Vec<Str> sessionDocNames;      // base file name of each session doc (for display only)
     Vec<int> sessionDocCardCounts; // number of cards in each session doc (computed at build time)
     Vec<bool> sessionDocChecked;   // which session docs are selected for study (ALL true on open)
+    // Star level filter checkboxes (0=dash, 1=1star, 2=2stars, 3=3stars)
+    bool starsChecked[4] = {true, true, true, true}; // all included by default
     // INVARIANT: at least one session doc stays checked. An empty selection would silently
     // fall back to "current document" scope (BuildFilteredStudyOrder honours sessionDocSelection
     // only when it is non-empty), so unchecking the last doc is a no-op.
     RECT rcCrossDoc{};
     RECT rcSessionCaption{}; // "Documents in session:" caption
     RECT rcListSession{};    // session document listbox rect
+    RECT rcStarsCaption{};   // "Stars:" caption
+    RECT rcListStars{};      // star level selector listbox rect
     RECT rcEditCaption{}, rcListCaption{};
     RECT rcToggle{}, rcClear{}, rcApply{};
     int holdingClear = 0; // 0 none, 1 holding the Clear button
@@ -3052,6 +3058,14 @@ static void FilterBuildBookmarkItems(FilterOptionsDialog* d) {
         d->bmChecked.Append(false);
     }
     logf("[fc] Filter - bookmark mirror: %d items\n", len(d->bmItems));
+}
+
+// Initialize star level filter checkboxes from the tab's starFilterMask
+static void FilterInitStarsChecked(FilterOptionsDialog* d) {
+    uint8_t mask = d->tab->flashcard.starFilterMask;
+    for (int i = 0; i < 4; i++) {
+        d->starsChecked[i] = (mask & (1 << i)) != 0;
+    }
 }
 
 // Card count of one session-doc tab: cheap and exact when the tab's cards are
@@ -3343,6 +3357,14 @@ static void FilterOptionsLayout(FilterOptionsDialog* d) {
         MoveWindow(d->hwndListSession, pad, y, w - 2 * pad, listSessionH, TRUE);
     }
     y += listSessionH + DpiScale(d->hwnd, 10);
+    // Star level selector: caption + owner-drawn checkbox list
+    d->rcStarsCaption = {pad, y, w - pad, y + capDy};
+    y += capDy + DpiScale(d->hwnd, 4);
+    int listStarsH = DpiScale(d->hwnd, 4 * 24); // 4 star level rows
+    if (d->hwndListStars) {
+        MoveWindow(d->hwndListStars, pad, y, w - 2 * pad, listStarsH, TRUE);
+    }
+    y += listStarsH + DpiScale(d->hwnd, 10);
     d->rcEditCaption = {pad, y, w - pad, y + capDy};
     y += capDy + DpiScale(d->hwnd, 4);
     if (d->hwndEdit) {
@@ -3417,6 +3439,10 @@ static void FilterOptionsPaint(FilterOptionsDialog* d) {
               DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     DrawTextW(hdc, L"Chapters (bookmarks) — checking injects the range into the filter", -1, &d->rcListCaption,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    // Star level selector caption
+    SetTextColor(hdc, ThemeWindowDarkerTextColor());
+    DrawTextW(hdc, L"Stars — uncheck to exclude cards of that level from study", -1,
+              &d->rcStarsCaption, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     // bottom buttons
     bool filterOn = d->tab->flashcard.filterEnabled;
@@ -3498,6 +3524,41 @@ static void FilterDrawSessionDocItem(FilterOptionsDialog* d, const DRAWITEMSTRUC
     SelectObject(hdc, oldFont);
 }
 
+// Owner-draw one star level row: checkbox + level label (0=dash, 1=★, 2=★★, 3=★★★)
+static void FilterDrawStarsItem(FilterOptionsDialog* d, const DRAWITEMSTRUCT* dis) {
+    int idx = (int)dis->itemID;
+    if (idx < 0 || idx >= 4) {
+        return;
+    }
+    HDC hdc = dis->hDC;
+    RECT rc = dis->rcItem;
+    FlashcardFillBg(hdc, rc, ThemeWindowBackgroundColor());
+    HFONT font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    HFONT oldFont = (HFONT)SelectObject(hdc, font);
+    int boxSide = DpiScale(d->hwnd, 14);
+    FilterDrawCheckbox(d->hwnd, hdc, rc.left + DpiScale(d->hwnd, 6), rc.top + (rc.bottom - rc.top - boxSide) / 2,
+                       d->starsChecked[idx]);
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, ThemeWindowTextColor());
+    // level label
+    WCHAR label[32];
+    if (idx == 0) {
+        wcscpy_s(label, L"0  (dash / lowest)");
+    } else {
+        // build star string
+        WCHAR stars[4] = {0};
+        for (int i = 0; i < idx; i++) {
+            stars[i] = 0x2605; // ★
+        }
+        swprintf_s(label, L"%d  %s", idx, stars);
+    }
+    RECT rcText = rc;
+    rcText.left += DpiScale(d->hwnd, 6) + boxSide + DpiScale(d->hwnd, 8);
+    rcText.right -= DpiScale(d->hwnd, 8);
+    DrawTextW(hdc, label, -1, &rcText, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    SelectObject(hdc, oldFont);
+}
+
 // Enter in the edit applies; Esc closes the dialog
 static LRESULT CALLBACK FilterEditProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_KEYDOWN && wp == VK_RETURN) {
@@ -3553,7 +3614,7 @@ static LRESULT CALLBACK FilterOptionsWndProc(HWND hwnd, UINT msg, WPARAM wp, LPA
             return 0;
         case WM_MEASUREITEM: {
             MEASUREITEMSTRUCT* mis = (MEASUREITEMSTRUCT*)lp;
-            if (mis->CtlID == IDC_FC_FILTER_LIST || mis->CtlID == IDC_FC_FILTER_SESSION_DOCS) {
+            if (mis->CtlID == IDC_FC_FILTER_LIST || mis->CtlID == IDC_FC_FILTER_SESSION_DOCS || mis->CtlID == IDC_FC_FILTER_STARS) {
                 mis->itemHeight = DpiScale(hwnd, 24);
                 return TRUE;
             }
@@ -3567,6 +3628,10 @@ static LRESULT CALLBACK FilterOptionsWndProc(HWND hwnd, UINT msg, WPARAM wp, LPA
             }
             if (dis->CtlID == IDC_FC_FILTER_SESSION_DOCS) {
                 FilterDrawSessionDocItem(d, dis);
+                return TRUE;
+            }
+            if (dis->CtlID == IDC_FC_FILTER_STARS) {
+                FilterDrawStarsItem(d, dis);
                 return TRUE;
             }
             break;
@@ -3590,6 +3655,25 @@ static LRESULT CALLBACK FilterOptionsWndProc(HWND hwnd, UINT msg, WPARAM wp, LPA
                     FilterToggleSessionDoc(d, sel);
                 }
                 SendMessageW(d->hwndListSession, LB_SETCURSEL, (WPARAM)-1, 0);
+                return 0;
+            }
+            if (id == IDC_FC_FILTER_STARS && code == LBN_SELCHANGE) {
+                int sel = (int)SendMessageW(d->hwndListStars, LB_GETCURSEL, 0, 0);
+                if (sel >= 0 && sel < 4) {
+                    d->starsChecked[sel] = !d->starsChecked[sel];
+                    // Update the tab's starFilterMask
+                    uint8_t mask = 0;
+                    for (int i = 0; i < 4; i++) {
+                        if (d->starsChecked[i]) {
+                            mask |= (1 << i);
+                        }
+                    }
+                    d->tab->flashcard.starFilterMask = mask;
+                    // Rebuild study order immediately
+                    FilterApplyText(d);
+                    InvalidateRect(d->hwndListStars, nullptr, FALSE);
+                }
+                SendMessageW(d->hwndListStars, LB_SETCURSEL, (WPARAM)-1, 0);
                 return 0;
             }
             break;
@@ -3705,6 +3789,12 @@ void FlashcardFilterOptionsDialog(MainWindow* win) {
     SendMessageW(dlg.hwndList, WM_SETFONT, (WPARAM)font, TRUE);
     SendMessageW(dlg.hwndListSession, WM_SETFONT, (WPARAM)font, TRUE);
 
+    // Star level selector listbox (owner-drawn checkboxes for levels 0..3)
+    dlg.hwndListStars = CreateWindowExW(0, L"LISTBOX", nullptr,
+                                        WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT | WS_TABSTOP,
+                                        0, 0, 0, 0, hwnd, (HMENU)IDC_FC_FILTER_STARS, hinst, nullptr);
+    SendMessageW(dlg.hwndListStars, WM_SETFONT, (WPARAM)font, TRUE);
+
     FilterBuildBookmarkItems(&dlg);
     for (int i = 0; i < len(dlg.bmItems); i++) {
         SendMessageW(dlg.hwndList, LB_ADDSTRING, 0, (LPARAM)L"");
@@ -3713,6 +3803,11 @@ void FlashcardFilterOptionsDialog(MainWindow* win) {
     for (int i = 0; i < len(dlg.sessionDocPaths); i++) {
         SendMessageW(dlg.hwndListSession, LB_ADDSTRING, 0, (LPARAM)L"");
     }
+    // Star level selector: 4 items (0=dash, 1=1star, 2=2stars, 3=3stars)
+    for (int i = 0; i < 4; i++) {
+        SendMessageW(dlg.hwndListStars, LB_ADDSTRING, 0, (LPARAM)L"");
+    }
+    FilterInitStarsChecked(&dlg);
     // preset the expression with the tab's current filter
     FilterSetEditText(dlg.hwndEdit, tab->flashcard.filterExpr);
 
