@@ -1288,6 +1288,7 @@ function test_util_files()
     "PdfDarkModeOklab.cpp",
     "PdfDarkModeImageClassifier_ut.cpp",
     "PdfDarkModeOklab_ut.cpp",
+    "Flashcard_ut.cpp",
   })
   files {
     "src/tools/test_util.cpp",
