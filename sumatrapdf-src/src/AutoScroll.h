@@ -42,6 +42,10 @@ void RecalcAutoScrollEta(MainWindow* win);
 // Calculate effective scroll speed in pixels per second
 float AutoScrollPxPerSec(MainWindow* win);
 
+// Show the "timer done" overlay (centered "∴" glyph for 3s) when the
+// auto-scroll or study session timer expires.
+void ShowTimerDoneOverlay(MainWindow* win);
+
 // --- Autoroller feature ---
 // Toggle Autoroller mode on/off (branches on win->autoScroll.autorollerMode)
 void AutorollerToggle(MainWindow* win);
@@ -58,6 +62,12 @@ void RecalcAutorollerEta(MainWindow* win);
 // Report the Autoroller geometry (canvas-client space): lineY, posY (viewPort.y = the continuous
 // reading position), vpDy, and the continuation's draw rect (contTop/contBottom; equal when empty).
 void AutorollerGetGeometry(MainWindow* win, int& lineY, int& posY, int& vpDy, int& contTop, int& contBottom);
+
+// Wheel / arrow-key input during the Autoroller drives the CUT by direction (a speed/direction
+// control, NOT a pause): scroll down (negative wheel delta) accelerates the cut, scroll up
+// (positive) reverts it, bounded at the cycle's start. The view itself never moves, so the band's
+// x-anchor stays valid.
+void AutorollerWheelDelta(MainWindow* win, int wheelDelta);
 
 // One page's contribution to the continuation band: the page's rect anchored into the preview
 // space (feeds GetTileOnScreen / the render request) and the draw rect (clipped above the line).

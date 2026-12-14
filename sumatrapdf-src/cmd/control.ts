@@ -211,6 +211,10 @@ export enum ControlCommand {
   //           slotRect[4], autoscrollBtnRect[4], timerCheckRect[4], timerEditRect[4] (toolbar-client),
   //           buttonLabel (string, leading pad spaces trimmed)
   TestAutorollerState = 121,
+  // Merged study/auto-scroll timer state (test-only). Request: none.
+  // Response: ok, timerEnabled, timerMinutes, elapsedMs, currentMode
+  // (0=none, 1=study, 2=autoscroll, 3=autoroller), progressBarVisible
+  TestStudyTimerState = 122,
 }
 
 export type ControlArg = number | string | Uint8Array | ControlArg[];

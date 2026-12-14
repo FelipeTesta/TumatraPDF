@@ -70,63 +70,6 @@ static int FlashcardMeasureTimerTrioDx(MainWindow* /*win*/, HWND hwndToolbar) {
     return gap + ctrlH + gap + lbl.dx + gap + editW;
 }
 
-// Lay the trio out inside the Study button (copy of the autoscroll trio
-// layout): measure the pieces, hide the group when the anchor is missing or
-// too narrow, else place checkbox | label | edit left-to-right from the
-// button's left edge.
-static void FlashcardPositionTimerTrio(MainWindow* win) {
-    HWND hwndToolbar = win->flashcard.hwndToolbarFlashcard;
-    HWND hwndCheck = win->flashcard.hwndStudyTimerCheck;
-    HWND hwndLabel = win->flashcard.hwndStudyTimerLabel;
-    HWND hwndEdit = win->flashcard.hwndStudyTimerEdit;
-    if (!hwndToolbar || !hwndCheck || !hwndLabel || !hwndEdit) {
-        return;
-    }
-    Rect anchor = TbGetRectForCmd(hwndToolbar, CmdFlashcardStudy);
-    int gap = DpiScale(hwndToolbar, gToolbarTokens.ctrlGapX);
-    int ctrlH = DpiScale(hwndToolbar, gToolbarTokens.ctrlH);
-    Size editSz = HwndMeasureText(hwndEdit, "8888");
-    int editW = std::max(editSz.dx, DpiScale(hwndToolbar, 20));
-    Size labelSz = HwndMeasureText(hwndLabel, "Timer:");
-    int trioDx = gap + ctrlH + gap + labelSz.dx + gap + editW;
-    int margin = DpiScale(hwndToolbar, 4);
-    bool show = !anchor.IsEmpty() && anchor.dx >= trioDx + margin;
-    if (show) {
-        int y = anchor.y + (anchor.dy - ctrlH) / 2;
-        int x = anchor.x + gap;
-        MoveWindow(hwndCheck, x, y, ctrlH, ctrlH, TRUE);
-        x += ctrlH + gap;
-        MoveWindow(hwndLabel, x, y, labelSz.dx, ctrlH, TRUE);
-        x += labelSz.dx + gap;
-        MoveWindow(hwndEdit, x, y, editW, ctrlH, TRUE);
-    }
-    // one-shot witness for the E2E probe: in-proc geometry of anchor + trio
-    // (cross-process TB_GET* queries are unreliable — marshalling)
-    static bool logged = false;
-    if (!logged) {
-        logged = true;
-        RECT rcChk{}, rcLbl{}, rcEdt{};
-        GetWindowRect(hwndCheck, &rcChk);
-        GetWindowRect(hwndLabel, &rcLbl);
-        GetWindowRect(hwndEdit, &rcEdt);
-        MapWindowPoints(HWND_DESKTOP, hwndToolbar, (LPPOINT)&rcChk, 2);
-        MapWindowPoints(HWND_DESKTOP, hwndToolbar, (LPPOINT)&rcLbl, 2);
-        MapWindowPoints(HWND_DESKTOP, hwndToolbar, (LPPOINT)&rcEdt, 2);
-        logf("[fc] trio: anchor=(%d,%d %dx%d) trioDx=%d show=%d\n", anchor.x, anchor.y, anchor.dx, anchor.dy, trioDx,
-             show ? 1 : 0);
-        logf("[fc] trio: check=(%d,%d %dx%d) label=(%d,%d %dx%d) edit=(%d,%d %dx%d) [toolbar-client]\n", rcChk.left,
-             rcChk.top, rcChk.right - rcChk.left, rcChk.bottom - rcChk.top, rcLbl.left, rcLbl.top,
-             rcLbl.right - rcLbl.left, rcLbl.bottom - rcLbl.top, rcEdt.left, rcEdt.top, rcEdt.right - rcEdt.left,
-             rcEdt.bottom - rcEdt.top);
-    }
-    for (HWND h : {hwndCheck, hwndLabel, hwndEdit}) {
-        bool visible = IsWindowVisible(h) != FALSE;
-        if (visible != show) {
-            ShowWindow(h, show ? SW_SHOW : SW_HIDE);
-        }
-    }
-}
-
 // Rebar-side custom draw for the flashcard toolbar: themed text colors, bold
 // for checked toggles, and the labels re-drawn CENTERED (horizontally AND
 // vertically — design-system rule) in the POSTPAINT, the way the main
@@ -280,7 +223,6 @@ static LRESULT CALLBACK FlashcardReBarSubclassProc(HWND hWnd, UINT uMsg, WPARAM 
         LRESULT res = DefSubclassProc(hWnd, uMsg, wParam, lParam);
         MainWindow* win = FindMainWindowByHwnd(hWnd);
         if (win && win->flashcard.hwndToolbarFlashcard && !win->isBeingClosed) {
-            FlashcardPositionTimerTrio(win);
             // The flashcard toolbar is NOT subclassed with WndProcToolbar, so
             // nothing else re-fits the band when the toolbar wraps on a narrow
             // window: do it here (same helper as the main toolbar — writes only
@@ -365,68 +307,12 @@ static LRESULT CALLBACK FlashcardToolbarSubclassProc(HWND hwnd, UINT msg, WPARAM
     }
     if (WM_SIZE == msg) {
         LRESULT res = DefSubclassProc(hwnd, msg, wp, lp);
-        MainWindow* win = FindMainWindowByHwnd(hwnd);
-        if (win && win->flashcard.hwndToolbarFlashcard == hwnd && !win->isBeingClosed) {
-            FlashcardPositionTimerTrio(win);
-        }
         return res;
     }
     if (WM_NCDESTROY == msg) {
         RemoveWindowSubclass(hwnd, FlashcardToolbarSubclassProc, uIdSubclass);
     }
     return DefSubclassProc(hwnd, msg, wp, lp);
-}
-
-// Create the session-timer controls (checkbox + "Timer:" label + minutes
-// edit) as children of the flashcard toolbar, laid out INSIDE the Study
-// button (autoscroll trio format). Positions are finalized by
-// FlashcardPositionTimerTrio.
-void FlashcardCreateStudyTimerControls(MainWindow* win) {
-    if (win->flashcard.hwndStudyTimerCheck) {
-        return; // already created
-    }
-    HWND hwndToolbar = win->flashcard.hwndToolbarFlashcard;
-    if (!hwndToolbar) {
-        return;
-    }
-    Rect r = TbGetRectForCmd(hwndToolbar, CmdFlashcardStudy);
-    HFONT font = (HFONT)SendMessageW(hwndToolbar, WM_GETFONT, 0, 0);
-    if (!font) {
-        font = GetDefaultGuiFontOfSize(GetAppFontSize(win->hwndFrame));
-    }
-    auto* h = GetModuleHandle(nullptr);
-
-    const int ctrlGapX = DpiScale(hwndToolbar, gToolbarTokens.ctrlGapX);
-    const int ctrlH = DpiScale(hwndToolbar, gToolbarTokens.ctrlH);
-    const int labelW = DpiScale(hwndToolbar, 40);
-
-    // Checkbox: left-aligned inside the Study button, vertically centered
-    win->flashcard.hwndStudyTimerCheck = CreateWindowExW(
-        0, L"Button", L"", BS_CHECKBOX | WS_CHILD | WS_VISIBLE, r.x + ctrlGapX, r.y + (r.dy - ctrlH) / 2, ctrlH, ctrlH,
-        hwndToolbar, (HMENU)(INT_PTR)CmdFlashcardStudyTimerToggle, h, nullptr);
-
-    // Static "Timer:" label: right of the checkbox
-    win->flashcard.hwndStudyTimerLabel =
-        CreateWindowExW(0, WC_STATICW, L"Timer:", SS_CENTER | WS_CHILD | WS_VISIBLE, r.x + ctrlGapX + ctrlH + ctrlGapX,
-                        r.y, labelW, r.dy, hwndToolbar, nullptr, h, nullptr);
-
-    // Minutes edit: right of the label, into the remaining button width
-    int editX = r.x + ctrlGapX + ctrlH + 2 * ctrlGapX + labelW;
-    int editW = std::max(r.dx - (editX - r.x) - ctrlGapX, 20);
-    win->flashcard.hwndStudyTimerEdit = CreateWindowExW(
-        0, WC_EDITW, L"30", ES_NUMBER | ES_AUTOHSCROLL | ES_CENTER | WS_CHILD | WS_VISIBLE, editX,
-        r.y + (r.dy - ctrlH) / 2, editW, ctrlH, hwndToolbar, (HMENU)(INT_PTR)CmdFlashcardStudyTimerEdit, h, nullptr);
-
-    SetWindowFont(win->flashcard.hwndStudyTimerCheck, font, FALSE);
-    SetWindowFont(win->flashcard.hwndStudyTimerLabel, font, FALSE);
-    SetWindowFont(win->flashcard.hwndStudyTimerEdit, font, FALSE);
-
-    // Initialize from state
-    CheckDlgButton(hwndToolbar, CmdFlashcardStudyTimerToggle,
-                   win->flashcard.studyTimerEnabled ? BST_CHECKED : BST_UNCHECKED);
-    SetWindowTextW(win->flashcard.hwndStudyTimerEdit, ToWStrTemp(fmt("%u", win->flashcard.studyTimerMinutesSetting)).s);
-
-    FlashcardPositionTimerTrio(win);
 }
 
 void FlashcardToolbarCreate(MainWindow* win) {
@@ -616,11 +502,6 @@ void FlashcardToolbarCreate(MainWindow* win) {
     // (rebar-side theming + subclasses were installed right after the toolbar
     // was created, BEFORE TbAddButtons — see above)
 
-    // Create study timer controls (checkbox + label + minutes edit) inside the
-    // Study button — MUST come after the assignments above: the function
-    // reads win->flashcard.hwndToolbarFlashcard as its parent
-    FlashcardCreateStudyTimerControls(win);
-
     logf("[fc] FlashcardToolbarCreate - toolbar created with %d buttons\n", kFlashcardToolbarButtonsCount);
 
     // Update the card count label
@@ -638,10 +519,6 @@ void FlashcardToolbarDestroy(MainWindow* win) {
     win->flashcard.hwndToolbarFlashcard = nullptr;
     DestroyWindow(win->flashcard.hwndReBarFlashcard);
     win->flashcard.hwndReBarFlashcard = nullptr;
-    // Timer trio dies with the toolbar (children); drop the stale pointers
-    win->flashcard.hwndStudyTimerCheck = nullptr;
-    win->flashcard.hwndStudyTimerLabel = nullptr;
-    win->flashcard.hwndStudyTimerEdit = nullptr;
 
     logf("[fc] FlashcardToolbarDestroy - done\n");
     logf("[fc] FlashcardToolbarDestroy: destroyed secondary toolbar\n");
@@ -695,9 +572,6 @@ void FlashcardToolbarUpdateCount(MainWindow* win) {
     bi.dwMask = TBIF_TEXT;
     bi.pszText = (WCHAR*)CWStrTemp(ToWStrTemp(Str(text)));
     SendMessageW(win->flashcard.hwndToolbarFlashcard, TB_SETBUTTONINFOW, 0, (LPARAM)&bi);
-    // the count button's width change reflows the row: keep the trio inside
-    // the (moved) Study button
-    FlashcardPositionTimerTrio(win);
 }
 
 // Reflect study/reveal state on the toolbar buttons (checked = active).

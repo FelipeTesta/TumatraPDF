@@ -576,6 +576,11 @@ enum class ControlCmd : u16 {
     // Response: int32 ok, int32 autorollerMode, int32 active, int32 lineY, int32 lineSpeed, int32 cycleCount, int32
     // continuationPage
     TestAutorollerState = 121,
+    // Report the merged study/auto-scroll timer state for testing.
+    // Request: none
+    // Response: int32 ok, int32 timerEnabled, int32 timerMinutes, int32 elapsedMs, int32 currentMode
+    // (0=none, 1=study, 2=autoscroll, 3=autoroller), int32 progressBarVisible
+    TestStudyTimerState = 122,
 };
 
 enum class ControlArgType : u16 {
@@ -879,6 +884,12 @@ static int ToolbarButtonEnabledOnUiThread(void* p) {
         return 1;
     }
     HWND hwnd = win->hwndToolbar;
+    // First check if the button exists using TB_COMMANDTOINDEX to avoid
+    // TB_GETBUTTONINFOW returning -1 and triggering ReportDebugIf in debug builds.
+    int idx = (int)SendMessageW(hwnd, TB_COMMANDTOINDEX, c->cmdId, 0);
+    if (idx < 0) {
+        return 0; // not present
+    }
     TBBUTTONINFOW bi{};
     bi.cbSize = sizeof(bi);
     bi.dwMask = TBIF_COMMAND | TBIF_STATE | TBIF_TEXT;
@@ -3451,6 +3462,43 @@ static void ExecuteControlRequest(ControlRequest* req) {
                 AppendArgInt(req->results, partsD[i].draw.dx);
                 AppendArgInt(req->results, partsD[i].draw.dy);
             }
+            // the mode dropdown as the right-click builds it (Toolbar.cpp): items + checked flags
+            AppendArgString(req->results, "Autoscroll");
+            AppendArgInt(req->results, win->autoScroll.autorollerMode ? 0 : 1); // checked when autoscroll mode
+            AppendArgString(req->results, "Autoroller");
+            AppendArgInt(req->results, win->autoScroll.autorollerMode ? 1 : 0); // checked when autoroller mode
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestStudyTimerState: {
+            // Report the merged study/auto-scroll timer state for testing.
+            // Request: none
+            // Response: int32 ok, int32 timerEnabled, int32 timerMinutes, int32 elapsedMs, int32 currentMode
+            // (0=none, 1=study, 2=autoscroll, 3=autoroller), int32 progressBarVisible
+            if (len(gWindows) == 0) {
+                AppendError(req, "TestStudyTimerState no-window");
+                break;
+            }
+            MainWindow* win = gWindows[0];
+            AppendArgInt(req->results, 1); // ok
+            AppendArgInt(req->results, win->autoScroll.timerEnabled ? 1 : 0);
+            AppendArgInt(req->results, (int)win->autoScroll.timerMinutes);
+            int elapsedMs = 0;
+            if (win->autoScroll.timerMinutes > 0 && win->autoScroll.startTick > 0) {
+                elapsedMs = (int)(GetTickCount64() - win->autoScroll.startTick);
+            }
+            AppendArgInt(req->results, elapsedMs);
+            int currentMode = 0; // 0=none, 1=study, 2=autoscroll, 3=autoroller
+            if (win->flashcard.studyMode) {
+                currentMode = 1;
+            } else if (win->autoScroll.active) {
+                currentMode = win->autoScroll.autorollerMode ? 3 : 2;
+            }
+            AppendArgInt(req->results, currentMode);
+            // Progress bar is visible only in study mode with timer enabled
+            int progressBarVisible = (win->flashcard.studyMode && win->autoScroll.timerMinutes > 0 && FlashcardStudyProgressVisible(win)) ? 1 : 0;
+            AppendArgInt(req->results, progressBarVisible);
             AppendArgEnd(req->results);
             break;
         }

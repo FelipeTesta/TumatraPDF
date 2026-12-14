@@ -5803,6 +5803,12 @@ static bool FitContentWheelFlipsPage(DisplayModel* dm) {
 }
 
 static LRESULT CanvasOnMouseWheel(MainWindow* win, UINT msg, WPARAM wp, LPARAM lp) {
+    // Autoroller: the wheel drives the cut by direction and is CONSUMED here - the view must not
+    // move (the band is anchored to the view's x), so no document scroll happens.
+    if (win->autoScroll.autorollerMode && win->autoScroll.active) {
+        AutorollerWheelDelta(win, (int)(short)HIWORD(wp));
+        return 0;
+    }
     // Scroll the ToC sidebar, if it's visible and the cursor is in it
     if (win->uiState.tocVisible && HwndIsCursorOverWindow(win->tocTreeView->hwnd) && !gWheelMsgRedirect) {
         // Note: hwndTocTree's window procedure doesn't always handle
@@ -6925,15 +6931,15 @@ static void OnTimer(MainWindow* win, HWND hwnd, WPARAM timerId) {
             break;
 
         case kContinuousAutoScrollTimerID:
-            if (win->autoScroll.autorollerMode) {
+            // Merged timer: route to the appropriate handler based on active mode.
+            // Study mode takes precedence (mutually exclusive with autoscroll/autoroller).
+            if (win->flashcard.studyMode) {
+                FlashcardStudyTick(win, hwnd);
+            } else if (win->autoScroll.autorollerMode) {
                 AutorollerContinuousTick(win, hwnd);
             } else {
                 AutoScrollContinuousTick(win, hwnd);
             }
-            break;
-
-        case kFlashcardStudyTimerID:
-            FlashcardStudyTick(win, hwnd);
             break;
 
         case kHideCursorTimerID:

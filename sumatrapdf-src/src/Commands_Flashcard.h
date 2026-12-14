@@ -12,8 +12,8 @@ void FlashcardStudyTimerStart(MainWindow* win);
 void FlashcardStudyTimerStop(MainWindow* win);
 void FlashcardStudyTimerUIStart(MainWindow* win);
 void FlashcardStudyTimerUIStop(MainWindow* win);
-void FlashcardShowTimerDoneOverlay(MainWindow* win);
-void FlashcardCreateStudyTimerControls(MainWindow* win);
+// Returns true if the study timer progress bar overlay is currently visible.
+bool FlashcardStudyProgressVisible(MainWindow* win);
 
 // Flashcard study save worker (Phase 4): async per-book JSON write
 void FlashcardStudySaveAsyncWorker(const Vec<FlashcardStudyDoc::StateEntry>& states, const char* resolvedPath, Str docName, Str docPath, int version);

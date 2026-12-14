@@ -16,6 +16,9 @@ export async function testit(opts?: { silent?: boolean }): Promise<void> {
   // '5' / numpad 5 trigger Flashcard Focus (recenter active card)
   const { testit: fcShortcutFocus } = await import("./ad-hoc-fc-shortcut-focus.ts");
   await fcShortcutFocus();
+  // Merged study/auto-scroll timer probe (fails on old code, passes on new)
+  const { testit: studyTimerMerge } = await import("./ad-hoc-study-timer-merge.ts");
+  await studyTimerMerge();
 }
 
 if (import.meta.main) {
