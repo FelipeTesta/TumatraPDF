@@ -1,3 +1,13 @@
+## 2026-12-13 (s96) — The '5' key and numpad 5 toggle the Flashcard Focus button
+
+### Added
+- '5' key (VK 0x35) and numpad 5 (VK_NUMPAD5 = 0x65) now trigger `CmdFlashcardFocus` — recenter the active flashcard vertically in study mode. The handler is a safe no-op outside a study session (returns true early, no crash).
+
+### Verified
+- New ad-hoc probe `tests/ad-hoc-fc-shortcut-focus.ts` (registered in `before-release.ts`): with a study session active, scroll the card off-center → post '5' key → card recentered (distance to viewport center shrinks > 50%); same for numpad 5. Outside study: both keys are no-op, app stays responsive.
+- Fail-before proof: revert the 2 accelerator lines in `Accelerators.cpp`, rebuild, run probe → FAIL (card does not recenter, timeout). Re-apply → PASS.
+- Build: 0 errors / 0 warnings. Fast gate GREEN (6/6). Fixture guard OK.
+
 ## 2026-12-13 (s95) — The Filter keeps the selection; the release notes match the app
 
 ### Fixed

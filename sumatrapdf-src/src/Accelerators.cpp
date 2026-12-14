@@ -161,6 +161,10 @@ static ACCEL gBuiltInAccelerators[] = {
     {FVIRTKEY, VK_NUMPAD3, CmdFlashcardRate3},
     {FVIRTKEY, VK_NUMPAD4, CmdFlashcardRate4},
 
+    // '5' / numpad 5 = the Flashcard Focus button (recenter active card in study).
+    {FVIRTKEY, '5', CmdFlashcardFocus},
+    {FVIRTKEY, VK_NUMPAD5, CmdFlashcardFocus},
+
     {FVIRTKEY | FSHIFT, 'I', CmdInvertColors},
     {FVIRTKEY, 'I', CmdTogglePageInfo},
 

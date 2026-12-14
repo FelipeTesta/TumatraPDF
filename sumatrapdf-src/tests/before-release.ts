@@ -13,6 +13,9 @@ export async function testit(opts?: { silent?: boolean }): Promise<void> {
   // fc-filter selection persistence probe (registered here only — NOT in manifest.ts / all.ts)
   const { testit: fcFilterSelectionPersist } = await import("./ad-hoc-fc-filter-selection-persist.ts");
   await fcFilterSelectionPersist();
+  // '5' / numpad 5 trigger Flashcard Focus (recenter active card)
+  const { testit: fcShortcutFocus } = await import("./ad-hoc-fc-shortcut-focus.ts");
+  await fcShortcutFocus();
 }
 
 if (import.meta.main) {
