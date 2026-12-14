@@ -1,4 +1,4 @@
-// dot-sync: verified=2026-12-10 refs=a25e242be9dc
+// dot-sync: verified=2026-12-14 refs=707178ef5dbe
 ﻿// dot-sync: verified=2026-12-06 refs=c22555972a01
 digraph ToolbarSystem {
     rankdir=TB;
@@ -9,7 +9,7 @@ digraph ToolbarSystem {
 
     // === FLASHCARD TOOLBAR (WORKING) ===
     subgraph cluster_flashcard {
-        label="Flashcard Toolbar (WORKING - s36-ax)";
+        label="Flashcard Toolbar (WORKING - s36-ax, timer merged s90)";
         style=filled;
         color=lightgreen;
         fillcolor=palegreen;
@@ -17,18 +17,12 @@ digraph ToolbarSystem {
         FcCreate [label="FlashcardToolbarCreate()\nCommands_Flashcard.cpp\nFlashcardToolbar.cpp"];
         FcRebarSubclass [label="FlashcardReBarSubclassProc()\nFlashcardToolbar.cpp\nHandles NM_CUSTOMDRAW\nkFcRebarSubclassId"];
         FcToolbarSubclass [label="FlashcardToolbarSubclassProc()\nFlashcardToolbar.cpp\nWM_PAINT + WM_CTLCOLOR\nkFcToolbarSubclassId"];
-        FcCreateTrio [label="FlashcardCreateStudyTimerControls()\nFlashcardToolbar.cpp"];
         FcUpdateState [label="FlashcardToolbarUpdateState()\nTB_SETSTATE for checked buttons"];
-        FcMeasureTimer [label="FlashcardMeasureTimerTrioDx()\nFlashcardToolbar.cpp"];
-        FcPositionTimer [label="FlashcardPositionTimerTrio()\nFlashcardToolbar.cpp"];
         FcDrawButton [label="FlashcardDrawButton()\nFlashcardToolbar.cpp\nCustom draw with theme colors"];
         FcDrawHold [label="FlashcardDrawHoldButton()\nFlashcardToolbar.cpp\nHold state rendering"];
 
         FcCreate -> FcRebarSubclass [label="installs on rebar\n(kFcRebarSubclassId)"];
         FcCreate -> FcToolbarSubclass [label="installs on toolbar\n(kFcToolbarSubclassId)"];
-        FcCreate -> FcCreateTrio;
-        FcCreate -> FcMeasureTimer;
-        FcCreate -> FcPositionTimer;
         FcRebarSubclass -> FcUpdateState [label="NM_CUSTOMDRAW\nITEMPREPAINT+ITEMPOSTPAINT"];
         FcRebarSubclass -> FcDrawButton [label="custom draw"];
         FcRebarSubclass -> FcDrawHold [label="hold state"];

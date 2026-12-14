@@ -43,41 +43,18 @@ void ToolbarRewrapAfterSizing(MainWindow* win, HWND hwndToolbar, bool force);
 // Created when flashcard mode is toggled on.
 // Pattern follows Arch Tools secondary toolbar (Toolbar2).
 
-// ---- study timer trio (checkbox + "Timer:" + minutes edit) ----------------
-// The trio lives INSIDE the Study button's rect, copying the autoscroll
-// format (CreateTimerControls / PositionToolbarChildWindows, Toolbar.cpp):
-// the button is widened by leading spaces in its label, the three controls
-// are children of the toolbar positioned over the button's left part, and
-// the custom-draw POSTPAINT (FlashcardReBarSubclassProc) draws the real
-// label centered in the remaining right part (user sketch: "| [] timer -
-// Study |"). BS_CHECKBOX (not BS_AUTOCHECKBOX): the command handler owns the
-// state (R6-left lesson — keyboard/palette invocation stays in sync).
-
 // subclass ids for the flashcard-specific rebar/toolbar layers (the generic
 // ones use 0)
 constexpr UINT_PTR kFcRebarSubclassId = 0x4652;   // 'FR'
 constexpr UINT_PTR kFcToolbarSubclassId = 0x4653; // 'FS'
 
-// Width the trio occupies inside the Study button
-// (gap|checkbox|gap|"Timer:"|gap|edit), measured from the toolbar's font —
-// control-independent, so it can run at button-build time.
-static int FlashcardMeasureTimerTrioDx(MainWindow* /*win*/, HWND hwndToolbar) {
-    const int gap = DpiScale(hwndToolbar, gToolbarTokens.ctrlGapX);
-    const int ctrlH = DpiScale(hwndToolbar, gToolbarTokens.ctrlH);
-    Size lbl = HwndMeasureText(hwndToolbar, "Timer:");
-    Size edit = HwndMeasureText(hwndToolbar, "8888");
-    int editW = std::max(edit.dx, DpiScale(hwndToolbar, 20));
-    return gap + ctrlH + gap + lbl.dx + gap + editW;
-}
-
 // Rebar-side custom draw for the flashcard toolbar: themed text colors, bold
 // for checked toggles, and the labels re-drawn CENTERED (horizontally AND
 // vertically — design-system rule) in the POSTPAINT, the way the main
-// toolbar does in ReBarWndProc (which only serves win->hwndToolbar). The
-// Study label is drawn in the space right of the trio (its leading spaces
-// only widen the button). This subclass runs FIRST (installed after the
-// generic ones) and consumes ONLY the flashcard toolbar's NM_CUSTOMDRAW;
-// everything else falls through to ReBarWndProc / dmlib.
+// toolbar does in ReBarWndProc (which only serves win->hwndToolbar).
+// This subclass runs FIRST (installed after the generic ones) and consumes
+// ONLY the flashcard toolbar's NM_CUSTOMDRAW; everything else falls through
+// to ReBarWndProc / dmlib.
 static LRESULT CALLBACK FlashcardReBarSubclassProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
                                                    UINT_PTR uIdSubclass, DWORD_PTR /*dwRefData*/) {
     // themed band background (copy of ReBarWndProc's erase, which the main
@@ -165,8 +142,7 @@ static LRESULT CALLBACK FlashcardReBarSubclassProc(HWND hWnd, UINT uMsg, WPARAM 
                     SendMessageW(hwndToolbar, TB_GETITEMRECT, idx, (LPARAM)&rcBtn);
                     // text-only buttons get comctl's own label draw (LIST
                     // style, ellipsized) UNDER this re-draw — wipe it first
-                    // (full rect: the padded Study label centers on the whole
-                    // button and extends left of the trio-shifted text rect),
+                    // (full rect: the padded label centers on the whole button),
                     // else the user sees two overlapping labels
                     {
                         UINT st = custDraw->nmcd.uItemState;
@@ -182,19 +158,9 @@ static LRESULT CALLBACK FlashcardReBarSubclassProc(HWND hWnd, UINT uMsg, WPARAM 
                     }
                     WCHAR* txt = txtBuf;
                     // labels carry leading spaces that reserve width (pad for
-                    // the normal buttons, the timer trio for Study) — draw only
-                    // the real label
+                    // normal buttons) — draw only the real label
                     while (*txt == L' ') {
                         txt++;
-                    }
-                    if (bi2.idCommand == CmdFlashcardStudy) {
-                        // the trio sits on the button's left: keep the label
-                        // inside the remaining right part so it can't slide
-                        // under the edit box
-                        MainWindow* win2 = FindMainWindowByHwnd(hWnd);
-                        if (win2) {
-                            rcBtn.left += FlashcardMeasureTimerTrioDx(win2, hwndToolbar);
-                        }
                     }
                     // checked buttons draw their label BOLD (the classic
                     // checked face was wiped above — bg + underline carry the
@@ -217,8 +183,7 @@ static LRESULT CALLBACK FlashcardReBarSubclassProc(HWND hWnd, UINT uMsg, WPARAM 
         // not our notification → next in the subclass chain
         return DefSubclassProc(hWnd, uMsg, wParam, lParam);
     }
-    // re-lay the trio inside the Study button whenever the rebar — and with it
-    // the band, the toolbar and the button rects — changes
+    // Rebar resize: re-fit the band when the toolbar wraps
     if (WM_SIZE == uMsg) {
         LRESULT res = DefSubclassProc(hWnd, uMsg, wParam, lParam);
         MainWindow* win = FindMainWindowByHwnd(hWnd);
@@ -258,8 +223,8 @@ static LRESULT CALLBACK FlashcardReBarSubclassProc(HWND hWnd, UINT uMsg, WPARAM 
 
 // Toolbar-side layer (the flashcard toolbar's ONLY subclass — WndProcToolbar
 // is deliberately NOT in its chain). Covers what the generic chain gave the
-// other toolbars: themed WM_CTLCOLOR for the trio controls, a deterministic
-// ON underline under checked buttons, and trio repositioning on resize.
+// other toolbars: themed WM_CTLCOLOR for controls, a deterministic
+// ON underline under checked buttons.
 // TRAP (s36-ax): never install a subclass on top of a toolbar whose base proc
 // is WndProcToolbar — its fallthrough is CallWindowProc(DefWndProcToolbar),
 // a GLOBAL captured proc, so an extra subclass layer re-dispatches the chain
@@ -353,7 +318,7 @@ void FlashcardToolbarCreate(MainWindow* win) {
     //  - SetWindowTheme(toolbar, L"", L"") AFTER TbAddButtons invalidates
     //    comctl's per-button layout: TB_GETITEMRECT returns FALSE (debug
     //    assert kills the creation), and a second strip after the buttons
-    //    paints the band blank with no buttons (white bar, only the trio);
+    //    paints the band blank with no buttons;
     //  - A shared theme helper run BEFORE TbAddButtons makes TB_ADDBUTTONS
     //    itself fail (regardless of iBitmap);
     //  - That shared helper's WndProcToolbar (base proc via SetWindowLongPtr)
@@ -370,9 +335,8 @@ void FlashcardToolbarCreate(MainWindow* win) {
     if (UseDarkModeLib()) {
         dmlib::setWindowNotifyCustomDrawSubclass(hwndRebar);
     }
-    // flashcard layers: centered-label custom draw + themed erase + trio
-    // repositioning on the rebar; themed control colors + checked underline +
-    // trio repositioning on the toolbar
+    // flashcard layers: centered-label custom draw + themed erase
+    // on the rebar; themed control colors + checked underline
     SetWindowSubclass(hwndRebar, FlashcardReBarSubclassProc, kFcRebarSubclassId, 0);
     SetWindowSubclass(hwndToolbar, FlashcardToolbarSubclassProc, kFcToolbarSubclassId, 0);
 
@@ -382,16 +346,6 @@ void FlashcardToolbarCreate(MainWindow* win) {
     DWORD tbEx = TbGetExtendedStyle(hwndToolbar);
     tbEx |= TBSTYLE_EX_MIXEDBUTTONS;
     TbSetExtendedStyle(hwndToolbar, tbEx);
-
-    // The Study button hosts the timer trio INSIDE its rect (autoscroll
-    // format). comctl re-derives a BTNS_AUTOSIZE button's width from its
-    // label on every layout pass, so leading spaces are the width mechanism:
-    // they must cover the trio plus slack (a space is much narrower than an
-    // 'n' — derive the real space width from two measured strings).
-    int spaceDx = HwndMeasureText(hwndToolbar, "n n").dx - HwndMeasureText(hwndToolbar, "nn").dx;
-    int trioDx = FlashcardMeasureTimerTrioDx(win, hwndToolbar);
-    int slack = DpiScale(hwndParent, 24);
-    int nStudySpaces = spaceDx > 0 ? (trioDx + slack + spaceDx - 1) / spaceDx + 1 : 0;
 
     // Add study-control buttons (text-only, no icons)
     struct ToolbarButtonInfo2 {
@@ -433,21 +387,7 @@ void FlashcardToolbarCreate(MainWindow* win) {
         b.fsState = TBSTATE_ENABLED;
         b.fsStyle = BTNS_BUTTON | BTNS_SHOWTEXT | BTNS_AUTOSIZE;
         Str s = trans::GetTranslation(bi.toolTip);
-        if (bi.cmdId == CmdFlashcardStudy && nStudySpaces > 0) {
-            // widen the Study button to host the trio: leading spaces (trimmed
-            // by the POSTPAINT draw, which shifts the real label right)
-            WCHAR* lbl = CWStrTemp(s);
-            int lblLen = lstrlenW(lbl);
-            WCHAR* buf = AllocArrayTemp<WCHAR>(nStudySpaces + lblLen + 1);
-            for (int k = 0; k < nStudySpaces; k++) {
-                buf[k] = L' ';
-            }
-            memcpy(buf + nStudySpaces, lbl, lblLen * sizeof(WCHAR));
-            buf[nStudySpaces + lblLen] = 0;
-            b.iString = (INT_PTR)buf;
-        } else {
-            b.iString = (INT_PTR)CWStrTemp(s);
-        }
+        b.iString = (INT_PTR)CWStrTemp(s);
         tbButtons[i] = b;
     }
     TbAddButtons(hwndToolbar, kFlashcardToolbarButtonsCount, tbButtons);

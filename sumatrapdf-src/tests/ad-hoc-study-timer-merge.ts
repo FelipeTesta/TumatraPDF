@@ -113,6 +113,11 @@ async function runAppChecks(): Promise<void> {
 }
 
 async function checkNoFlashcardTimerControls(client: ControlClient): Promise<void> {
+  // First, enable flashcard mode so the toolbar is created
+  const fcToggleId = cmdId("CmdFlashcardToggle");
+  await client.request(ControlCommand.TestRunCommand, [fcToggleId]);
+  await new Promise(r => setTimeout(r, 500));
+
   // Use TestFlashcardToolbarButtons to verify no timer controls in flashcard toolbar
   const result = await client.request(ControlCommand.TestFlashcardToolbarButtons, []);
   const buttons = result[1] as number[];
@@ -125,6 +130,19 @@ async function checkNoFlashcardTimerControls(client: ControlClient): Promise<voi
   if (commandsH.includes("CmdFlashcardStudyTimerEdit")) {
     throw new Error("FAIL: CmdFlashcardStudyTimerEdit still exists in Commands.h");
   }
+
+  // Additional check: Study button label should have NO leading spaces
+  // (which would indicate reserved timer trio space)
+  const labelResult = await client.request(ControlCommand.TestFlashcardStudyButtonLabel, []);
+  if (labelResult[0] !== 1) {
+    throw new Error("FAIL: TestFlashcardStudyButtonLabel failed: " + JSON.stringify(labelResult));
+  }
+  const labelText = labelResult[1] as string;
+  // Check for leading spaces - if the label starts with space(s), the trio space reservation is still there
+  if (labelText.startsWith(" ")) {
+    throw new Error("FAIL: Study button label has leading spaces (trio space reservation still present): '" + labelText + "'");
+  }
+  console.log("  Study button label has no leading spaces (centered): '" + labelText + "'");
 }
 
 async function checkMainToolbarTimer(client: ControlClient): Promise<void> {

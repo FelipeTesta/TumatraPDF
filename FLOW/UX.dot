@@ -1,4 +1,4 @@
-// dot-sync: verified=2026-12-10 refs=b96e51964c54
+// dot-sync: verified=2026-12-14 refs=b96e51964c54
 ﻿// dot-sync: verified=2026-12-06 refs=b96e51964c54
 digraph TumatraPDF_UX {
   // TumatraPDF UX Map ÔÇö complete user-experience flow from first-run to every reachable action
@@ -796,8 +796,6 @@ digraph TumatraPDF_UX {
       n_tb_fc_config [label="Config\nCmdFlashcardConfig", tooltip="source:ux-commands.md:206"];
       n_tb_fc_import [label="Import\nCmdFlashcardImport", tooltip="source:ux-commands.md:206"];
       n_tb_fc_session [label="Session\nCmdFlashcardSession", tooltip="source:ux-commands.md:206"];
-      n_tb_fc_timer_toggle [label="Study Timer Toggle\nCmdFlashcardStudyTimerToggle\n(when in study mode)", tooltip="source:ux-commands.md:206", style="dashed"];
-      n_tb_fc_timer_edit [label="Study Timer Edit\nCmdFlashcardStudyTimerEdit\n(when in study mode)", tooltip="source:ux-commands.md:206", style="dashed"];
 
       n_tb_flashcard_tb -> n_tb_fc_toggle;
       n_tb_flashcard_tb -> n_tb_fc_back;
@@ -812,8 +810,6 @@ digraph TumatraPDF_UX {
       n_tb_flashcard_tb -> n_tb_fc_config;
       n_tb_flashcard_tb -> n_tb_fc_import;
       n_tb_flashcard_tb -> n_tb_fc_session;
-      n_tb_flashcard_tb -> n_tb_fc_timer_toggle;
-      n_tb_flashcard_tb -> n_tb_fc_timer_edit;
     }
   }
 
@@ -910,14 +906,12 @@ digraph TumatraPDF_UX {
       n_pnl_fc_headers [label="Column Headers: Flashcard | Page | Due | Status\nDouble-click row navigates", tooltip="source:home_side_inventory.md:25"];
       n_pnl_fc_rows [label="List Rows (4 cols): label | P├íg | Due | Status\nHover highlight + click navigates\nStatus colors: new=blue, due=orange, learn=purple, ok=green", tooltip="source:home_side_inventory.md:26"];
       n_pnl_fc_splitter [label="Vertical Splitter\nDrag resize panel Ôåö canvas\nAdjusts when AI chat also open", tooltip="source:home_side_inventory.md:27"];
-      n_pnl_fc_timer [label="Study Timer Trio (inside Study button)\nCheckbox + \"Timer:\" label + minutes edit field", tooltip="source:home_side_inventory.md:28"];
       n_pnl_fc_toolbar [label="Flashcard Toolbar (11 buttons)", tooltip="source:home_side_inventory.md:29-38"];
 
       n_pnl_fc -> n_pnl_fc_title;
       n_pnl_fc -> n_pnl_fc_headers;
       n_pnl_fc -> n_pnl_fc_rows;
       n_pnl_fc -> n_pnl_fc_splitter;
-      n_pnl_fc -> n_pnl_fc_timer;
       n_pnl_fc -> n_pnl_fc_toolbar;
     }
 
@@ -1067,7 +1061,7 @@ digraph TumatraPDF_UX {
     n_suspect_ext [label="External Viewers (may lack handlers):\nCmdOpenWithDirectoryOpus, CmdOpenWithTotalCommander,\nCmdOpenWithDoubleCommander, CmdSendByEmail,\nCmdOpenWithAcrobat, CmdOpenWithFoxIt, CmdOpenWithPdfXchange", tooltip="source:ux-commands.md:496-499,522"];
     n_suspect_debug [label="Debug Commands (debug-only, no formal handler):\nCmdDebugCrashMe, CmdDebugDownloadSymbols, CmdDebugTestApp,\nCmdDebugShowNotif, CmdDebugTogglePredictiveRender,\nCmdDebugToggleRtl, CmdDebugToggleCacheInfo,\nCmdDebugToggleDpiOverride, CmdDebugShowFitContentArea,\nCmdDebugToggleRenderInfo", tooltip="source:ux-commands.md:502-508,540-542,565,529"];
     n_suspect_ai [label="AI Chat / Translation (backends may be stubs):\nCmdAIChatWithClaudeCode, CmdAIChatWithGrokBuild,\nCmdAIChatWithOpenAICodex, CmdAIChatWithAntiGravity,\nCmdTranslateSelectionWithGoogle, CmdTranslateSelectionWithDeepL,\nCmdTranslateSelectionWithGrokBuild, CmdTranslateSelectionWithClaudeCode,\nCmdTranslateSelectionWithOpenAICodex, CmdTranslateSelectionWithAntiGravity", tooltip="source:ux-commands.md:533-534,547,563"];
-    n_suspect_flashcard [label="Flashcard Commands (all 20+):\nCmdFlashcardToggle, CmdFlashcardStudy, CmdFlashcardAdd,\nCmdFlashcardBack, CmdFlashcardFilter, CmdFlashcardReveal,\nCmdFlashcardRate1-4, CmdFlashcardLista, CmdFlashcardNext,\nCmdFlashcardOrderOptions, CmdFlashcardConfig, CmdFlashcardImport,\nCmdFlashcardSession, CmdFlashcardStudyTimerToggle/Edit", tooltip="source:ux-commands.md:396,484,575"];
+    n_suspect_flashcard [label="Flashcard Commands (all 20+):\nCmdFlashcardToggle, CmdFlashcardStudy, CmdFlashcardAdd,\nCmdFlashcardBack, CmdFlashcardFilter, CmdFlashcardReveal,\nCmdFlashcardRate1-4, CmdFlashcardStars1-3, CmdFlashcardLista,\nCmdFlashcardNext, CmdFlashcardOrderOptions, CmdFlashcardConfig,\nCmdFlashcardImport, CmdFlashcardSession", tooltip="source:ux-commands.md:396,484,575"];
     n_suspect_arch [label="Arch Tools Commands (all):\nCmdArchScale, CmdArchMeasure, CmdArchScaleApply, CmdArchClear,\nCmdArchResetScale, CmdArchCleanAll, CmdArchRefLine,\nCmdArchAlign, CmdArchAlignApply, CmdArchPageCrop,\nCmdArchMeasureRadius, CmdArchToolsToggle, CmdEditToolsToggle", tooltip="source:ux-commands.md:480-482,572-573,579"];
     n_suspect_autoscroll [label="Auto-Scroll Commands:\nCmdAutoScrollToggle, CmdAutoScrollSpeedUp, CmdAutoScrollSpeedDown,\nCmdAutoScrollTimerToggle, CmdAutoScrollTimerEdit,\nCmdStartAutoScroll", tooltip="source:ux-commands.md:389,532,574"];
     n_suspect_contrast [label="Contrast/Invert Commands:\nCmdContrastToggle, CmdContrastIncrease, CmdContrastDecrease,\nCmdInvertColors", tooltip="source:ux-commands.md:390,570"];

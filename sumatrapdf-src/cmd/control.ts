@@ -231,6 +231,10 @@ export enum ControlCommand {
   // Response: ok, timerEnabled, timerMinutes, elapsedMs, currentMode
   // (0=none, 1=study, 2=autoscroll, 3=autoroller), progressBarVisible
   TestStudyTimerState = 126,
+  // Get the Study button's label text from the flashcard toolbar to verify
+  // no leading spaces (which would indicate reserved timer trio space).
+  // Request: none. Response: int32 ok, string labelText
+  TestFlashcardStudyButtonLabel = 127,
 }
 
 export type ControlArg = number | string | Uint8Array | ControlArg[];
@@ -579,7 +583,7 @@ if (import.meta.main) {
   const [exe, cmdName, ...args] = process.argv.slice(2);
   if (!exe || !cmdName) {
     console.log(
-      "Usage: bun cmd/control.ts <SumatraPDF.exe> <ping|test-search|test-command-enabled|test-home-pinned-book|test-flashcard-visible-card-indices|test-flashcard-flush|test-flashcard-count|test-rate-flashcard|test-create-flashcard|test-flush-flashcard-bookkeeping|test-home-geometry|set-window-size|test-create-annotation-at-point|test-get-canvas-info|test-toolbar-button-enabled|test-flashcard-rebar-info|test-resize-frame|test-session-stats-dump|test-credit-reading-time|test-credit-study-time|test-credit-flashcard-card|test-session-rename-and-dump|test-flashcard-filter-open|test-flashcard-filter-get-state|test-flashcard-filter-toggle-doc|test-flashcard-filter-set-session-study|test-flashcard-filter-dump-order|test-get-chapter-label|test-get-chapter-path-levels|test-get-previous-chapter-path-levels|test-sidecar-container|test-study-timer-state> [args...]",
+      "Usage: bun cmd/control.ts <SumatraPDF.exe> <ping|test-search|test-command-enabled|test-home-pinned-book|test-flashcard-visible-card-indices|test-flashcard-flush|test-flashcard-count|test-rate-flashcard|test-create-flashcard|test-flush-flashcard-bookkeeping|test-home-geometry|set-window-size|test-create-annotation-at-point|test-get-canvas-info|test-toolbar-button-enabled|test-flashcard-rebar-info|test-resize-frame|test-session-stats-dump|test-credit-reading-time|test-credit-study-time|test-credit-flashcard-card|test-session-rename-and-dump|test-flashcard-filter-open|test-flashcard-filter-get-state|test-flashcard-filter-toggle-doc|test-flashcard-filter-set-session-study|test-flashcard-filter-dump-order|test-get-chapter-label|test-get-chapter-path-levels|test-get-previous-chapter-path-levels|test-sidecar-container|test-study-timer-state|test-flashcard-study-button-label> [args...]",
     );
     process.exit(1);
   }
@@ -660,6 +664,8 @@ if (import.meta.main) {
     cmd = ControlCommand.TestSidecarContainer;
   } else if (cmdName === "test-study-timer-state") {
     cmd = ControlCommand.TestStudyTimerState;
+  } else if (cmdName === "test-flashcard-study-button-label") {
+    cmd = ControlCommand.TestFlashcardStudyButtonLabel;
   }
   if (!cmd) {
     throw new Error(`unknown command: ${cmdName}`);

@@ -597,6 +597,10 @@ enum class ControlCmd : u16 {
     // Response: int32 ok, int32 timerEnabled, int32 timerMinutes, int32 elapsedMs, int32 currentMode
     // (0=none, 1=study, 2=autoscroll, 3=autoroller), int32 progressBarVisible
     TestStudyTimerState = 126,
+    // Get the Study button's label text from the flashcard toolbar to verify
+    // no leading spaces (which would indicate reserved timer trio space).
+    // Request: none. Response: int32 ok, string labelText
+    TestFlashcardStudyButtonLabel = 127,
 };
 
 enum class ControlArgType : u16 {
@@ -3096,6 +3100,47 @@ static void ExecuteControlRequest(ControlRequest* req) {
                     AppendArgInt(req->results, -1);
                 }
             }
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestFlashcardStudyButtonLabel: {
+            // Get the Study button's label text from the flashcard toolbar to verify
+            // no leading spaces (which would indicate reserved timer trio space).
+            // Request: none. Response: int32 ok, string labelText
+            if (len(gWindows) == 0) {
+                AppendError(req, "TestFlashcardStudyButtonLabel no-window");
+                break;
+            }
+            MainWindow* win = gWindows[0];
+            if (!win || !win->flashcard.hwndToolbarFlashcard) {
+                AppendError(req, "TestFlashcardStudyButtonLabel no-toolbar");
+                break;
+            }
+            HWND hwndTb = win->flashcard.hwndToolbarFlashcard;
+            int n = (int)SendMessageW(hwndTb, TB_BUTTONCOUNT, 0, 0);
+            bool found = false;
+            Str labelText = StrL("");
+            for (int i = 0; i < n; i++) {
+                TBBUTTONINFOW bi{};
+                bi.cbSize = sizeof(bi);
+                bi.dwMask = TBIF_BYINDEX | TBIF_COMMAND | TBIF_TEXT;
+                WCHAR txtBuf[256]{};
+                bi.pszText = txtBuf;
+                bi.cchText = dimof(txtBuf);
+                if (TbGetButtonInfo(hwndTb, i, &bi) >= 0 && bi.idCommand == CmdFlashcardStudy) {
+                    // Found the Study button - get its text
+                    labelText = ToUtf8Temp(WStr(txtBuf));
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                AppendError(req, "TestFlashcardStudyButtonLabel study-button-not-found");
+                break;
+            }
+            AppendArgInt(req->results, 1); // ok
+            AppendArgString(req->results, labelText);
             AppendArgEnd(req->results);
             break;
         }
