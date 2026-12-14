@@ -19,6 +19,9 @@ export async function testit(opts?: { silent?: boolean }): Promise<void> {
   // fc-ranking format core probe (format, parser, writer, cross-page, legacy compat)
   const { testit: fcRankingFormat } = await import("./ad-hoc-fc-ranking-format.ts");
   await fcRankingFormat();
+  // Merged study/auto-scroll timer probe (fails on old code, passes on new)
+  const { testit: studyTimerMerge } = await import("./ad-hoc-study-timer-merge.ts");
+  await studyTimerMerge();
 }
 
 if (import.meta.main) {

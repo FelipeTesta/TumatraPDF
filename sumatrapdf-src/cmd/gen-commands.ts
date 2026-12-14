@@ -340,8 +340,6 @@ export const commands = [
     "CmdArchRefLine", "Arch: Reference Line",
     "CmdArchAlign", "Crop Align: draw 2-point line, preview rotated crop rect",
     "CmdArchAlignApply", "Crop Align: commit preview rotation/crop for save",
-    "CmdFlashcardStudyTimerToggle", "Toggle Flashcard Study Session Timer",
-    "CmdFlashcardStudyTimerEdit", "Edit Flashcard Study Session Timer Duration",
     "CmdProfileBackups", "Profile: Backups...",
     "CmdCaptureTool", "Capture Region to Clipboard",
     "CmdRepairDocumentFile", "Repair Document File",

@@ -39,10 +39,8 @@ constexpr uint kSelectionToolbarShowDelayInMs = 500;
 // either as a gesture stream or as synthesized mouse messages, so the hold is
 // detected both ways; this timer is the mouse-message half.
 constexpr UINT_PTR kTouchLongPressTimerID = 14;
-// Timer for continuous auto-scroll (CmdAutoScrollToggle)
+// Timer for continuous auto-scroll (CmdAutoScrollToggle) and merged study timer
 constexpr UINT_PTR kContinuousAutoScrollTimerID = 15;
-// Flashcard study timer ID
-constexpr UINT_PTR kFlashcardStudyTimerID = 16;
 
 void CreateContrastOverlay(MainWindow* win);
 void DestroyContrastOverlay(MainWindow* win);

@@ -347,8 +347,6 @@ static SeqStrings gCommandNames =
     "CmdArchRefLine\0"
     "CmdArchAlign\0"
     "CmdArchAlignApply\0"
-    "CmdFlashcardStudyTimerToggle\0"
-    "CmdFlashcardStudyTimerEdit\0"
     "CmdProfileBackups\0"
     "CmdCaptureTool\0"
     "CmdRepairDocumentFile\0"
@@ -695,8 +693,6 @@ static i32 gCommandIds[] = {
     CmdArchRefLine,
     CmdArchAlign,
     CmdArchAlignApply,
-    CmdFlashcardStudyTimerToggle,
-    CmdFlashcardStudyTimerEdit,
     CmdProfileBackups,
     CmdCaptureTool,
     CmdRepairDocumentFile,
@@ -1043,8 +1039,6 @@ SeqStrings gCommandDescriptions =
     "Arch: Reference Line\0"
     "Crop Align: draw 2-point line, preview rotated crop rect\0"
     "Crop Align: commit preview rotation/crop for save\0"
-    "Toggle Flashcard Study Session Timer\0"
-    "Edit Flashcard Study Session Timer Duration\0"
     "Profile: Backups...\0"
     "Capture Region to Clipboard\0"
     "Repair Document File\0"

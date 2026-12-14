@@ -524,7 +524,7 @@ static void RegisterTimerDoneOverlayClass() {
     RegisterClassExW(&wc);
 }
 
-static void ShowTimerDoneOverlay(MainWindow* win) {
+void ShowTimerDoneOverlay(MainWindow* win) {
     if (gTimerDoneHwnd) {
         KillTimer(gTimerDoneHwnd, kTimerDoneOverlayTimerId);
         DestroyWindow(gTimerDoneHwnd);

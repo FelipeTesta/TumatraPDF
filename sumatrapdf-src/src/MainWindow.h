@@ -581,13 +581,6 @@ struct MainWindow {
         // Tabs that have pending prune/save work (owned tab of each rated card).
         // Duplicates are suppressed: two quick ratings in the same tab produce one entry.
         Vec<WindowTab*> pendingSaveTabs;
-        // Session timer (like autoscroll's): user-configured minutes that
-        // limit the study SESSION duration. Independent from the per-card
-        // stats cap above.
-        bool studyTimerEnabled = false;      // checkbox state
-        DWORD studyTimerMinutesSetting = 30; // configured minutes from UI
-        DWORD studyTimerMinutes = 0;         // effective countdown (0 = off)
-        u64 studyTimerStartTick = 0;         // GetTickCount64() when session started
         // session queue: {tab, cardIdx} entries; single-doc sessions carry
         // only the current tab, cross-document sessions carry all this
         // window's PDF tabs
@@ -621,11 +614,6 @@ struct MainWindow {
         // Secondary toolbar
         HWND hwndReBarFlashcard = nullptr;
         HWND hwndToolbarFlashcard = nullptr;
-        // Session-timer controls (inside the flashcard secondary toolbar,
-        // same pattern as autoscroll's timer trio in the main toolbar)
-        HWND hwndStudyTimerCheck = nullptr;
-        HWND hwndStudyTimerLabel = nullptr;
-        HWND hwndStudyTimerEdit = nullptr;
         // Lista sidebar (docked right panel, AI-chat pattern)
         HWND hwndListaBox = nullptr;
         LabelWithCloseWnd* listaLabel = nullptr; // title strip (owned)
