@@ -184,7 +184,14 @@ Vec<Flashcard> FlashcardLoadFromDocument(EngineMupdf* engine) {
     };
     Vec<TaggedAnnot> tagged;
 
-    int pageCount = fz_count_pages(ctx, engine->_doc);
+    int pageCount = 0;
+    fz_try(ctx) {
+        pageCount = fz_count_pages(ctx, engine->_doc);
+    }
+    fz_catch(ctx) {
+        fz_report_error(ctx);
+        return result;
+    }
     for (int pageIdx = 0; pageIdx < pageCount; pageIdx++) {
         // Fast /Annots pre-filter: most pages have no annotations, and
         // fz_load_page (page struct + annot parse) is this scan's dominant
@@ -364,7 +371,14 @@ int FlashcardCountInDocument(EngineMupdf* engine) {
 
     int count = 0;
     Vec<u32> groupTokens; // distinct non-zero tokens seen; each = one card
-    int pageCount = fz_count_pages(ctx, engine->_doc);
+    int pageCount = 0;
+    fz_try(ctx) {
+        pageCount = fz_count_pages(ctx, engine->_doc);
+    }
+    fz_catch(ctx) {
+        fz_report_error(ctx);
+        return 0;
+    }
     for (int pageIdx = 0; pageIdx < pageCount; pageIdx++) {
         // Same fast /Annots pre-filter as the loader: skip annot-free pages
         // without building an fz_page. The skip continues AFTER fz_catch —

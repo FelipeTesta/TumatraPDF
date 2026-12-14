@@ -1626,7 +1626,14 @@ static void ImportAnnotComputeDryRun(ImportDialog* d) {
     fz_context* ctx = epdf->Ctx();
     ScopedRecursiveMutex cs(&epdf->docLock);
 
-    int pageCount = fz_count_pages(ctx, epdf->_doc);
+    int pageCount = 0;
+    fz_try(ctx) {
+        pageCount = fz_count_pages(ctx, epdf->_doc);
+    }
+    fz_catch(ctx) {
+        fz_report_error(ctx);
+        return;
+    }
     for (int pageIdx = 0; pageIdx < pageCount; pageIdx++) {
         int pageNo = pageIdx + 1; // 1-based
 
@@ -1762,7 +1769,14 @@ static int ImportAnnotDoImport(ImportDialog* d) {
     fz_context* ctx = epdf->Ctx();
     ScopedRecursiveMutex cs(&epdf->docLock);
 
-    int pageCount = fz_count_pages(ctx, epdf->_doc);
+    int pageCount = 0;
+    fz_try(ctx) {
+        pageCount = fz_count_pages(ctx, epdf->_doc);
+    }
+    fz_catch(ctx) {
+        fz_report_error(ctx);
+        return 0;
+    }
     for (int pageIdx = 0; pageIdx < pageCount; pageIdx++) {
         int pageNo = pageIdx + 1; // 1-based
 
