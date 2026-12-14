@@ -2,7 +2,8 @@
 // Functional only — no screenshots, no theme verification.
 // Opens two PDFs, creates one flashcard in each, then uses the control pipe
 // to drive the filter dialog and assert:
-//   (1) dialog lists BOTH documents (docCount=2) and hasApplyButton=0
+//   (1) dialog lists BOTH documents (docCount=2) and hasApplyButton=1 (the Apply
+//       button is back: it applies the filter and closes the dialog)
 //   (2) switch OFF + one doc toggled on -> study order contains ONLY that doc's cards
 //   (3) switch ON -> study order contains BOTH documents' cards
 //   (4) per-tab filter expression/switch state survive the dialog
@@ -82,7 +83,7 @@ export async function testit(): Promise<void> {
       console.log("dialog state:", stateLines.join(" | "));
 
       // G1/G4: docCount=2 (both docs listed), selectedCount=2 (all checked by
-      // default), hasApplyButton=0 (button removed)
+      // default), hasApplyButton=1 (the Apply button is back)
       const docCountLine = stateLines.find((l: string) => l.startsWith("docCount="));
       const selectedCountLine = stateLines.find((l: string) => l.startsWith("selectedCount="));
       const applyLine = stateLines.find((l: string) => l.startsWith("hasApplyButton="));
@@ -95,8 +96,8 @@ export async function testit(): Promise<void> {
         `expected selectedCount=2 (all docs checked by default), got: ${JSON.stringify(selectedCountLine)}`,
       );
       assert(
-        !!applyLine && applyLine.includes("hasApplyButton=0"),
-        `expected hasApplyButton=0, got: ${JSON.stringify(applyLine)}`,
+        !!applyLine && applyLine.includes("hasApplyButton=1"),
+        `expected hasApplyButton=1 (the Apply button is back), got: ${JSON.stringify(applyLine)}`,
       );
 
       // G3: switch OFF (already off) + uncheck doc1 (pdf2) -> order = pdf1 cards only

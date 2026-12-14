@@ -271,6 +271,20 @@ Toolbar replacing the redundant "Flashcards" title at the top of the List panel;
 
 **Open questions (owner):** the two durations COEXIST or one replaces the other (the plan assumes one duration - the main toolbar's - with the mode deciding which value it starts from); what does the main toolbar's edit SHOW when `study:on` (the study's minutes or the autoscroll's)? does the progress bar stay in the flashcard toolbar? what happens when the study starts while the autoscroll timer is running (they are mutually exclusive today)?
 
+### Test suite consolidation (one app instance per group)
+
+- [ ] **Consolidate the probes so the suite opens the app far fewer times** (owner request, 2026-12-14). Status: phase-1 audit + plan DONE (artifacts: `%TEMP%\opencode\artifacts\test-consolidation\phase1\research.md` + `plan.md`; Lemma `m60d7693d431d`); implementation NOT started.
+
+**The audit:** the suite launches the app **55 times** today (the 17-test gate suite + the release's 6-7 feature probes). The hotspots: `ad-hoc-fc-chapter-label.ts` (4 launches), `ad-hoc-eta-vs-chapter-overlay.ts` (3), the bookmark/align group (2 each).
+
+**The plan (8 groups):** group 1 = the flashcard toolbar / study / chapter / filter (saves 7 launches, the lowest risk → the FIRST to do). 9 probes stay alone (they need a FRESH app: the first paint, the startup, the settings load, the session restore). The estimated saving: **~35 launches (64%), ~105-175 s** per full run.
+
+**The risks + the mitigations:** the state leakage between the checks of a group (mitigation: an explicit reset command between the checks + a fresh fixture copy per check that mutates it - a test NEVER opens a tracked repo file for writing); the failure attribution (mitigation: every check logs its own name + the try/catch aggregation, so a failure names the CHECK, not the group).
+
+**The community's methods (the research):** Playwright's worker-scoped fixtures + test-scoped contexts ("reuse the browser, a fresh context per test"); pytest's session/module-scoped fixtures; xUnit's `IClassFixture` + `ICollectionFixture` (and NUnit's `[OneTimeSetUp]` + `FixtureLifeCycle.InstancePerTestSuite`); Selenium's fresh-browser-per-test + "never share state between tests"; Appium's session lifecycle with `noReset`/`fullReset` (the "one device, many tests" model); the Test Context / Screenplay / Page Object patterns; Cucumber's Scenario vs Scenario Outline; the "reset the state instead of restarting the app" advice; the measurement rule ("the same assertions, fewer launches" + "the fail-before must still fail").
+
+**The rule:** the consolidation must NOT weaken any assertion - each group's probe must still FAIL on the old code for the bug it was written for (the fail-before survives the merge).
+
 ## Stats
 
 - [ ] Future feature (user spec): per-book `book_stats` button on the right side of each book row in Home stats, opening a per-book info window:

@@ -1,7 +1,7 @@
 [English](README.md) · **Español**
 
 > **Última actualización:** 2026-11-23 · base: [README.md](README.md) `v1.0.20`
-<!-- readme-sync: source-blob=c869832b4deac556223d63b10eadda8d0d26b0ca version=1.0.25 synced=2026-12-13 -->
+<!-- readme-sync: source-blob=49e3420766b25ab5348b47fdf7d48e671d1de710 version=1.0.25 synced=2026-12-14 -->
 
 # TumatraPDF
 
