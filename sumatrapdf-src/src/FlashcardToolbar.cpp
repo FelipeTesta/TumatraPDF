@@ -517,6 +517,10 @@ void FlashcardToolbarCreate(MainWindow* win) {
         {CmdFlashcardStudy, _TRN("Study")},
         {CmdFlashcardFocus, _TRN("Focus")},
         {CmdFlashcardReveal, _TRN("Reveal")},
+        {0, StrL("Ranking:")},        // display button for the Ranking group
+        {CmdFlashcardStars1, _TRN("★")},   // 1 star
+        {CmdFlashcardStars2, _TRN("★★")},  // 2 stars
+        {CmdFlashcardStars3, _TRN("★★★")}, // 3 stars
         {CmdFlashcardBack, _TRN("Back")},
         {CmdFlashcardNext, _TRN("Next")},
         {CmdFlashcardDeleteActive, _TRN("Delete")},
@@ -760,6 +764,47 @@ void FlashcardToolbarUpdateState(MainWindow* win) {
         listaState = TBSTATE_ENABLED;
     }
     SendMessageW(hwnd, TB_SETSTATE, (WPARAM)CmdFlashcardLista, MAKELONG(listaState, 0));
+
+    // Ranking buttons (Stars 1/2/3): checked state reflects the active card's level.
+    // Active card comes from study mode (currentCardIdx) OR List selection (activeListCardIdx).
+    // Enabled only when a valid active card exists.
+    int activeCardLevel = 2; // default
+    bool hasActiveCard = false;
+    if (win->flashcard.studyMode && win->flashcard.currentCardIdx >= 0 &&
+        win->flashcard.currentCardIdx < len(win->flashcard.studyOrder)) {
+        FlashcardQueueEntry e = win->flashcard.studyOrder[win->flashcard.currentCardIdx];
+        if (e.tab && e.cardIdx >= 0 && e.cardIdx < len(e.tab->flashcard.cards)) {
+            activeCardLevel = e.tab->flashcard.cards[e.cardIdx].stars;
+            hasActiveCard = true;
+        }
+    } else if (win->flashcard.activeListCardTab &&
+               win->flashcard.activeListCardIdx >= 0 &&
+               win->flashcard.activeListCardTab == win->CurrentTab() &&
+               win->flashcard.activeListCardIdx < len(win->flashcard.activeListCardTab->flashcard.cards)) {
+        activeCardLevel = win->flashcard.activeListCardTab->flashcard.cards[win->flashcard.activeListCardIdx].stars;
+        hasActiveCard = true;
+    }
+
+    // Stars1 (level 1)
+    WPARAM stars1State = hasActiveCard ? TBSTATE_ENABLED : 0;
+    if (hasActiveCard && activeCardLevel == 1) {
+        stars1State |= TBSTATE_CHECKED;
+    }
+    SendMessageW(hwnd, TB_SETSTATE, (WPARAM)CmdFlashcardStars1, MAKELONG(stars1State, 0));
+
+    // Stars2 (level 2)
+    WPARAM stars2State = hasActiveCard ? TBSTATE_ENABLED : 0;
+    if (hasActiveCard && activeCardLevel == 2) {
+        stars2State |= TBSTATE_CHECKED;
+    }
+    SendMessageW(hwnd, TB_SETSTATE, (WPARAM)CmdFlashcardStars2, MAKELONG(stars2State, 0));
+
+    // Stars3 (level 3)
+    WPARAM stars3State = hasActiveCard ? TBSTATE_ENABLED : 0;
+    if (hasActiveCard && activeCardLevel == 3) {
+        stars3State |= TBSTATE_CHECKED;
+    }
+    SendMessageW(hwnd, TB_SETSTATE, (WPARAM)CmdFlashcardStars3, MAKELONG(stars3State, 0));
 }
 
 // ---- shared dialog scaffolding (used by Order / Filter / Config) ---------
