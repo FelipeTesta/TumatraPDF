@@ -11,6 +11,9 @@ extern void BaseUtils_UnitTests();
 // in src/UnitTests.cpp
 extern void SumatraPDF_UnitTests();
 
+// in src/Flashcard_ut.cpp
+extern int RunFlashcardUnitTests();
+
 extern void BaseUtilTest();
 extern void ByteOrderTests();
 extern void CryptoUtilTest();
@@ -127,6 +130,7 @@ int main(int argc, char** argv) {
 #if OS_WIN
     WinUtilTest();
 #endif
+    RunFlashcardUnitTests();
     SumatraPDF_UnitTests();
 
     int res = utassert_print_results();

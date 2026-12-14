@@ -21,6 +21,7 @@ extern "C" {
 #include "DisplayModel.h"
 #include "EngineMupdf.h"
 #include "base/GuessFileType.h"
+#include "base/Win.h"
 #include "EngineAll.h"
 #include "WindowTab.h"
 #include "AppTools.h"
@@ -1061,10 +1062,24 @@ void FlashcardStudySave(const char* filePath, const FlashcardStudyDoc& doc) {
 
     // write the per-book study JSON to the .tmt container (canonical store);
     // the loose legacy file stays a frozen backup — never written.
-    TempStr tmpPath = str::JoinTemp(path, StrL(".tmp"));
-    FILE* f = fopen(tmpPath.s, "wb");
+    // FIX (mirror s93 profile fix): the temp file must live OUTSIDE the
+    // synced data root (OS temp dir). A cloud sync (DriveFS) can truncate the
+    // .tmp on read-back; we verify length + content before committing.
+    TempStr osTmpDir = GetTempDirTemp();
+    if (!osTmpDir) {
+        logf("[fc] FlashcardStudySave - ERROR: failed to get OS temp dir\n");
+        return;
+    }
+    WCHAR bodyTmpW[MAX_PATH]{};
+    if (!GetTempFileNameW(CWStrTemp(ToWStrTemp(Str(osTmpDir))), L"fcst", 0, bodyTmpW)) {
+        logf("[fc] FlashcardStudySave - ERROR: failed to create temp file in OS temp\n");
+        return;
+    }
+    TempStr bodyTmp = ToUtf8Temp(WStr(bodyTmpW));
+
+    FILE* f = _wfopen(CWStrTemp(ToWStrTemp(Str(bodyTmp))), L"wb");
     if (!f) {
-        logf("[fc] FlashcardStudySave - ERROR: failed to open temp file %s\n", Str(tmpPath));
+        logf("[fc] FlashcardStudySave - ERROR: failed to open temp file %s\n", Str(bodyTmp));
         return;
     }
 
@@ -1076,19 +1091,30 @@ void FlashcardStudySave(const char* filePath, const FlashcardStudyDoc& doc) {
 
     if (!okWrite) {
         logf("[fc] FlashcardStudySave - ERROR: write failed for '%s'\n", Str(path));
-        remove(tmpPath.s);
+        file::Delete(Str(bodyTmp));
         return;
     }
 
-    // read the temp bytes and store them verbatim in the container under
-    // study/<md5>.json, then remove the temp (never touches the loose file).
-    Str jsonTemp = file::ReadFile(Str(tmpPath));
-    if (!jsonTemp.s) {
-        logf("[fc] FlashcardStudySave - ERROR: failed to read temp '%s'\n", Str(tmpPath));
-        remove(tmpPath.s);
+    // the on-disk size of the local temp file (NOT a read-back) is the expected
+    // length; a read-back that returns fewer bytes is a short read (synced-drive
+    // behaviour) and must abort the save
+    u64 expectedLen = 0;
+    WIN32_FILE_ATTRIBUTE_DATA fad{};
+    if (GetFileAttributesExW(CWStrTemp(ToWStrTemp(Str(bodyTmp))), GetFileExInfoStandard, &fad)) {
+        expectedLen = fad.nFileSizeLow;
+    }
+    Str jsonTemp = file::ReadFile(Str(bodyTmp));
+    // an empty read-back (len == 0) must be treated as a FAILURE: log it loudly
+    // and DO NOT write an empty entry (the previous good entry must stay)
+    if (!jsonTemp.s || len(jsonTemp) == 0 || (expectedLen > 0 && (u64)len(jsonTemp) != expectedLen)) {
+        logf(
+            "[fc] FlashcardStudySave - ERROR: short/empty read-back of the temp study JSON (%d of %llu bytes) "
+            "— ABORTING, keeping the old entry\n",
+            jsonTemp.s ? len(jsonTemp) : -1, (unsigned long long)expectedLen);
+        file::Delete(Str(bodyTmp));
         return;
     }
-    remove(tmpPath.s);
+    file::Delete(Str(bodyTmp));
 
     TempStr entryName = fmt("study/%s", FlashcardStudyFileNameTemp(filePath));
     if (!sidecar::SidecarWrite(entryName.s, reinterpret_cast<const u8*>(jsonTemp.s), jsonTemp.len)) {

@@ -20,6 +20,7 @@ extern "C" {
 #include "EngineMupdf.h"
 #include "base/GuessFileType.h"
 #include "base/File.h"
+#include "base/Win.h"
 #include "EngineAll.h"
 #include "SumatraPDF.h"
 #include "MainWindow.h"
@@ -685,7 +686,7 @@ static void FlashcardApplyPendingBgScroll(MainWindow* win) {
     }
     // Switch the background tab's DisplayModel to the card's virtual page
     // (does NOT activate the tab — only mutates this tab's internal page state)
-    dm->GoToPage(vPage, false);  // addNavPoint=false: don't pollute nav history
+    dm->GoToPage(vPage, false); // addNavPoint=false: don't pollute nav history
     Rect screenRect = dm->CvtToScreen(vPage, win->flashcard.bgScrollAnchor);
     int dy = screenRect.y + screenRect.dy / 2 - dm->viewPort.dy / 2;
     if (dy != 0) {
@@ -847,13 +848,27 @@ static void FcSaveEnqueue(const Vec<FlashcardStudyDoc::StateEntry>& states, cons
 // Write the per-book JSON to the .tmt container (canonical store) instead of
 // the loose legacy file, which stays a frozen backup — never written.
 // This runs on the worker thread. Returns true on success, false on failure.
+// FIX (mirror s93 profile fix): the temp file must live OUTSIDE the
+// synced data root (OS temp dir). A cloud sync (DriveFS) can truncate the
+// .tmp on read-back; we verify length + content before committing.
 static bool FcSaveWriteJob(FcSaveJob& job) {
     u64 t0 = GetTickCount64();
-    TempStr tmpPath = str::JoinTemp(job.path, StrL(".tmp"));
-    FILE* f = fopen(tmpPath.s, "wb");
+    // Use OS temp dir (outside any synced folder) for the temp file
+    TempStr osTmpDir = GetTempDirTemp();
+    if (!osTmpDir) {
+        logf("[fc][perf] save worker ERROR: failed to get OS temp dir\n");
+        return false;
+    }
+    WCHAR bodyTmpW[MAX_PATH]{};
+    if (!GetTempFileNameW(CWStrTemp(ToWStrTemp(Str(osTmpDir))), L"fcst", 0, bodyTmpW)) {
+        logf("[fc][perf] save worker ERROR: failed to create temp file in OS temp\n");
+        return false;
+    }
+    TempStr bodyTmp = ToUtf8Temp(WStr(bodyTmpW));
+
+    FILE* f = _wfopen(CWStrTemp(ToWStrTemp(Str(bodyTmp))), L"wb");
     if (!f) {
-        logf("[fc][perf] save worker ERROR: failed to open '%s' for writing (path='%s')\n", Str(tmpPath),
-             Str(job.path));
+        logf("[fc][perf] save worker ERROR: failed to open '%s' for writing\n", Str(bodyTmp));
         return false;
     }
 
@@ -863,18 +878,30 @@ static bool FcSaveWriteJob(FcSaveJob& job) {
 
     if (!ok) {
         logf("[fc][perf] save worker ERROR: write failed for '%s'\n", Str(job.path));
-        remove(tmpPath.s);
+        file::Delete(Str(bodyTmp));
         return false;
     }
 
-    // read the temp bytes and store them verbatim in the container under
-    // study/<md5>.json, then remove the temp (never touches the loose file).
-    Str jsonTemp = file::ReadFile(Str(tmpPath));
-    remove(tmpPath.s);
-    if (!jsonTemp.s) {
-        logf("[fc][perf] save worker ERROR: failed to read temp '%s'\n", Str(tmpPath));
+    // the on-disk size of the local temp file (NOT a read-back) is the expected
+    // length; a read-back that returns fewer bytes is a short read (synced-drive
+    // behaviour) and must abort the save
+    u64 expectedLen = 0;
+    WIN32_FILE_ATTRIBUTE_DATA fad{};
+    if (GetFileAttributesExW(CWStrTemp(ToWStrTemp(Str(bodyTmp))), GetFileExInfoStandard, &fad)) {
+        expectedLen = fad.nFileSizeLow;
+    }
+    Str jsonTemp = file::ReadFile(Str(bodyTmp));
+    // an empty read-back (len == 0) must be treated as a FAILURE: log it loudly
+    // and DO NOT write an empty entry (the previous good entry must stay)
+    if (!jsonTemp.s || len(jsonTemp) == 0 || (expectedLen > 0 && (u64)len(jsonTemp) != expectedLen)) {
+        logf(
+            "[fc][perf] save worker ERROR: short/empty read-back of the temp study JSON (%d of %llu bytes) "
+            "— ABORTING, keeping the old entry\n",
+            jsonTemp.s ? len(jsonTemp) : -1, (unsigned long long)expectedLen);
+        file::Delete(Str(bodyTmp));
         return false;
     }
+    file::Delete(Str(bodyTmp));
 
     // entry name inside the container: study/<md5>.json
     TempStr baseName = path::GetBaseNameTemp(Str(job.path));
@@ -1106,8 +1133,8 @@ static void FlashcardPrewarmEnqueue(MainWindow* win, int fromIdx) {
                     win->flashcard.bgScrollAnchor = nextCard.bounds;
                     win->flashcard.bgScrollYAtQueue = nextDm->yOffset();
                     win->flashcard.bgScrollApplied = false;
-                    logf("[fc][perf] prewarm bg-scroll queued for tab=%p page=%d (scan idx=%d)\n",
-                         (void*)next.tab, nextCard.pageNo, j);
+                    logf("[fc][perf] prewarm bg-scroll queued for tab=%p page=%d (scan idx=%d)\n", (void*)next.tab,
+                         nextCard.pageNo, j);
                     break; // first other-tab card wins
                 }
             }
@@ -1331,8 +1358,8 @@ static void FlashcardNavigateToEntryInner(MainWindow* win, const FlashcardQueueE
         }
         int dy = screenRect.y + screenRect.dy / 2 - dm->viewPort.dy / 2;
         logf("[fc] NavigateToEntry - card %d '%s' vPage=%d screen=(%d,%d %dx%d) vpdy=%d dy=%d\n", e.cardIdx,
-             FlashcardTabLogName(e.tab), vPage, screenRect.x, screenRect.y, screenRect.dx, screenRect.dy, dm->viewPort.dy,
-             dy);
+             FlashcardTabLogName(e.tab), vPage, screenRect.x, screenRect.y, screenRect.dx, screenRect.dy,
+             dm->viewPort.dy, dy);
         if (dy != 0) {
             dm->ScrollYBy(dy, false);
         }
