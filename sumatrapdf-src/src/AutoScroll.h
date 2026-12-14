@@ -59,6 +59,12 @@ void RecalcAutorollerEta(MainWindow* win);
 // reading position), vpDy, and the continuation's draw rect (contTop/contBottom; equal when empty).
 void AutorollerGetGeometry(MainWindow* win, int& lineY, int& posY, int& vpDy, int& contTop, int& contBottom);
 
+// Wheel / arrow-key input during the Autoroller drives the CUT by direction (a speed/direction
+// control, NOT a pause): scroll down (negative wheel delta) accelerates the cut, scroll up
+// (positive) reverts it, bounded at the cycle's start. The view itself never moves, so the band's
+// x-anchor stays valid.
+void AutorollerWheelDelta(MainWindow* win, int wheelDelta);
+
 // One page's contribution to the continuation band: the page's rect anchored into the preview
 // space (feeds GetTileOnScreen / the render request) and the draw rect (clipped above the line).
 struct AutorollerContPart {

@@ -5803,6 +5803,12 @@ static bool FitContentWheelFlipsPage(DisplayModel* dm) {
 }
 
 static LRESULT CanvasOnMouseWheel(MainWindow* win, UINT msg, WPARAM wp, LPARAM lp) {
+    // Autoroller: the wheel drives the cut by direction and is CONSUMED here - the view must not
+    // move (the band is anchored to the view's x), so no document scroll happens.
+    if (win->autoScroll.autorollerMode && win->autoScroll.active) {
+        AutorollerWheelDelta(win, (int)(short)HIWORD(wp));
+        return 0;
+    }
     // Scroll the ToC sidebar, if it's visible and the cursor is in it
     if (win->uiState.tocVisible && HwndIsCursorOverWindow(win->tocTreeView->hwnd) && !gWheelMsgRedirect) {
         // Note: hwndTocTree's window procedure doesn't always handle

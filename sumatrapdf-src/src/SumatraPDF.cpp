@@ -11246,6 +11246,11 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
 
         case CmdScrollDown:
         case CmdScrollUp: {
+            if (win->autoScroll.autorollerMode && win->autoScroll.active) {
+                // Up/Down drive the cut exactly like the wheel (up = revert, down = accelerate)
+                AutorollerWheelDelta(win, cmdId == CmdScrollUp ? WHEEL_DELTA : -WHEEL_DELTA);
+                return 0;
+            }
             if (win->IsCurrentTabAbout()) {
                 HomePageOnVScroll(win, cmdId == CmdScrollUp ? SB_LINEUP : SB_LINEDOWN);
                 return 0;
@@ -11372,6 +11377,9 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
             if (!win->IsDocLoaded()) {
                 return 0;
             }
+            if (win->autoScroll.autorollerMode && win->autoScroll.active) {
+                return 0; // a horizontal scroll would shift the band's x-anchor: ignored
+            }
             if (dm && dm->NeedHScroll()) {
                 SendMessageW(win->hwndCanvas, WM_HSCROLL, SB_LINELEFT, 0);
             } else if (dm) {
@@ -11395,6 +11403,9 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
         case CmdScrollRight: {
             if (!win->IsDocLoaded()) {
                 return 0;
+            }
+            if (win->autoScroll.autorollerMode && win->autoScroll.active) {
+                return 0; // a horizontal scroll would shift the band's x-anchor: ignored
             }
             if (dm && dm->NeedHScroll()) {
                 SendMessageW(win->hwndCanvas, WM_HSCROLL, SB_LINERIGHT, 0);

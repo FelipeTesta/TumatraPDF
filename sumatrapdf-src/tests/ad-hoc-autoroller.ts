@@ -14,7 +14,14 @@ import { expect, expectEventually } from "./harness/expect.ts";
 import { ROOT, TMP_DIR, cmdId, runStandalone, tmpPath } from "./util.ts";
 import { cellFromColor } from "./gen-autoroller-grid.ts";
 import { CANVAS_CLASS, FRAME_CLASS } from "./win-automation.ts";
-import { captureWindowToPng, enumChildWindows, enumWindows, getClassName, getWindowText } from "./winapi.ts";
+import {
+  captureWindowToPng,
+  enumChildWindows,
+  enumWindows,
+  getClassName,
+  getWindowText,
+  postMessage,
+} from "./winapi.ts";
 
 // local sleep (NOT exported from tests/util.ts — it lives in tests/winapi.ts)
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -283,6 +290,11 @@ interface AutorollerState {
   vPage: number;
   nParts: number;
   parts: { pageNo: number; anchored: Rect4; draw: Rect4 }[];
+  // the mode dropdown (right-click on the Autoscroll button), appended after the parts
+  dd0: string;
+  dd0Chk: number;
+  dd1: string;
+  dd1Chk: number;
 }
 
 function rect4(res: unknown[], i: number): Rect4 {
@@ -329,11 +341,16 @@ function parseState(res: unknown): AutorollerState | null {
       const n = Math.min(Number(res[31] ?? 0), 6);
       const arr = [];
       for (let i = 0; i < n; i++) {
-        const o = 32 + i * 9;
+        const o = 32 + i * 9; // parts occupy 32 .. 32+6*9
         arr.push({ pageNo: Number(res[o]), anchored: rect4(res, o + 1), draw: rect4(res, o + 5) });
       }
       return arr;
     })(),
+    // dropdown fields are appended right after the ACTUAL parts (nParts * 9 ints from index 32)
+    dd0: String(res[32 + Math.min(Number(res[31] ?? 0), 6) * 9] ?? ""),
+    dd0Chk: Number(res[33 + Math.min(Number(res[31] ?? 0), 6) * 9] ?? -1),
+    dd1: String(res[34 + Math.min(Number(res[31] ?? 0), 6) * 9] ?? ""),
+    dd1Chk: Number(res[35 + Math.min(Number(res[31] ?? 0), 6) * 9] ?? -1),
   };
 }
 
@@ -419,25 +436,122 @@ async function gridCheckOnFixture(pdf: string, tag: string, twoColumns: boolean,
     if (checkCycle) {
       const posBefore = st2.posY;
       for (let i = 0; i < 8; i++) await app.cmd(ControlCommand.TestRunCommand, [up]); // max speed: cross a cycle inside the bound
+      let maxLineBefore = 0;
       const cyc = await expectEventually(
         async () => {
           const st = await readState(app);
+          if (st.cycleCount === 0 && st.lineY > maxLineBefore) maxLineBefore = st.lineY;
           if (st.active === 0) {
             await app.cmd(ControlCommand.TestAutorollerState, [1]); // end-of-document stop is legitimate: restart to observe the advance
           }
           return st.cycleCount >= 1 ? st : null;
         },
-        { timeoutMs: 150000, intervalMs: 250, label: "grid cycle (" + tag + ")" },
+        { timeoutMs: 150000, intervalMs: 100, label: "grid cycle (" + tag + ")" },
       );
       const delta = cyc.posY - posBefore;
       expect(
         Math.abs(delta - st2.vpDy) <= 10,
         `cycle advance != one viewport height on ${tag}: posY ${posBefore} -> ${cyc.posY} (vpDy=${st2.vpDy})`,
       );
-      console.log(`[autoroller-grid] ${tag}: cycle posY ${posBefore} -> ${cyc.posY} (vpDy=${st2.vpDy})`);
+      // the line/render must RESTART AT THE TOP after reaching the cycle's bottom
+      expect(
+        maxLineBefore > st2.vpDy * 0.8,
+        `line never reached the bottom before the cycle on ${tag}: max=${maxLineBefore} vpDy=${st2.vpDy}`,
+      );
+      expect(
+        cyc.lineY < st2.vpDy * 0.25,
+        `line did not restart at the top after the cycle on ${tag}: lineY=${cyc.lineY} (max before=${maxLineBefore}) vpDy=${st2.vpDy}`,
+      );
+      console.log(
+        `[autoroller-grid] ${tag}: cycle posY ${posBefore} -> ${cyc.posY} (vpDy=${st2.vpDy}), line reset ${maxLineBefore} -> ${cyc.lineY}`,
+      );
     }
     console.log(
       `[autoroller-grid] ${tag}: median cell row above line=${rowAbove} below=${rowBelow} lineY=${st2.lineY} vpDy=${st2.vpDy}`,
+    );
+  } finally {
+    await app.close();
+  }
+}
+
+// Wheel/arrow check: during the Autoroller the wheel DRIVES THE CUT by direction (down =
+// accelerate, up = revert, bounded at the cycle start) and is consumed (the view never moves, so
+// the band's x-anchor stays valid). Arrows: Up/Down drive the cut like the wheel; Left/Right are
+// ignored. A burst of wheel events must be proportional and consumed immediately (no queued jump).
+const WM_MOUSEWHEEL = 0x020a;
+async function wheelCheckOnFixture(pdf: string, tag: string): Promise<void> {
+  const app = await launchApp({ args: [pdf], isolate: true });
+  try {
+    await app.cmd(ControlCommand.SetWindowSize, [1200, 900]);
+    await sleep(500);
+    await app.cmd(ControlCommand.TestRunCommand, [cmdId("CmdZoomFitWidthAndContinuous")]);
+    await sleep(500);
+    await app.cmd(ControlCommand.TestAutorollerState, [1]);
+    const up = cmdId("CmdAutoScrollSpeedUp");
+    for (let i = 0; i < 4; i++) await app.cmd(ControlCommand.TestRunCommand, [up]);
+    const canvasHwnd = findCanvasHwnd(pdf.split("\\").pop()!.split("/").pop()!);
+    expect(canvasHwnd !== 0, "canvas not found on " + tag);
+    const wheel = (delta: number) => postMessage(canvasHwnd, WM_MOUSEWHEEL, ((delta & 0xffff) << 16) >>> 0, 0);
+    // baseline advance rate
+    const a = await readState(app);
+    await sleep(1000);
+    const b = await readState(app);
+    const rate0 = b.lineY - a.lineY;
+    // scroll DOWN x3 -> the cut accelerates (line jumps by ~3 notches on top of the tick)
+    const c0 = await readState(app);
+    wheel(-120);
+    wheel(-120);
+    wheel(-120);
+    await sleep(50);
+    const c1 = await readState(app);
+    expect(
+      c1.lineY - c0.lineY >= 3 * 40,
+      `wheel down did not accelerate the cut on ${tag}: ${c0.lineY} -> ${c1.lineY}`,
+    );
+    // scroll UP x6 -> the cut reverts (line goes back up), bounded at the cycle's start (>= 0)
+    const f0 = await readState(app);
+    for (let i = 0; i < 6; i++) wheel(120);
+    await sleep(50);
+    const f1 = await readState(app);
+    expect(f1.lineY < f0.lineY, `wheel up did not revert the cut on ${tag}: ${f0.lineY} -> ${f1.lineY}`);
+    expect(f1.lineY >= 0, `cut went below the cycle start on ${tag}: ${f1.lineY}`);
+    // momentum: a burst of 10 down events is proportional and consumed NOW (no delayed jump)
+    const g0 = await readState(app);
+    for (let i = 0; i < 10; i++) wheel(-120);
+    await sleep(50);
+    const g1 = await readState(app);
+    await sleep(1000);
+    const g2 = await readState(app);
+    const burst = g1.lineY - g0.lineY;
+    expect(burst >= 10 * 40, `burst not proportional on ${tag}: ${g0.lineY} -> ${g1.lineY} (burst=${burst})`);
+    expect(
+      g2.lineY - g1.lineY < burst,
+      `burst queued a delayed jump on ${tag}: +${g2.lineY - g1.lineY}px in the 1s after the burst (burst was ${burst})`,
+    );
+    // arrows: Left/Right ignored (no view move, band x-anchor intact); Down accelerates; Up reverts
+    const h0 = await readState(app);
+    await app.cmd(ControlCommand.TestRunCommand, [cmdId("CmdScrollLeft")]);
+    await app.cmd(ControlCommand.TestRunCommand, [cmdId("CmdScrollRight")]);
+    await sleep(120);
+    const h1 = await readState(app);
+    expect(
+      h1.posY === h0.posY && h1.lineY - h0.lineY < 20,
+      `horizontal arrows corrupted the autoroller on ${tag}: ${JSON.stringify(h0)} -> ${JSON.stringify(h1)}`,
+    );
+    await app.cmd(ControlCommand.TestRunCommand, [cmdId("CmdScrollDown")]);
+    await sleep(50);
+    const h2 = await readState(app);
+    expect(h2.lineY > h1.lineY, `Down arrow did not accelerate the cut on ${tag}: ${h1.lineY} -> ${h2.lineY}`);
+    await app.cmd(ControlCommand.TestRunCommand, [cmdId("CmdScrollUp")]);
+    await sleep(50);
+    const h3 = await readState(app);
+    expect(h3.lineY < h2.lineY, `Up arrow did not revert the cut on ${tag}: ${h2.lineY} -> ${h3.lineY}`);
+    // the automatic advance still runs: the line keeps descending after all the input
+    await sleep(1000);
+    const h4 = await readState(app);
+    expect(h4.lineY > h3.lineY || h4.cycleCount > h3.cycleCount, `advance stopped after the input on ${tag}`);
+    console.log(
+      `[autoroller-wheel] ${tag}: rate0=${rate0}px/s wheel-down ${c0.lineY}->${c1.lineY} wheel-up ${f0.lineY}->${f1.lineY} burst=${burst} arrows h ${h0.lineY}->${h1.lineY} down->${h2.lineY} up->${h3.lineY} then ${h4.lineY}`,
     );
   } finally {
     await app.close();
@@ -468,6 +582,7 @@ export async function testit(): Promise<void> {
   await gridCheckOnFixture(join(ROOT, "tests", "autoroller-grid.pdf"), "grid-zoom", false, false);
   await gridCheckOnFixture(join(ROOT, "tests", "autoroller-grid.pdf"), "grid-2col", true, false);
   await gridCheckOnFixture(join(ROOT, "tests", "autoroller-grid-8p.pdf"), "grid-8p-cycle", false, true);
+  await wheelCheckOnFixture(join(ROOT, "tests", "autoroller-grid.pdf"), "wheel");
 
   // zlib.3.pdf (2 pages) loads reliably for the state/geometry assertions
   const PDF = join(ROOT, "ext", "a-zlib", "zlib.3.pdf");
@@ -492,10 +607,23 @@ export async function testit(): Promise<void> {
     expect(started.label === "Autoroller", `button label after start: '${started.label}' != 'Autoroller'`);
     const back = parseState(await app.cmd(ControlCommand.TestAutorollerState, [3]));
     expect(!!back && back.mode === 0 && back.label === "Autoscroll", "switch-back label: " + JSON.stringify(back));
+    // the right-click mode dropdown: items + check mark coherent with the current mode
+    expect(
+      !!back && back.dd0 === "Autoscroll" && back.dd0Chk === 1 && back.dd1 === "Autoroller" && back.dd1Chk === 0,
+      "dropdown incoherent in Autoscroll mode: " + JSON.stringify(back),
+    );
     const restart = parseState(await app.cmd(ControlCommand.TestAutorollerState, [1]));
     expect(
       !!restart && restart.mode === 1 && restart.active === 1 && restart.label === "Autoroller",
       "restart after switch-back: " + JSON.stringify(restart),
+    );
+    expect(
+      !!restart &&
+        restart.dd0 === "Autoscroll" &&
+        restart.dd0Chk === 0 &&
+        restart.dd1 === "Autoroller" &&
+        restart.dd1Chk === 1,
+      "dropdown incoherent in Autoroller mode: " + JSON.stringify(restart),
     );
 
     // (the label-survives-rebuild check runs at the END of the probe — a resize

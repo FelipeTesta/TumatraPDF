@@ -3451,6 +3451,11 @@ static void ExecuteControlRequest(ControlRequest* req) {
                 AppendArgInt(req->results, partsD[i].draw.dx);
                 AppendArgInt(req->results, partsD[i].draw.dy);
             }
+            // the mode dropdown as the right-click builds it (Toolbar.cpp): items + checked flags
+            AppendArgString(req->results, "Autoscroll");
+            AppendArgInt(req->results, win->autoScroll.autorollerMode ? 0 : 1); // checked when autoscroll mode
+            AppendArgString(req->results, "Autoroller");
+            AppendArgInt(req->results, win->autoScroll.autorollerMode ? 1 : 0); // checked when autoroller mode
             AppendArgEnd(req->results);
             break;
         }

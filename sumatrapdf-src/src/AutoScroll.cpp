@@ -1117,6 +1117,35 @@ void AutorollerGetGeometry(MainWindow* win, int& lineY, int& posY, int& vpDy, in
     }
 }
 
+void AutorollerWheelDelta(MainWindow* win, int wheelDelta) {
+    if (!win || !win->autoScroll.autorollerMode || !win->autoScroll.active) {
+        return;
+    }
+    auto dm = win->AsFixed();
+    if (!dm) {
+        return;
+    }
+    Rect vp = dm->GetViewPort();
+    const int kPxPerNotch = 48;
+    int notches = wheelDelta / WHEEL_DELTA;
+    if (notches == 0) {
+        notches = wheelDelta > 0 ? 1 : -1; // touchpad sub-notch events: one step per event, consumed now
+    }
+    int prev = (int)win->autoScroll.autorollerLineY;
+    float y = win->autoScroll.autorollerLineY - (float)(notches * kPxPerNotch); // up (positive delta) = revert
+    if (y < 0.0f) {
+        y = 0.0f; // bounded at the cycle's start
+    }
+    if (y > (float)vp.dy) {
+        y = (float)vp.dy;
+    }
+    win->autoScroll.autorollerLineY = y;
+    RECT rcClient{};
+    GetClientRect(win->hwndCanvas, &rcClient);
+    RECT rc{0, std::min(prev, (int)y), rcClient.right, std::max(prev, (int)y) + 4};
+    InvalidateRect(win->hwndCanvas, &rc, FALSE);
+}
+
 // Paint the continuation content above the descending line, anchored at the viewport's top
 // Request the preview tiles that are still missing, with the ANCHORED rect as the request's
 // pageRect — the SAME rect the paint passes to GetTileOnScreen, so the worker's bitmap and the
