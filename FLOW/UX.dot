@@ -920,7 +920,7 @@ digraph TumatraPDF_UX {
       label="Flashcard Toolbar Buttons"; style="filled,rounded"; fillcolor="#3F1B4B"; color="#EC4899";
       node [fillcolor="#86198F" fontcolor="#E2E8F0" color="#EC4899"];
 
-      n_pnl_fc_tb_study [label="Study Button (with leading spaces for timer trio)\nToggles study mode + enables timer controls", tooltip="source:home_side_inventory.md:29-30"];
+      n_pnl_fc_tb_study [label="Study Button (centered, no timer trio)\nToggles study mode", tooltip="source:home_side_inventory.md:29-30"];
       n_pnl_fc_tb_reveal [label="Reveal Button\nToggles reveal mode (shows answer)", tooltip="source:home_side_inventory.md:30-31"];
       n_pnl_fc_tb_back [label="Back Button\nNavigates to previous card", tooltip="source:home_side_inventory.md:31-32"];
       n_pnl_fc_tb_next [label="Next Button\nNavigates to next card", tooltip="source:home_side_inventory.md:32-33"];
