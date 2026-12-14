@@ -453,12 +453,18 @@ static LRESULT CALLBACK WndProcListaBox(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             if (id == IDC_FLASHCARD_LIST && HIWORD(wp) == LBN_SELCHANGE) {
                 LRESULT sel = SendMessageW(win->flashcard.hwndListaView, LB_GETCURSEL, 0, 0);
                 if (sel != LB_ERR && sel < len(win->flashcard.listaRows)) {
-                    int cardIdx = win->flashcard.listaRows[(int)sel].cardIdx;
-                    win->flashcard.activeListCardTab = win->CurrentTab();
-                    win->flashcard.activeListCardIdx = cardIdx;
-                    FlashcardNavigateToCardInCurrentTab(win, cardIdx);
-                    MainWindowRerender(win);
-                    FlashcardToolbarUpdateState(win);
+                    const FcListRow& row = win->flashcard.listaRows[(int)sel];
+                    if (row.tab) {
+                        win->flashcard.activeListCardTab = row.tab;
+                        win->flashcard.activeListCardIdx = row.cardIdx;
+                        FlashcardQueueEntry e{row.tab, row.cardIdx};
+                        logf("[fc] Lista - click: navigating to card %d of '%s' (tab switch=%s)\n",
+                             row.cardIdx, FlashcardTabLogName(row.tab),
+                             win->CurrentTab() != row.tab ? StrL("yes") : StrL("no"));
+                        FlashcardNavigateToEntry(win, e, true);
+                        MainWindowRerender(win);
+                        FlashcardToolbarUpdateState(win);
+                    }
                 }
                 return 0;
             }
@@ -671,60 +677,115 @@ void FlashcardSidebarPopulate(MainWindow* win) {
     SendMessageW(hwndList, LB_RESETCONTENT, 0, 0);
     win->flashcard.listaRows.Reset();
 
-    // the list shows the CURRENT tab's cards (lazy-load if needed)
-    WindowTab* tab = win->CurrentTab();
-    if (!tab || !FlashcardEnsureTabCards(tab)) {
-        logf("[fc] FlashcardSidebarPopulate - no PDF loaded, list empty\n");
-        return;
-    }
-
-    int nCards = len(tab->flashcard.cards);
-    logf("[fc] FlashcardSidebarPopulate - adding %d cards to list\n", nCards);
-
-    // page-text cache shared while extracting labels (cards are in page order)
-    PageText pt{};
-    int ptPage = -1;
-
     int nNew = 0, nDue = 0, nLearn = 0, nOk = 0;
-    for (int i = 0; i < nCards; i++) {
-        Flashcard& card = tab->flashcard.cards[i];
+    int totalCards = 0;
 
-        FcListRow row;
-        row.cardIdx = i;
-        row.pageNo = card.pageNo;
-        row.pageNoEnd = len(card.extraPages) > 0 ? card.extraPages[len(card.extraPages) - 1].pageNo : card.pageNo;
-        row.stars = card.stars; // star level for the Stars column
-        // Binary search in sorted states
-        int foundIdx = FlashcardStateFindIdx(tab->flashcard.studyDoc.states, card.key, nullptr);
-        if (foundIdx >= 0) {
-            const FlashcardStudyState& st = tab->flashcard.studyDoc.states[foundIdx].state;
-            row.rating = st.rating;
-            row.interval = st.interval;
-            row.nextReviewAt = st.nextReviewAt;
-        }
-        if (row.rating == 0) {
-            nNew++;
-        } else if (row.nextReviewAt <= (i64)time(nullptr) * 1000) {
-            nDue++;
-        } else if (row.interval <= 1) {
-            nLearn++;
-        } else {
-            nOk++;
-        }
+    if (win->flashcard.crossDocSession) {
+        // Session study ON: show cards from the global studyOrder (all selected documents)
+        // Cards are already lazy-loaded by BuildFilteredStudyOrder
+        logf("[fc] FlashcardSidebarPopulate - session study ON, %d entries in studyOrder\n", len(win->flashcard.studyOrder));
+        for (int oi = 0; oi < len(win->flashcard.studyOrder); oi++) {
+            const FlashcardQueueEntry& e = win->flashcard.studyOrder[oi];
+            if (!e.tab || e.cardIdx < 0 || e.cardIdx >= len(e.tab->flashcard.cards)) {
+                continue; // stale entry (tab closed or card removed)
+            }
+            // RESET page-text cache per tab so labels don't leak between documents
+            PageText pt{};
+            int ptPage = -1;
 
-        WStr label = FcListCardLabelTemp(tab, card, i + 1, pt, ptPage);
-        int itemIdx = (int)SendMessageW(hwndList, LB_ADDSTRING, 0, (LPARAM)label.s);
-        if (itemIdx != LB_ERR) {
-            SendMessageW(hwndList, LB_SETITEMDATA, (WPARAM)itemIdx, (LPARAM)i);
+            Flashcard& card = e.tab->flashcard.cards[e.cardIdx];
+            FcListRow row;
+            row.cardIdx = e.cardIdx;
+            row.tab = e.tab; // which document this card belongs to
+            row.pageNo = card.pageNo;
+            row.pageNoEnd = len(card.extraPages) > 0 ? card.extraPages[len(card.extraPages) - 1].pageNo : card.pageNo;
+            row.stars = card.stars;
+            // Binary search in sorted states
+            int foundIdx = FlashcardStateFindIdx(e.tab->flashcard.studyDoc.states, card.key, nullptr);
+            if (foundIdx >= 0) {
+                const FlashcardStudyState& st = e.tab->flashcard.studyDoc.states[foundIdx].state;
+                row.rating = st.rating;
+                row.interval = st.interval;
+                row.nextReviewAt = st.nextReviewAt;
+            }
+            if (row.rating == 0) {
+                nNew++;
+            } else if (row.nextReviewAt <= (i64)time(nullptr) * 1000) {
+                nDue++;
+            } else if (row.interval <= 1) {
+                nLearn++;
+            } else {
+                nOk++;
+            }
+
+            WStr label = FcListCardLabelTemp(e.tab, card, totalCards + 1, pt, ptPage);
+            int itemIdx = (int)SendMessageW(hwndList, LB_ADDSTRING, 0, (LPARAM)label.s);
+            if (itemIdx != LB_ERR) {
+                SendMessageW(hwndList, LB_SETITEMDATA, (WPARAM)itemIdx, (LPARAM)totalCards);
+            }
+            win->flashcard.listaRows.Append(row);
+            totalCards++;
+            FreePageText(&pt);
         }
-        win->flashcard.listaRows.Append(row);
+    } else {
+        // Idle / scope study: show cards from all in-scope selected documents
+        auto tabs = win->Tabs();
+        for (WindowTab* tab : tabs) {
+            if (!tab || !tab->AsFixed() || !FlashcardEnsureTabCards(tab)) {
+                continue;
+            }
+            if (!FlashcardTabInSelection(win, tab)) {
+                continue;
+            }
+            // RESET page-text cache per tab so labels don't leak between documents
+            PageText pt{};
+            int ptPage = -1;
+
+            int nCards = len(tab->flashcard.cards);
+            logf("[fc] FlashcardSidebarPopulate - tab '%s' adding %d cards\n", FlashcardTabLogName(tab), nCards);
+            for (int i = 0; i < nCards; i++) {
+                Flashcard& card = tab->flashcard.cards[i];
+
+                FcListRow row;
+                row.cardIdx = i;
+                row.tab = tab; // which document this card belongs to
+                row.pageNo = card.pageNo;
+                row.pageNoEnd = len(card.extraPages) > 0 ? card.extraPages[len(card.extraPages) - 1].pageNo : card.pageNo;
+                row.stars = card.stars;
+                // Binary search in sorted states
+                int foundIdx = FlashcardStateFindIdx(tab->flashcard.studyDoc.states, card.key, nullptr);
+                if (foundIdx >= 0) {
+                    const FlashcardStudyState& st = tab->flashcard.studyDoc.states[foundIdx].state;
+                    row.rating = st.rating;
+                    row.interval = st.interval;
+                    row.nextReviewAt = st.nextReviewAt;
+                }
+                if (row.rating == 0) {
+                    nNew++;
+                } else if (row.nextReviewAt <= (i64)time(nullptr) * 1000) {
+                    nDue++;
+                } else if (row.interval <= 1) {
+                    nLearn++;
+                } else {
+                    nOk++;
+                }
+
+                WStr label = FcListCardLabelTemp(tab, card, totalCards + 1, pt, ptPage);
+                int itemIdx = (int)SendMessageW(hwndList, LB_ADDSTRING, 0, (LPARAM)label.s);
+                if (itemIdx != LB_ERR) {
+                    SendMessageW(hwndList, LB_SETITEMDATA, (WPARAM)itemIdx, (LPARAM)totalCards);
+                }
+                win->flashcard.listaRows.Append(row);
+                totalCards++;
+            }
+            FreePageText(&pt);
+        }
     }
-    FreePageText(&pt);
 
     // don't keep a selection from the previous population
     SendMessageW(hwndList, LB_SETCURSEL, (WPARAM)-1, 0);
 
-    logf("[fc] FlashcardSidebarPopulate - %d cards (new=%d due=%d learn=%d ok=%d)\n", nCards, nNew, nDue, nLearn, nOk);
+    logf("[fc] FlashcardSidebarPopulate - %d cards total (new=%d due=%d learn=%d ok=%d)\n", totalCards, nNew, nDue, nLearn, nOk);
 }
 
 // re-lay out + repaint after RelayoutFrame moved the panel
@@ -741,27 +802,28 @@ void RelayoutFlashcardListPanel(MainWindow* win) {
 
 // Select and scroll to a card in the Lista panel. Used by Canvas ctrl+click
 // on a flashcard highlight. Returns true if the card was found and selected.
-bool FlashcardSidebarSelectAndScrollToCard(MainWindow* win, int cardIdx) {
+// cardIdx is the row index in listaRows (not the per-tab card index).
+bool FlashcardSidebarSelectAndScrollToCard(MainWindow* win, int rowIdx) {
     if (!win || !win->flashcard.hwndListaView) {
         return false;
     }
+    if (rowIdx < 0 || rowIdx >= len(win->flashcard.listaRows)) {
+        return false;
+    }
     HWND hwndList = win->flashcard.hwndListaView;
-    int nItems = (int)SendMessageW(hwndList, LB_GETCOUNT, 0, 0);
-    for (int i = 0; i < nItems; i++) {
-        LRESULT itemData = SendMessageW(hwndList, LB_GETITEMDATA, (WPARAM)i, 0);
-        if (itemData == cardIdx) {
-            // Select the item
-            SendMessageW(hwndList, LB_SETCURSEL, (WPARAM)i, 0);
-            // Scroll to make it visible
-            SendMessageW(hwndList, LB_SETTOPINDEX, (WPARAM)i, 0);
-            // Update active card state (mirrors LBN_SELCHANGE handler at FlashcardSidebar.cpp:444-454)
-            win->flashcard.activeListCardTab = win->CurrentTab();
-            win->flashcard.activeListCardIdx = cardIdx;
-            FlashcardNavigateToCardInCurrentTab(win, cardIdx);
-            MainWindowRerender(win);
-            FlashcardToolbarUpdateState(win);
-            return true;
-        }
+    // Select the item
+    SendMessageW(hwndList, LB_SETCURSEL, (WPARAM)rowIdx, 0);
+    // Scroll to make it visible
+    SendMessageW(hwndList, LB_SETTOPINDEX, (WPARAM)rowIdx, 0);
+    // Update active card state and navigate
+    const FcListRow& row = win->flashcard.listaRows[rowIdx];
+    if (row.tab) {
+        win->flashcard.activeListCardTab = row.tab;
+        win->flashcard.activeListCardIdx = row.cardIdx;
+        FlashcardNavigateToCard(win, row.tab, row.cardIdx);
+        MainWindowRerender(win);
+        FlashcardToolbarUpdateState(win);
+        return true;
     }
     return false;
 }
@@ -770,7 +832,9 @@ bool FlashcardSidebarSelectAndScrollToCard(MainWindow* win, int cardIdx) {
 // Returns true if incremental update was performed, false if full rebuild needed.
 // Preconditions for incremental update:
 //  1. Lista panel exists and is visible
-//  2. The rated card's tab is the current tab (Lista only shows current tab's cards)
+//  2. The rated card's tab is the current tab (incremental update only works
+//     when the rated card is in the current tab; cross-tab rating requires
+//     full rebuild via FlashcardSidebarPopulate).
 //  3. The studyOrder index is valid and maps to a card in the current tab
 //  4. The listaRows count matches the listbox item count (no structural changes)
 //  5. The card hasn't been added/removed (only state changed: rating/interval/nextReviewAt)
@@ -780,8 +844,8 @@ bool FlashcardSidebarUpdateIncremental(MainWindow* win, int studyOrderIdx, Windo
     if (!win || !win->flashcard.hwndListaBox || !win->flashcard.hwndListaView || !win->uiState.fcListVisible) {
         return false;
     }
-    // Lista only shows current tab's cards. If the rated card is in another tab,
-    // we can't do incremental (would need tab switch + full rebuild).
+    // Incremental update only works when the rated card is in the current tab.
+    // Cross-tab rating requires full rebuild via FlashcardSidebarPopulate.
     WindowTab* curTab = win->CurrentTab();
     if (tab != curTab) {
         logf("[fc][perf] sidebar: incremental skipped (tab mismatch: rated=%p current=%p)\n", (void*)tab,
@@ -805,16 +869,17 @@ bool FlashcardSidebarUpdateIncremental(MainWindow* win, int studyOrderIdx, Windo
     }
     // The card in the tab's cards array
     Flashcard& card = tab->flashcard.cards[e.cardIdx];
-    // Find the corresponding row in listaRows (by cardIdx)
+    // Find the corresponding row in listaRows (by tab + cardIdx, since cardIdx alone
+    // is not unique across multiple tabs in the session List)
     int rowIdx = -1;
     for (int i = 0; i < len(win->flashcard.listaRows); i++) {
-        if (win->flashcard.listaRows[i].cardIdx == e.cardIdx) {
+        if (win->flashcard.listaRows[i].tab == tab && win->flashcard.listaRows[i].cardIdx == e.cardIdx) {
             rowIdx = i;
             break;
         }
     }
     if (rowIdx < 0) {
-        logf("[fc][perf] sidebar: incremental skipped (cardIdx=%d not found in listaRows)\n", e.cardIdx);
+        logf("[fc][perf] sidebar: incremental skipped (tab=%p cardIdx=%d not found in listaRows)\n", (void*)tab, e.cardIdx);
         return false;
     }
     // Verify listbox item count matches listaRows count (no structural changes)
@@ -825,11 +890,10 @@ bool FlashcardSidebarUpdateIncremental(MainWindow* win, int studyOrderIdx, Windo
              len(win->flashcard.listaRows));
         return false;
     }
-    // Verify the listbox item data at rowIdx matches the cardIdx
+    // Verify the listbox item data at rowIdx matches the row index
     LRESULT itemData = SendMessageW(hwndList, LB_GETITEMDATA, (WPARAM)rowIdx, 0);
-    if (itemData != e.cardIdx) {
-        logf("[fc][perf] sidebar: incremental skipped (itemData=%lld != cardIdx=%d at rowIdx=%d)\n", itemData,
-             e.cardIdx, rowIdx);
+    if (itemData != rowIdx) {
+        logf("[fc][perf] sidebar: incremental skipped (itemData=%lld != rowIdx=%d)\n", itemData, rowIdx);
         return false;
     }
     // All preconditions met: update the row's state data from the study state

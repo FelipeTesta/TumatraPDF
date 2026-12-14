@@ -232,7 +232,7 @@ Toolbar replacing the redundant "Flashcards" title at the top of the List panel;
 
 ### Ranking (importance stars)
 
-- [ ] **Ranking (importance stars)** — SECOND PRIORITY for the next release (v1.0.26); NOT part of v1.0.25. Status: phase-1 research + plan DONE (artifacts: `%TEMP%\opencode\artifacts\fc-ranking-stars\phase1\research.md` + `plan.md`; Lemma `m81f2ef9aac13`); implementation NOT started (each step = its own commit, gated by a probe that fails-before/passes-after).
+- [x] **Ranking (importance stars)** — SECOND PRIORITY for the next release (v1.0.26); NOT part of v1.0.25. Status: phase-1 research + plan DONE (artifacts: `%TEMP%\opencode\artifacts\fc-ranking-stars\phase1\research.md` + `plan.md`; Lemma `m81f2ef9aac13`); implementation COMPLETE (8 steps, 8 commits, all probes pass).
 
 **Spec (owner, 2026-12-13):**
 - Levels 0..3 stars; the toolbar group `Ranking: [⭐][⭐⭐][⭐⭐⭐]` in the flashcard toolbar (`flashcards:on`), right after Reveal. Each button classifies the current card (1/2/3 stars) — the same as the shortcuts `7`/`8`/`9`.

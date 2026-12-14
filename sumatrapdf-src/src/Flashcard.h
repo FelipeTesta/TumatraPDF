@@ -332,6 +332,13 @@ void FlashcardSidebarPopulate(MainWindow* win);
 void RelayoutFlashcardListPanel(MainWindow* win);
 // scroll the current tab to a card (used by the Lista panel's click)
 void FlashcardNavigateToCardInCurrentTab(MainWindow* win, int cardIdx);
+// navigate to a specific card in a specific tab (handles tab switch + centering)
+void FlashcardNavigateToCard(MainWindow* win, WindowTab* tab, int cardIdx);
+// navigate to a study queue entry (handles tab switch + centering; used by
+// cross-document Lista clicks and study session navigation)
+void FlashcardNavigateToEntry(MainWindow* win, const FlashcardQueueEntry& e, bool centerVertically);
+// check if a tab is included in the current session's document selection
+bool FlashcardTabInSelection(MainWindow* win, WindowTab* tab);
 // Select and scroll to a card in the Lista panel (used by Canvas ctrl+click)
 // Returns true if the card was found and selected.
 bool FlashcardSidebarSelectAndScrollToCard(MainWindow* win, int cardIdx);

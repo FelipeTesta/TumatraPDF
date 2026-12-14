@@ -375,7 +375,7 @@ static bool FlashcardDeleteCardAnnotations(WindowTab* tab, Flashcard& card) {
 // empty there is no restriction; otherwise only tabs whose filePath is in the
 // selection are included. The parallel agent populates sessionDocSelection from
 // the filter dialog. crossDocSession=on ignores this (all documents).
-static bool FlashcardTabInSelection(MainWindow* win, WindowTab* tab) {
+bool FlashcardTabInSelection(MainWindow* win, WindowTab* tab) {
     auto& sel = win->flashcard.sessionDocSelection;
     if (len(sel) == 0) {
         return true; // no restriction
@@ -1256,7 +1256,7 @@ static void FlashcardPrefetchUpcoming(MainWindow* win, int fromIdx, int count) {
 // filter changed (Filter dialog) or after the study scope toggled: rebuild
 // the queue and restart from its first card (centered) when a session is
 // active, so Next / advance / back stay coherent with the configuration
-static void FlashcardNavigateToEntry(MainWindow* win, const FlashcardQueueEntry& e, bool centerVertically);
+void FlashcardNavigateToEntry(MainWindow* win, const FlashcardQueueEntry& e, bool centerVertically);
 void FlashcardApplyStudyOrder(MainWindow* win) {
     FlashcardPrewarmInvalidate(); // order/filter rebuild: stale queued jobs no-op
     if (win->flashcard.studyMode) {
@@ -1347,7 +1347,7 @@ static void FlashcardNavigateToEntryInner(MainWindow* win, const FlashcardQueueE
     }
 }
 
-static void FlashcardNavigateToEntry(MainWindow* win, const FlashcardQueueEntry& e, bool centerVertically) {
+void FlashcardNavigateToEntry(MainWindow* win, const FlashcardQueueEntry& e, bool centerVertically) {
     FlashcardNavigateToEntryInner(win, e, centerVertically);
 }
 
@@ -1360,6 +1360,28 @@ void FlashcardNavigateToCardInCurrentTab(MainWindow* win, int cardIdx) {
     }
     FlashcardQueueEntry e{tab, cardIdx};
     logf("[fc] Lista - navigating to card %d of '%s'\n", cardIdx, FlashcardTabLogName(tab));
+    FlashcardNavigateToEntry(win, e, true);
+}
+
+// public helper: navigate to a specific card in a specific tab (used by
+// cross-document Lista clicks). Handles tab switch + centering the card.
+void FlashcardNavigateToCard(MainWindow* win, WindowTab* tab, int cardIdx) {
+    if (!tab) {
+        return;
+    }
+    // Verify the tab still belongs to this window
+    int tabIdx = FindTabIndex(win, tab);
+    if (tabIdx < 0) {
+        logf("[fc] NavigateToCard - tab no longer in this window, skipping\n");
+        return;
+    }
+    if (cardIdx < 0 || cardIdx >= len(tab->flashcard.cards)) {
+        logf("[fc] NavigateToCard - invalid cardIdx %d for '%s'\n", cardIdx, FlashcardTabLogName(tab));
+        return;
+    }
+    FlashcardQueueEntry e{tab, cardIdx};
+    logf("[fc] NavigateToCard - card %d of '%s' (tab switch=%s)\n", cardIdx, FlashcardTabLogName(tab),
+         win->CurrentTab() != tab ? StrL("yes") : StrL("no"));
     FlashcardNavigateToEntry(win, e, true);
 }
 

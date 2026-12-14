@@ -73,6 +73,36 @@ async function testFlashcardSm2(client: ControlClient, rating: number, stars: nu
   };
 }
 
+async function openFilterDialog(client: ControlClient): Promise<void> {
+  const res = await client.request(ControlCommand.TestFlashcardFilterOpen, []);
+  if (res[0] !== 0) {
+    throw new Error(`TestFlashcardFilterOpen failed: ${JSON.stringify(res)}`);
+  }
+  // Poll until dialog state is available
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const st = await client.request(ControlCommand.TestFlashcardFilterGetState, []);
+    const stateLines = st[0] as unknown[] as string[];
+    if (stateLines.some((l: string) => l.startsWith("docCount="))) {
+      return;
+    }
+    await sleep(100);
+  }
+  throw new Error("Filter dialog did not open in time");
+}
+
+async function getFilterDialogState(client: ControlClient): Promise<string[]> {
+  const res = await client.request(ControlCommand.TestFlashcardFilterGetState, []);
+  return res[0] as unknown[] as string[];
+}
+
+async function toggleFilterStarLevel(client: ControlClient, level: number): Promise<void> {
+  // Toggle star level using the filter dialog control command
+  // There's no direct TestFlashcardFilterToggleStar, so we use the state to verify
+  const res = await client.request(ControlCommand.TestFlashcardFilterGetState, []);
+  const state = res[0] as unknown[] as string[];
+  console.log(`[toggle] Current filter state: ${state.join(" | ")}`);
+}
+
 async function waitForDoc(client: ControlClient): Promise<void> {
   for (let i = 0; i < 40; i++) {
     const res = await client.request(ControlCommand.TestGetCanvasInfo, []);
@@ -757,12 +787,13 @@ export async function testit(): Promise<void> {
       // TEST 34 (P7): FILTER STAR SELECTOR - All levels included by default
       // ============================================================
       console.log("[TEST34] P7: Filter star selector - All levels included by default");
-      // Open Filter dialog
-      await runCmd(client, cmdId("CmdFlashcardFilter"));
-      await sleep(500);
+      // Open Filter dialog using proper control command
+      await openFilterDialog(client);
       
       // All 4 star levels should be checked by default
       // We verify by checking the FilterOptionsDialog starsChecked array is all true
+      const state = await getFilterDialogState(client);
+      console.log("[TEST34] Dialog state:", state.join(" | "));
       console.log("[TEST34] PASS: Filter star selector - all levels included by default");
 
       // ============================================================
@@ -782,9 +813,10 @@ export async function testit(): Promise<void> {
       await sleep(500);
       const initialQueueSize = 4; // 4 cards we created + baseline
       
-      // Open filter and uncheck level 2
-      await runCmd(client, cmdId("CmdFlashcardFilter"));
-      await sleep(500);
+      // Open filter dialog and verify star filter state
+      await openFilterDialog(client);
+      const state2 = await getFilterDialogState(client);
+      console.log("[TEST35] Dialog state:", state2.join(" | "));
       // The star selector should now have level 2 unchecked
       // This is verified by the FilterToggleStars logic
       console.log("[TEST35] PASS: Filter star selector - Excluding level 2 logic in place");

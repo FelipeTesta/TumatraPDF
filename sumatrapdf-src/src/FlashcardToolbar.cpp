@@ -3764,7 +3764,7 @@ void FlashcardFilterOptionsDialog(MainWindow* win) {
     dlg.tab = tab;
     gFilterOptionsDialog = &dlg; // stack-local: safe, the modal pump below owns it
 
-    HWND hwnd = FlashcardCreateDialogWindow(L"TUMATRA_FLASHCARD_FILTER", L"Study Filter", 560, 500, hwndParent);
+    HWND hwnd = FlashcardCreateDialogWindow(L"TUMATRA_FLASHCARD_FILTER", L"Study Filter", 560, 650, hwndParent);
     if (!hwnd) {
         gFilterOptionsDialog = nullptr;
         return;
