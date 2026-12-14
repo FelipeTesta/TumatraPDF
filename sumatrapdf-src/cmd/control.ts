@@ -92,8 +92,8 @@ export enum ControlCommand {
   // Flashcard study perf test commands.
   // Rate a flashcard in the current study session: int cardIdx, int rating (1-4)
   TestRateFlashcard = 87,
-  // Create a test flashcard at a specific page: int pageNo, int rating
-  // Creates a flashcard and optionally rates it immediately
+  // Create a test flashcard at a specific page: int pageNo [, int stars=2]
+  // Creates a flashcard with the given star level (0..3)
   TestCreateFlashcard = 88,
   // Flush deferred flashcard bookkeeping (prune/save/sidebar)
   TestFlushFlashcardBookkeeping = 89,
@@ -211,6 +211,22 @@ export enum ControlCommand {
   //           slotRect[4], autoscrollBtnRect[4], timerCheckRect[4], timerEditRect[4] (toolbar-client),
   //           buttonLabel (string, leading pad spaces trimmed)
   TestAutorollerState = 121,
+  // Get the total flashcard count in the current document (all pages, not just visible)
+  // Request: none
+  // Response: int32 ok (1=success), int32 count
+  TestFlashcardCount = 122,
+  // Set the star level (0..3) of a flashcard in the current document.
+  // Request: int32 cardIdx (index in tab->flashcard.cards), int32 stars (0..3)
+  // Response: int32 ok (1=success, 0=error), string message
+  TestFlashcardSetStars = 123,
+  // Check if the current document has unsaved annotations.
+  // Request: none
+  // Response: int32 ok (1=has unsaved annotations, 0=clean), string "dirty\n" or "clean\n"
+  TestUnsavedAnnotations = 124,
+  // Test the SM-2 algorithm with specific parameters (for P3 probe).
+  // Request: int32 rating (1=Again, 2=Hard, 3=Good, 4=Easy), int32 stars (0..3), int32 storedEaseFactor (x100, e.g. 200=2.0), int32 storedInterval (days)
+  // Response: int32 ok (1=success), int32 newInterval, int32 newEaseFactor (x100), int32 effectiveEaseFactor (x100)
+  TestFlashcardSm2 = 125,
 }
 
 export type ControlArg = number | string | Uint8Array | ControlArg[];
@@ -559,7 +575,7 @@ if (import.meta.main) {
   const [exe, cmdName, ...args] = process.argv.slice(2);
   if (!exe || !cmdName) {
     console.log(
-      "Usage: bun cmd/control.ts <SumatraPDF.exe> <ping|test-search|test-command-enabled|test-home-pinned-book|test-flashcard-visible-card-indices|test-flashcard-flush|test-rate-flashcard|test-create-flashcard|test-flush-flashcard-bookkeeping|test-home-geometry|set-window-size|test-create-annotation-at-point|test-get-canvas-info|test-toolbar-button-enabled|test-flashcard-rebar-info|test-resize-frame|test-session-stats-dump|test-credit-reading-time|test-credit-study-time|test-credit-flashcard-card|test-session-rename-and-dump|test-flashcard-filter-open|test-flashcard-filter-get-state|test-flashcard-filter-toggle-doc|test-flashcard-filter-set-session-study|test-flashcard-filter-dump-order|test-get-chapter-label|test-get-chapter-path-levels|test-get-previous-chapter-path-levels|test-sidecar-container> [args...]",
+      "Usage: bun cmd/control.ts <SumatraPDF.exe> <ping|test-search|test-command-enabled|test-home-pinned-book|test-flashcard-visible-card-indices|test-flashcard-flush|test-flashcard-count|test-rate-flashcard|test-create-flashcard|test-flush-flashcard-bookkeeping|test-home-geometry|set-window-size|test-create-annotation-at-point|test-get-canvas-info|test-toolbar-button-enabled|test-flashcard-rebar-info|test-resize-frame|test-session-stats-dump|test-credit-reading-time|test-credit-study-time|test-credit-flashcard-card|test-session-rename-and-dump|test-flashcard-filter-open|test-flashcard-filter-get-state|test-flashcard-filter-toggle-doc|test-flashcard-filter-set-session-study|test-flashcard-filter-dump-order|test-get-chapter-label|test-get-chapter-path-levels|test-get-previous-chapter-path-levels|test-sidecar-container> [args...]",
     );
     process.exit(1);
   }
@@ -576,6 +592,14 @@ if (import.meta.main) {
     cmd = ControlCommand.TestFlashcardVisibleCardIndices;
   } else if (cmdName === "test-flashcard-flush") {
     cmd = ControlCommand.TestFlashcardFlush;
+  } else if (cmdName === "test-flashcard-count") {
+    cmd = ControlCommand.TestFlashcardCount;
+  } else if (cmdName === "test-flashcard-set-stars") {
+    cmd = ControlCommand.TestFlashcardSetStars;
+  } else if (cmdName === "test-unsaved-annotations") {
+    cmd = ControlCommand.TestUnsavedAnnotations;
+  } else if (cmdName === "test-flashcard-sm2") {
+    cmd = ControlCommand.TestFlashcardSm2;
   } else if (cmdName === "test-rate-flashcard") {
     cmd = ControlCommand.TestRateFlashcard;
   } else if (cmdName === "test-create-flashcard") {
@@ -643,6 +667,10 @@ if (import.meta.main) {
       ? [Number(args[0])]
       : cmdName === "test-create-flashcard" && args[1] !== undefined
         ? [Number(args[0]), Number(args[1])]
+        : cmdName === "test-flashcard-set-stars" && args[1] !== undefined
+        ? [Number(args[0]), Number(args[1])]
+        : cmdName === "test-flashcard-sm2" && args[3] !== undefined
+        ? [Number(args[0]), Number(args[1]), Number(args[2]), Number(args[3])]
         : cmdName === "set-window-size" && args[0] !== undefined && args[1] !== undefined
           ? [Number(args[0]), Number(args[1])]
           : cmdName === "test-scroll-page" && args[0] !== undefined && args[1] !== undefined

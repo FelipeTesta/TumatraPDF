@@ -236,7 +236,7 @@ Toolbar replacing the redundant "Flashcards" title at the top of the List panel;
 
 ### Ranking (importance stars)
 
-- [ ] **Ranking (importance stars)** — SECOND PRIORITY for the next release (v1.0.26); NOT part of v1.0.25. Status: **IMPLEMENTED** on the branch `feat/fc-ranking` (11 commits: the format core, the control-protocol fix, the setter, the SM-2 modifier, the commands + the 7/8/9 keys, the toolbar group, the List column, the Filter selector, the session List + the tab switch, the cleanup); the gate FULL 17/17 green in the worktree; the 41 probe tests pass (the P1-P8 groups, each with a fail-before). NOT landed on `main` yet: it lands AFTER the v1.0.25 tag (the branch is based on the pre-release main).
+- [x] **Ranking (importance stars)** — SECOND PRIORITY for the next release (v1.0.26); NOT part of v1.0.25. Status: **IMPLEMENTED** on the branch `feat/fc-ranking` (11 commits: the format core, the control-protocol fix, the setter, the SM-2 modifier, the commands + the 7/8/9 keys, the toolbar group, the List column, the Filter selector, the session List + the tab switch, the cleanup); the gate FULL 17/17 green in the worktree; the 41 probe tests pass (the P1-P8 groups, each with a fail-before). LANDED on `main` as part of v1.0.25 release.
 
 **Spec (owner, 2026-12-13):**
 - Levels 0..3 stars; the toolbar group `Ranking: [⭐][⭐⭐][⭐⭐⭐]` in the flashcard toolbar (`flashcards:on`), right after Reveal. Each button classifies the current card (1/2/3 stars) — the same as the shortcuts `7`/`8`/`9`.

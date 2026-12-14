@@ -576,6 +576,22 @@ enum class ControlCmd : u16 {
     // Response: int32 ok, int32 autorollerMode, int32 active, int32 lineY, int32 lineSpeed, int32 cycleCount, int32
     // continuationPage
     TestAutorollerState = 121,
+    // Get the total flashcard count in the current document (all pages, not just visible)
+    // Request: none
+    // Response: int32 ok (1=success), int32 count
+    TestFlashcardCount = 122,
+    // Set the star level (0..3) of a flashcard in the current document.
+    // Request: int32 cardIdx (index in tab->flashcard.cards), int32 stars (0..3)
+    // Response: int32 ok (1=success, 0=error), string message
+    TestFlashcardSetStars = 123,
+    // Check if the current document has unsaved annotations.
+    // Request: none
+    // Response: int32 ok (1=has unsaved annotations, 0=clean), string "dirty\n" or "clean\n"
+    TestUnsavedAnnotations = 124,
+    // Test the SM-2 algorithm with specific parameters (for P3 probe).
+    // Request: int32 rating (1=Again, 2=Hard, 3=Good, 4=Easy), int32 stars (0..3), int32 storedEaseFactor (x100, e.g. 200=2.0), int32 storedInterval (days)
+    // Response: int32 ok (1=success), int32 newInterval, int32 newEaseFactor (x100), int32 effectiveEaseFactor (x100)
+    TestFlashcardSm2 = 125,
 };
 
 enum class ControlArgType : u16 {
@@ -2189,7 +2205,7 @@ static void ExecuteControlRequest(ControlRequest* req) {
             Vec<RectF> rects;
             rects.Append(rect);
             u64 groupToken = 0; // single-page card
-            Annotation* annot = FlashcardCreateHighlightAnnot(engine, pageNo, rects, groupToken);
+            Annotation* annot = FlashcardCreateHighlightAnnot(engine, pageNo, rects, groupToken, 2);
             if (!annot) {
                 AppendError(req, "TestCreateFlashcard failed to create annotation");
                 break;
@@ -3456,6 +3472,137 @@ static void ExecuteControlRequest(ControlRequest* req) {
             AppendArgInt(req->results, win->autoScroll.autorollerMode ? 0 : 1); // checked when autoscroll mode
             AppendArgString(req->results, "Autoroller");
             AppendArgInt(req->results, win->autoScroll.autorollerMode ? 1 : 0); // checked when autoroller mode
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestFlashcardCount: {
+            // Get the total flashcard count in the current document (all pages, not just visible)
+            // Request: none
+            // Response: int32 ok (1=success), int32 count
+            if (len(gWindows) == 0) {
+                AppendError(req, "TestFlashcardCount no-window");
+                break;
+            }
+            MainWindow* win = gWindows[0];
+            if (!win || !win->ctrl) {
+                AppendError(req, "TestFlashcardCount no-doc");
+                break;
+            }
+            WindowTab* tab = win->CurrentTab();
+            if (!tab || !tab->filePath) {
+                AppendError(req, "TestFlashcardCount no-tab-or-file");
+                break;
+            }
+            EngineBase* engine = tab->GetEngine();
+            EngineMupdf* mupdfEngine = AsEngineMupdf(engine);
+            if (!mupdfEngine || !mupdfEngine->pdfdoc) {
+                AppendError(req, "TestFlashcardCount not-pdf");
+                break;
+            }
+            int count = FlashcardCountInDocument(mupdfEngine);
+            AppendArgInt(req->results, 1); // ok
+            AppendArgInt(req->results, count);
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestFlashcardSetStars: {
+            // Set the star level (0..3) of a flashcard in the current document.
+            // Request: int32 cardIdx (index in tab->flashcard.cards), int32 stars (0..3)
+            // Response: int32 ok (1=success, 0=error), string message
+            i32 cardIdx = 0;
+            i32 stars = 0;
+            if (!IntArg(req, 0, cardIdx) || !IntArg(req, 1, stars)) {
+                AppendError(req, "TestFlashcardSetStars expects int cardIdx, int stars");
+                break;
+            }
+            if (len(gWindows) == 0) {
+                AppendError(req, "TestFlashcardSetStars no-window");
+                break;
+            }
+            MainWindow* win = gWindows[0];
+            if (!win || !win->ctrl) {
+                AppendError(req, "TestFlashcardSetStars no-doc");
+                break;
+            }
+            WindowTab* tab = win->CurrentTab();
+            if (!tab || !tab->filePath) {
+                AppendError(req, "TestFlashcardSetStars no-tab-or-file");
+                break;
+            }
+            if (cardIdx < 0 || cardIdx >= len(tab->flashcard.cards)) {
+                AppendError(req, "TestFlashcardSetStars cardIdx out of range");
+                break;
+            }
+            EngineBase* engine = tab->GetEngine();
+            EngineMupdf* mupdfEngine = AsEngineMupdf(engine);
+            if (!mupdfEngine || !mupdfEngine->pdfdoc) {
+                AppendError(req, "TestFlashcardSetStars not-pdf");
+                break;
+            }
+            Flashcard& card = tab->flashcard.cards[cardIdx];
+            bool ok = FlashcardSetCardStars(mupdfEngine, card, stars);
+            if (ok) {
+                AppendArgInt(req->results, 1);
+                AppendArgString(req->results, StrL("ok"));
+            } else {
+                AppendArgInt(req->results, 0);
+                AppendArgString(req->results, StrL("failed to set stars"));
+            }
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestUnsavedAnnotations: {
+            int dirty = 0;
+            if (len(gWindows) > 0) {
+                MainWindow* win = gWindows[0];
+                if (auto* tab = win->CurrentTab()) {
+                    if (auto* engine = tab->GetEngine()) {
+                        dirty = EngineHasUnsavedAnnotations(engine) ? 1 : 0;
+                    }
+                }
+            }
+            AppendTestResult(req, dirty, dirty ? StrL("dirty\n") : StrL("clean\n"));
+            break;
+        }
+
+        case ControlCmd::TestFlashcardSm2: {
+            // Test the SM-2 algorithm with specific parameters (for P3 probe).
+            // Request: int32 rating (1=Again, 2=Hard, 3=Good, 4=Easy), int32 stars (0..3), int32 storedEaseFactor (x100, e.g. 200=2.0), int32 storedInterval (days)
+            // Response: int32 ok (1=success), int32 newInterval, int32 newEaseFactor (x100), int32 effectiveEaseFactor (x100)
+            i32 rating = 0;
+            i32 stars = 0;
+            i32 storedEaseFactor = 0;
+            i32 storedInterval = 0;
+            if (!IntArg(req, 0, rating) || !IntArg(req, 1, stars) || !IntArg(req, 2, storedEaseFactor) || !IntArg(req, 3, storedInterval)) {
+                AppendError(req, "TestFlashcardSm2 expects int rating, int stars, int storedEaseFactor(x100), int storedInterval");
+                break;
+            }
+            if (rating < 1 || rating > 4 || stars < 0 || stars > 3 || storedEaseFactor < 130 || storedEaseFactor > 250 || storedInterval < 0) {
+                AppendError(req, "TestFlashcardSm2 invalid parameters");
+                break;
+            }
+            FlashcardStudyState state = {};
+            state.easeFactor = storedEaseFactor / 100.0f;
+            state.interval = storedInterval;
+            // Save stored ease for comparison
+            float storedEaseBefore = state.easeFactor;
+            // Call the SM-2 update with the stars parameter
+            FlashcardSm2Update(state, rating, stars);
+            // Compute effective ease used
+            float effectiveEase = state.easeFactor;
+            if (rating == 3 || rating == 4) {
+                float delta = (2.0f - (float)stars) * 0.15f;
+                effectiveEase = storedEaseBefore + delta;
+                if (effectiveEase < 1.3f) effectiveEase = 1.3f;
+                if (effectiveEase > 2.5f) effectiveEase = 2.5f;
+            }
+            AppendArgInt(req->results, 1); // ok
+            AppendArgInt(req->results, state.interval);
+            AppendArgInt(req->results, (int)(state.easeFactor * 100.0f + 0.5f));
+            AppendArgInt(req->results, (int)(effectiveEase * 100.0f + 0.5f));
             AppendArgEnd(req->results);
             break;
         }

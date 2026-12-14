@@ -279,9 +279,17 @@ static void CollectTabCards(MainWindow* win, WindowTab* tab, i64 now, Vec<Flashc
         int leftColumn = 2 * physicalPageNo - 1;
         return virtualPageInFilter(leftColumn) || virtualPageInFilter(leftColumn + 1);
     };
+    // Star level filter: check if card's stars level is included in the tab's starFilterMask
+    auto starInFilter = [&](int stars) {
+        return (tab->flashcard.starFilterMask & (1 << stars)) != 0;
+    };
     int nBefore = len(newCards) + len(dueCards);
     for (int i = 0; i < len(tab->flashcard.cards); i++) {
         Flashcard& card = tab->flashcard.cards[i];
+        // Star level filter: skip cards whose star level is not included
+        if (!starInFilter(card.stars)) {
+            continue;
+        }
         if (filtered) {
             bool ok = pageInFilter(card.pageNo);
             for (int k = 0; !ok && k < len(card.extraPages); k++) {
@@ -368,7 +376,7 @@ static bool FlashcardDeleteCardAnnotations(WindowTab* tab, Flashcard& card) {
 // empty there is no restriction; otherwise only tabs whose filePath is in the
 // selection are included. The parallel agent populates sessionDocSelection from
 // the filter dialog. crossDocSession=on ignores this (all documents).
-static bool FlashcardTabInSelection(MainWindow* win, WindowTab* tab) {
+bool FlashcardTabInSelection(MainWindow* win, WindowTab* tab) {
     auto& sel = win->flashcard.sessionDocSelection;
     if (len(sel) == 0) {
         return true; // no restriction
@@ -1307,7 +1315,7 @@ static void FlashcardPrefetchUpcoming(MainWindow* win, int fromIdx, int count) {
 // filter changed (Filter dialog) or after the study scope toggled: rebuild
 // the queue and restart from its first card (centered) when a session is
 // active, so Next / advance / back stay coherent with the configuration
-static void FlashcardNavigateToEntry(MainWindow* win, const FlashcardQueueEntry& e, bool centerVertically);
+void FlashcardNavigateToEntry(MainWindow* win, const FlashcardQueueEntry& e, bool centerVertically);
 void FlashcardApplyStudyOrder(MainWindow* win) {
     FlashcardPrewarmInvalidate(); // order/filter rebuild: stale queued jobs no-op
     if (win->flashcard.studyMode) {
@@ -1398,7 +1406,7 @@ static void FlashcardNavigateToEntryInner(MainWindow* win, const FlashcardQueueE
     }
 }
 
-static void FlashcardNavigateToEntry(MainWindow* win, const FlashcardQueueEntry& e, bool centerVertically) {
+void FlashcardNavigateToEntry(MainWindow* win, const FlashcardQueueEntry& e, bool centerVertically) {
     FlashcardNavigateToEntryInner(win, e, centerVertically);
 }
 
@@ -1411,6 +1419,28 @@ void FlashcardNavigateToCardInCurrentTab(MainWindow* win, int cardIdx) {
     }
     FlashcardQueueEntry e{tab, cardIdx};
     logf("[fc] Lista - navigating to card %d of '%s'\n", cardIdx, FlashcardTabLogName(tab));
+    FlashcardNavigateToEntry(win, e, true);
+}
+
+// public helper: navigate to a specific card in a specific tab (used by
+// cross-document Lista clicks). Handles tab switch + centering the card.
+void FlashcardNavigateToCard(MainWindow* win, WindowTab* tab, int cardIdx) {
+    if (!tab) {
+        return;
+    }
+    // Verify the tab still belongs to this window
+    int tabIdx = FindTabIndex(win, tab);
+    if (tabIdx < 0) {
+        logf("[fc] NavigateToCard - tab no longer in this window, skipping\n");
+        return;
+    }
+    if (cardIdx < 0 || cardIdx >= len(tab->flashcard.cards)) {
+        logf("[fc] NavigateToCard - invalid cardIdx %d for '%s'\n", cardIdx, FlashcardTabLogName(tab));
+        return;
+    }
+    FlashcardQueueEntry e{tab, cardIdx};
+    logf("[fc] NavigateToCard - card %d of '%s' (tab switch=%s)\n", cardIdx, FlashcardTabLogName(tab),
+         win->CurrentTab() != tab ? StrL("yes") : StrL("no"));
     FlashcardNavigateToEntry(win, e, true);
 }
 
@@ -1445,7 +1475,7 @@ static void HandleFlashcardRate(MainWindow* win, int rating) {
     if (foundIdx >= 0) {
         state = e.tab->flashcard.studyDoc.states[foundIdx].state;
     }
-    FlashcardSm2Update(state, rating);
+    FlashcardSm2Update(state, rating, card.stars);
 
     // Relearn: rating 1 (Again) reinserts this card at the end of the session
     // queue so it is presented again (matching Anki's relearning behavior).
@@ -1895,7 +1925,7 @@ bool HandleCommandFlashcard(MainWindow* win, int cmd) {
                     if (pageNo != sel.pageNo) continue;
                     rects.Append(sel.rect);
                 }
-                annot = FlashcardCreateHighlightAnnot(engine, pageNo, rects, groupToken);
+                annot = FlashcardCreateHighlightAnnot(engine, pageNo, rects, groupToken, 2);
             }
 
             if (annot) {
@@ -2058,6 +2088,86 @@ bool HandleCommandFlashcard(MainWindow* win, int cmd) {
             logf("[fc] CmdFlashcardRate4 (Easy) - card %d\n", win->flashcard.currentCardIdx);
             if (!win->flashcard.studyMode || win->flashcard.currentCardIdx < 0) return true;
             HandleFlashcardRate(win, 4);
+            return true;
+        }
+        case CmdFlashcardStars0: {
+            logf("[fc] CmdFlashcardStars0 - setting level 0 on card %d\n", win->flashcard.currentCardIdx);
+            if (!win->flashcard.studyMode || win->flashcard.currentCardIdx < 0) return true;
+            {
+                int curIdx = win->flashcard.currentCardIdx;
+                if (curIdx < 0 || curIdx >= len(win->flashcard.studyOrder)) return true;
+                FlashcardQueueEntry e = win->flashcard.studyOrder[curIdx];
+                if (!e.tab || e.cardIdx < 0 || e.cardIdx >= len(e.tab->flashcard.cards)) return true;
+                Flashcard& card = e.tab->flashcard.cards[e.cardIdx];
+                EngineBase* engine = e.tab->GetEngine();
+                EngineMupdf* mupdfEngine = AsEngineMupdf(engine);
+                if (mupdfEngine) {
+                    FlashcardSetCardStars(mupdfEngine, card, 0);
+                }
+                FlashcardSidebarPopulate(win);
+                FlashcardToolbarUpdateState(win);
+                MainWindowRepaint(win);
+            }
+            return true;
+        }
+        case CmdFlashcardStars1: {
+            logf("[fc] CmdFlashcardStars1 - setting level 1 on card %d\n", win->flashcard.currentCardIdx);
+            if (!win->flashcard.studyMode || win->flashcard.currentCardIdx < 0) return true;
+            {
+                int curIdx = win->flashcard.currentCardIdx;
+                if (curIdx < 0 || curIdx >= len(win->flashcard.studyOrder)) return true;
+                FlashcardQueueEntry e = win->flashcard.studyOrder[curIdx];
+                if (!e.tab || e.cardIdx < 0 || e.cardIdx >= len(e.tab->flashcard.cards)) return true;
+                Flashcard& card = e.tab->flashcard.cards[e.cardIdx];
+                EngineBase* engine = e.tab->GetEngine();
+                EngineMupdf* mupdfEngine = AsEngineMupdf(engine);
+                if (mupdfEngine) {
+                    FlashcardSetCardStars(mupdfEngine, card, 1);
+                }
+                FlashcardSidebarPopulate(win);
+                FlashcardToolbarUpdateState(win);
+                MainWindowRepaint(win);
+            }
+            return true;
+        }
+        case CmdFlashcardStars2: {
+            logf("[fc] CmdFlashcardStars2 - setting level 2 on card %d\n", win->flashcard.currentCardIdx);
+            if (!win->flashcard.studyMode || win->flashcard.currentCardIdx < 0) return true;
+            {
+                int curIdx = win->flashcard.currentCardIdx;
+                if (curIdx < 0 || curIdx >= len(win->flashcard.studyOrder)) return true;
+                FlashcardQueueEntry e = win->flashcard.studyOrder[curIdx];
+                if (!e.tab || e.cardIdx < 0 || e.cardIdx >= len(e.tab->flashcard.cards)) return true;
+                Flashcard& card = e.tab->flashcard.cards[e.cardIdx];
+                EngineBase* engine = e.tab->GetEngine();
+                EngineMupdf* mupdfEngine = AsEngineMupdf(engine);
+                if (mupdfEngine) {
+                    FlashcardSetCardStars(mupdfEngine, card, 2);
+                }
+                FlashcardSidebarPopulate(win);
+                FlashcardToolbarUpdateState(win);
+                MainWindowRepaint(win);
+            }
+            return true;
+        }
+        case CmdFlashcardStars3: {
+            logf("[fc] CmdFlashcardStars3 - setting level 3 on card %d\n", win->flashcard.currentCardIdx);
+            if (!win->flashcard.studyMode || win->flashcard.currentCardIdx < 0) return true;
+            {
+                int curIdx = win->flashcard.currentCardIdx;
+                if (curIdx < 0 || curIdx >= len(win->flashcard.studyOrder)) return true;
+                FlashcardQueueEntry e = win->flashcard.studyOrder[curIdx];
+                if (!e.tab || e.cardIdx < 0 || e.cardIdx >= len(e.tab->flashcard.cards)) return true;
+                Flashcard& card = e.tab->flashcard.cards[e.cardIdx];
+                EngineBase* engine = e.tab->GetEngine();
+                EngineMupdf* mupdfEngine = AsEngineMupdf(engine);
+                if (mupdfEngine) {
+                    FlashcardSetCardStars(mupdfEngine, card, 3);
+                }
+                FlashcardSidebarPopulate(win);
+                FlashcardToolbarUpdateState(win);
+                MainWindowRepaint(win);
+            }
             return true;
         }
         case CmdFlashcardBack: {

@@ -20,6 +20,7 @@ struct FlashcardPageGroup {
     int pageNo = -1;  // 1-based PHYSICAL page number
     RectF bounds;     // union bbox of this page's mask rects, PAGE coords
     Vec<RectF> rects; // per quad-point subrects, PAGE coords
+    int annotId = -1; // MuPDF annotation object number for this page's annot
 };
 
 // Flashcard — represents a card saved as a PDF Highlight annotation.
@@ -37,6 +38,7 @@ struct Flashcard {
     // for the common single-page card). pageNo/bounds/rects above always
     // describe the PRIMARY page; study masks every page here at once.
     Vec<FlashcardPageGroup> extraPages;
+    int stars = 2;    // importance level: 0=dash/lowest, 1/2/3=stars; default 2 (absent suffix)
 };
 
 // FlashcardStudyState — per-card study progress (stored in external JSON)
@@ -80,6 +82,10 @@ struct FlashcardTabState {
     Str filterExpr;
     bool filterEnabled = true; // ON/OFF switch (keeps the expression)
     bool cardsLoaded = false;  // lazy: true once FlashcardLoadFromDocument ran
+    // Star level filter: which importance levels (0..3) are included in the study queue.
+    // Bit 0 = level 0 (dash), Bit 1 = level 1, Bit 2 = level 2 (default), Bit 3 = level 3.
+    // Default: all included (0xF). A card with no level (stars=2) uses level 2.
+    uint8_t starFilterMask = 0xF;
     // Per-page card index: physical page number (1-based) -> list of card indices
     // that have a mask on that page (primary or extraPages). Built by
     // FlashcardBuildPageIndex() when cards are loaded. Invalidated when
@@ -96,6 +102,8 @@ struct FcListRow {
     int rating = 0;       // last rating 1-4 (0 = new)
     int interval = 0;     // SM-2 interval in days
     i64 nextReviewAt = 0; // timestamp (ms)
+    int stars = 2;        // importance level: 0=dash/lowest, 1/2/3=stars; default 2
+    WindowTab* tab = nullptr; // source tab (for session List tab-switch)
 };
 
 // Load flashcards from PDF annotations in the current document
@@ -124,8 +132,17 @@ Vec<int> FlashcardVisibleCardIndices(const DisplayModel* dm, const Vec<Flashcard
 // (author/color/opacity per the flashcard recipe). groupToken != 0 tags the
 // annotation as part of a cross-page cloze (encoded in the author) so all of
 // its pages re-group into one card. Used by CmdFlashcardAdd and the import
-// merge.
-Annotation* FlashcardCreateHighlightAnnot(EngineBase* engine, int pageNo, Vec<RectF>& rects, u64 groupToken = 0);
+// merge. stars: importance level 0..3; default 2 = omit suffix (backward compat).
+Annotation* FlashcardCreateHighlightAnnot(EngineBase* engine, int pageNo, Vec<RectF>& rects, u64 groupToken = 0, int stars = 2);
+
+// Set the star level (0..3) of a flashcard by rewriting the annotation author
+// on ALL pages of the card (primary + extraPages for cross-page clozes).
+// The author format: PREFIX + optional #<8 hex> group token + optional |<digit>.
+// Level 2 (default) is omitted from the author for backward compatibility.
+// Marks the document as modified (via EngineMupdf::modifiedAnnotations).
+// The annotation content stays empty (per flashcard convention).
+// Returns true on success, false on failure (e.g., invalid level, engine error).
+bool FlashcardSetCardStars(EngineMupdf* engine, Flashcard& card, int stars);
 
 // Stable card key: FNV-1a hash of page + quantized bounds. Matches the key
 // computed during FlashcardLoadFromDocument (used to find the card for an
@@ -194,7 +211,7 @@ bool FlashcardStudyResync(const char* jsonPath, const char* newPdfPath);
 int FlashcardStudyRecoverBackup();
 
 // SM-2 algorithm: compute next interval and ease factor
-void FlashcardSm2Update(FlashcardStudyState& state, int rating);
+void FlashcardSm2Update(FlashcardStudyState& state, int rating, int stars = 2);
 
 // Get the JSON file path for a document's flashcard study state
 TempStr FlashcardStudyPath(const char* filePath);
@@ -315,6 +332,13 @@ void FlashcardSidebarPopulate(MainWindow* win);
 void RelayoutFlashcardListPanel(MainWindow* win);
 // scroll the current tab to a card (used by the Lista panel's click)
 void FlashcardNavigateToCardInCurrentTab(MainWindow* win, int cardIdx);
+// navigate to a specific card in a specific tab (handles tab switch + centering)
+void FlashcardNavigateToCard(MainWindow* win, WindowTab* tab, int cardIdx);
+// navigate to a study queue entry (handles tab switch + centering; used by
+// cross-document Lista clicks and study session navigation)
+void FlashcardNavigateToEntry(MainWindow* win, const FlashcardQueueEntry& e, bool centerVertically);
+// check if a tab is included in the current session's document selection
+bool FlashcardTabInSelection(MainWindow* win, WindowTab* tab);
 // Select and scroll to a card in the Lista panel (used by Canvas ctrl+click)
 // Returns true if the card was found and selected.
 bool FlashcardSidebarSelectAndScrollToCard(MainWindow* win, int cardIdx);
