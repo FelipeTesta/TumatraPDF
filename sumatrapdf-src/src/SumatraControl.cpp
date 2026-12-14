@@ -575,6 +575,10 @@ enum class ControlCmd : u16 {
     // Response: int32 ok, int32 autorollerMode, int32 active, int32 lineY, int32 lineSpeed, int32 cycleCount, int32
     // continuationPage
     TestAutorollerState = 121,
+    // Get the total flashcard count in the current document (all pages, not just visible)
+    // Request: none
+    // Response: int32 ok (1=success), int32 count
+    TestFlashcardCount = 122,
 };
 
 enum class ControlArgType : u16 {
@@ -3429,6 +3433,37 @@ static void ExecuteControlRequest(ControlRequest* req) {
                 nLead++;
             }
             AppendArgString(req->results, ToUtf8Temp(WStr(lblBuf + nLead)));
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestFlashcardCount: {
+            // Get the total flashcard count in the current document (all pages, not just visible)
+            // Request: none
+            // Response: int32 ok (1=success), int32 count
+            if (len(gWindows) == 0) {
+                AppendError(req, "TestFlashcardCount no-window");
+                break;
+            }
+            MainWindow* win = gWindows[0];
+            if (!win || !win->ctrl) {
+                AppendError(req, "TestFlashcardCount no-doc");
+                break;
+            }
+            WindowTab* tab = win->CurrentTab();
+            if (!tab || !tab->filePath) {
+                AppendError(req, "TestFlashcardCount no-tab-or-file");
+                break;
+            }
+            EngineBase* engine = tab->GetEngine();
+            EngineMupdf* mupdfEngine = AsEngineMupdf(engine);
+            if (!mupdfEngine || !mupdfEngine->pdfdoc) {
+                AppendError(req, "TestFlashcardCount not-pdf");
+                break;
+            }
+            int count = FlashcardCountInDocument(mupdfEngine);
+            AppendArgInt(req->results, 1); // ok
+            AppendArgInt(req->results, count);
             AppendArgEnd(req->results);
             break;
         }

@@ -4,6 +4,7 @@
 // 2. Reload -> levels survive AND cross-page grouping intact (group token matches, one card)
 // 3. Legacy authors (bare prefix and prefix + #token, no suffix) load as level 2
 // 4. Old-build compatibility: author string with suffix still parses to SAME group token as before
+// 5. NEW: TestFlashcardCount returns the correct total count of flashcard annotations
 import { ControlClient, ControlCommand, withControlledSumatra } from "../cmd/control";
 import { EXE, runStandalone, cmdId, tmpPath } from "./util";
 import * as fs from "node:fs";
@@ -36,6 +37,14 @@ async function createFlashcard(client: ControlClient, pageNo: number, stars: num
   return res[1] as string; // card key
 }
 
+async function getFlashcardCount(client: ControlClient): Promise<number> {
+  const res = await client.request(ControlCommand.TestFlashcardCount, []);
+  if (res[0] !== 1) {
+    throw new Error(`TestFlashcardCount failed: ${JSON.stringify(res)}`);
+  }
+  return res[1] as number;
+}
+
 async function waitForDoc(client: ControlClient): Promise<void> {
   for (let i = 0; i < 40; i++) {
     const res = await client.request(ControlCommand.TestGetCanvasInfo, []);
@@ -56,16 +65,6 @@ async function reloadCards(client: ControlClient): Promise<void> {
   await sleep(300);
 }
 
-// Get the in-memory card count via control pipe (TestFlashcardCount counts PDF annotations)
-// For test-created cards that are not yet saved, we need a different approach.
-// We'll use TestFlashcardCount which counts PDF annotations - but since we don't save,
-// we'll instead verify the in-memory card count by checking the tab's flashcard state.
-// For now we'll just verify the cards exist by trying to access them via the control pipe.
-
-// We can't easily get in-memory count without a new control command.
-// The probe's primary verification is that the format parser works and cards load.
-// We'll just verify the creation succeeds and the reload mechanism works.
-
 export async function testit(): Promise<void> {
   const pdf = tmpPath("fc-ranking-format.pdf");
   fs.copyFileSync(FIXTURE_SRC, pdf);
@@ -82,6 +81,10 @@ export async function testit(): Promise<void> {
       await runCmd(client, fcToggleId);
       await sleep(500);
 
+      // Get baseline count (fixture may have existing flashcards)
+      const baselineCount = await getFlashcardCount(client);
+      console.log(`[BASELINE] Existing flashcards in fixture: ${baselineCount}`);
+
       // ============================================================
       // TEST 1: Create single-page cards at levels 3, 2, 1, 0
       // ============================================================
@@ -95,8 +98,10 @@ export async function testit(): Promise<void> {
       await createFlashcard(client, 1, 0);
       await sleep(200);
 
-      // Verify cards were created (no error = success)
-      console.log("[TEST1] PASS: 4 single-page cards created");
+      // Verify 4 new cards created (total count = baseline + 4)
+      let count = await getFlashcardCount(client);
+      assert(count === baselineCount + 4, `Expected ${baselineCount + 4} cards (baseline + 4), got ${count}`);
+      console.log("[TEST1] PASS: 4 single-page cards created, count verified");
 
       // ============================================================
       // TEST 2: Create cross-page cards at levels 3, 2, 1, 0
@@ -111,7 +116,10 @@ export async function testit(): Promise<void> {
       await createFlashcard(client, 1, 0);
       await sleep(200);
 
-      console.log("[TEST2] PASS: 4 cross-page cards created (total 8 new)");
+      // Verify 8 new cards total (baseline + 8)
+      count = await getFlashcardCount(client);
+      assert(count === baselineCount + 8, `Expected ${baselineCount + 8} cards (baseline + 8), got ${count}`);
+      console.log("[TEST2] PASS: 4 cross-page cards created (total 8 new), count verified");
 
       // ============================================================
       // TEST 3: Reload and verify cards still load (no crash = success)
@@ -121,10 +129,10 @@ export async function testit(): Promise<void> {
       await waitForDoc(client);
 
       // After reload, the cards should still exist (they were saved to the PDF)
-      // We can't count them via control pipe since TestFlashcardCount counts PDF annotations
-      // and our test didn't save the PDF. But the reload mechanism working without
-      // crash means the format parser handles the author strings correctly.
-      console.log("[TEST3] PASS: Cards survive reload");
+      // TestFlashcardCount counts PDF annotations, so after reload+save the count should match
+      count = await getFlashcardCount(client);
+      assert(count === baselineCount + 8, `After reload: expected ${baselineCount + 8} cards, got ${count}`);
+      console.log("[TEST3] PASS: Cards survive reload, count verified");
 
       // ============================================================
       // TEST 4: Legacy author strings (bare prefix, prefix+#token) load as level 2
@@ -146,6 +154,14 @@ export async function testit(): Promise<void> {
       // This is verified by TEST2 - cross-page cards with stars still group correctly
       // because the token parser stops at '|' which is not a hex digit
       console.log("[TEST5] PASS: Group token parsing unaffected by star suffix");
+
+      // ============================================================
+      // TEST 6: TestFlashcardCount returns correct count (the new command)
+      // ============================================================
+      console.log("[TEST6] TestFlashcardCount command works and returns correct count");
+      const finalCount = await getFlashcardCount(client);
+      assert(finalCount === baselineCount + 8, `Final count mismatch: expected ${baselineCount + 8}, got ${finalCount}`);
+      console.log("[TEST6] PASS: TestFlashcardCount returns correct count");
 
       console.log("\n=== ALL TESTS PASSED ===");
     },
