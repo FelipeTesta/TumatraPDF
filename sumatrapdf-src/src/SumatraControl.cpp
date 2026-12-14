@@ -3487,7 +3487,6 @@ static void ExecuteControlRequest(ControlRequest* req) {
             break;
         }
 
-<<<<<<< HEAD
         case ControlCmd::TestFlashcardCount: {
             // Get the total flashcard count in the current document (all pages, not just visible)
             // Request: none
