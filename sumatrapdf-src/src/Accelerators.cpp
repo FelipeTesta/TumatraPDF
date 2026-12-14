@@ -161,6 +161,18 @@ static ACCEL gBuiltInAccelerators[] = {
     {FVIRTKEY, VK_NUMPAD3, CmdFlashcardRate3},
     {FVIRTKEY, VK_NUMPAD4, CmdFlashcardRate4},
 
+    // Flashcard study: set star level (0=Dash, 1=1 star, 2=2 stars, 3=3 stars).
+    // Bare 7/8/9/0 and numpad 7/8/9/0 are free (Ctrl+7/8/0 are view/zoom);
+    // handlers are no-ops outside study mode.
+    {FVIRTKEY, '7', CmdFlashcardStars1},
+    {FVIRTKEY, '8', CmdFlashcardStars2},
+    {FVIRTKEY, '9', CmdFlashcardStars3},
+    {FVIRTKEY, '0', CmdFlashcardStars0},
+    {FVIRTKEY, VK_NUMPAD7, CmdFlashcardStars1},
+    {FVIRTKEY, VK_NUMPAD8, CmdFlashcardStars2},
+    {FVIRTKEY, VK_NUMPAD9, CmdFlashcardStars3},
+    {FVIRTKEY, VK_NUMPAD0, CmdFlashcardStars0},
+
     // '5' / numpad 5 = the Flashcard Focus button (recenter active card in study).
     {FVIRTKEY, '5', CmdFlashcardFocus},
     {FVIRTKEY, VK_NUMPAD5, CmdFlashcardFocus},
