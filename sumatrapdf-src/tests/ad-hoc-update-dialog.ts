@@ -7,6 +7,7 @@
 
 import { EXE, runStandalone, cmdId, tmpPath } from "./util";
 import { ControlClient, ControlCommand, withControlledSumatra, uniquePipeName } from "../cmd/control";
+import { acquireTestRunLock, releaseTestRunLock } from "./harness/testlock.ts";
 import {
   enumWindows,
   enumChildWindows,
@@ -123,6 +124,10 @@ interface ChildInfo {
 
 export async function testit(): Promise<void> {
   const pipeName = uniquePipeName("upd-dialog-probe");
+
+  // Acquire the app-run lock
+  await acquireTestRunLock();
+
   const proc = Bun.spawn([EXE, "-for-testing", "-dbg-control", pipeName, "-console"], {
     stdout: "pipe",
     stderr: "pipe",
@@ -131,6 +136,12 @@ export async function testit(): Promise<void> {
   let client: ControlClient | undefined;
   try {
     client = await ControlClient.connect(pipeName, 10000);
+  } catch (e) {
+    proc.kill();
+    await proc.exited;
+    releaseTestRunLock();
+    throw e;
+  }
     console.log("[probe] connected to control pipe");
 
     // Fire the command WITHOUT awaiting - the dialog is modal and runs its own pump
@@ -344,6 +355,8 @@ export async function testit(): Promise<void> {
       proc.exited,
       new Promise((resolve) => setTimeout(resolve, 5000)),
     ]);
+    // Release the app-run lock
+    releaseTestRunLock();
   }
 }
 
@@ -357,6 +370,10 @@ async function runBothVariants() {
   for (const variant of variants) {
     console.log(`\n[probe] === Testing variant: installerExists=${variant.installerExists} (${variant.installText}) ===`);
     const pipeName = uniquePipeName(`upd-dialog-probe-${variant.installerExists}`);
+
+    // Acquire the app-run lock for each variant
+    await acquireTestRunLock();
+
     const proc = Bun.spawn([EXE, "-for-testing", "-dbg-control", pipeName, "-console"], {
       stdout: "pipe",
       stderr: "pipe",
@@ -368,6 +385,12 @@ async function runBothVariants() {
         ControlClient.connect(pipeName, 10000),
         new Promise<never>((_, reject) => setTimeout(() => reject(new Error("connect timeout after 10s")), 10000)),
       ]);
+    } catch (e) {
+      proc.kill();
+      await proc.exited;
+      releaseTestRunLock();
+      throw e;
+    }
       console.log("[probe] connected to control pipe");
 
       const requestPromise = client.request(ControlCommand.TestShowUpdateDialog, [variant.installerExists]);
@@ -531,6 +554,8 @@ async function runBothVariants() {
         proc.kill();
       }
       await Promise.race([proc.exited, new Promise((r) => setTimeout(r, 5000))]);
+      // Release the app-run lock
+      releaseTestRunLock();
     }
   }
 }

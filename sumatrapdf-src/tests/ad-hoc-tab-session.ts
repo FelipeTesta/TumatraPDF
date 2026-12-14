@@ -14,6 +14,7 @@ import { postMessage } from "./winapi.ts";
 import { getWindowText } from "./winapi.ts";
 import { waitForFrame } from "./win-automation.ts";
 import { EXE, runStandalone, tmpPath } from "./util.ts";
+import { acquireTestRunLock, releaseTestRunLock } from "./harness/testlock.ts";
 
 const WM_CLOSE = 0x0010;
 const PDF = join("ext", "a-zlib", "zlib.3.pdf");
@@ -58,6 +59,9 @@ export async function testit(): Promise<void> {
   let frame = 0;
   let proc: Bun.Subprocess | null = null;
   try {
+    // Acquire the app-run lock
+    await acquireTestRunLock();
+
     // launch WITHOUT -for-testing so the restore path runs
     proc = Bun.spawn([EXE, "-appdata", appdata], { stdout: "ignore", stderr: "ignore" });
     const pid = typeof proc.pid === "number" ? proc.pid : 0;
@@ -86,6 +90,8 @@ export async function testit(): Promise<void> {
         proc.kill();
       } catch {}
     }
+    // Release the app-run lock
+    releaseTestRunLock();
   }
 
   // re-read settings: activeTabGroup should still be TestA (persisted)

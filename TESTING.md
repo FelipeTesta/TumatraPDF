@@ -42,6 +42,17 @@ English + caveman. Single source for test practices.
 - Fixture copy: `copyFixtureToTmp()` into `tests/tmp/` (gitignored)
 - Never write to tracked repo files
 
+### The app lock (one test at a time)
+
+- **Lock file**: `%TEMP%\opencode\t1-test-run.lock` (same folder as the build lock used by `verify-batch.ts`)
+- **Contents**: holder PID (written atomically with `openSync(path, "wx")`)
+- **Stale rule**: if the holder PID is no longer running (checked via `tasklist /FI "PID eq <pid>"`), the lock is taken over — a crashed test must not block the suite forever
+- **Acquisition**: `acquireTestRunLock(timeoutMs?)` — polls every 2s, logs "waiting for the app lock" when blocked
+- **Release**: `releaseTestRunLock()` — safe to call twice, only removes the lock if the PID matches
+- **Scoped wrapper**: `withTestRunLock(fn, opts?)` — acquires, runs fn, releases in finally
+- **Harness integration**: `launchApp` in `harness/app.ts` acquires the lock BEFORE spawning the app and releases it in `close()` AND in the error path (if the connect fails, the lock must NOT leak)
+- **Direct spawn sites**: probes that spawn the app themselves via `Bun.spawn([EXE, ...])` must wrap their app lifetime with the lock (import from `./harness/testlock.ts`)
+
 ### The instance ID (why a test never disturbs the user's app)
 
 - The app's single-instance identity is `hash(self exe path | app-data dir)`
@@ -61,6 +72,16 @@ English + caveman. Single source for test practices.
   previous instance is dead before the next launch.
 - The connect timeout is generous: the app can be slow to create its pipe on a
   loaded machine (`connectTimeoutMs`, default 10 s in `launchApp`).
+
+### The `-appdata` rule for process killing (NEVER kill the user's app)
+
+- **Rule**: A TEST INSTANCE is a `TumatraPDF.exe` process whose COMMAND LINE contains `-appdata <path>`; the USER'S instance has NO `-appdata` → NEVER kill it.
+- **Enforcement**: All probes that previously used `taskkill /F /IM TumatraPDF.exe` (which kills ALL instances including the user's) must be replaced with:
+  1. The app-run lock (serializes app runs so there's only one test instance at a time)
+  2. Killing ONLY the process the test spawned (`proc.kill()` on the Bun handle)
+  3. Where a taskkill is genuinely needed to clear an orphan, scope it to the app whose app-data belongs to THIS test
+- **Helper**: `listTestInstances()` / `killOwnInstances(appdata)` in the harness (uses `Get-CimInstance Win32_Process -Filter "Name='TumatraPDF.exe'" | Select-Object ProcessId, CommandLine` to enumerate command lines and filter by `-appdata` path)
+- **Worst offender fixed**: `ad-hoc-fc-prewarm-latency.ts` (it used `taskkill /F /IM TumatraPDF.exe` which killed the user's app too)
 
 ## Result contract
 

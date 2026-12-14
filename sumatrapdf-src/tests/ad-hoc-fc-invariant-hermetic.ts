@@ -15,6 +15,7 @@
 // container is <root>\TumatraPDF_userdata.tmt, SidecarContainer.cpp:44).
 import { ControlClient, ControlCommand, uniquePipeName } from "../cmd/control.ts";
 import { EXE, runStandalone, cmdId } from "./util.ts";
+import { acquireTestRunLock, releaseTestRunLock } from "./harness/testlock.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
@@ -169,6 +170,9 @@ export async function testit(): Promise<void> {
   console.log(`Seeded STALE SessionDocSelection (no open tab matches): ${staleSelPath}`);
 
   const pipeName = uniquePipeName("fc-invariant-hermetic");
+
+  // Acquire the app-run lock (serializes app runs across all test processes)
+  await acquireTestRunLock();
 
   // Use custom process handling to KILL at end (not graceful quit) because
   // the flashcard annotation is unsaved and would trigger "Save changes?" modal
@@ -369,6 +373,9 @@ export async function testit(): Promise<void> {
     }
     proc.kill();
     await proc.exited;
+
+    // Release the app-run lock
+    releaseTestRunLock();
 
     // ASSERTION: Fixture was NOT modified
     const fixtureStatAfter = getFileStat(fixtureAbs);

@@ -14,6 +14,7 @@
 
 import { cmdId, EXE, tmpPath } from "./util";
 import { waitForTopWindow, waitForChildWindow, sendMessage, sleep } from "./winapi";
+import { acquireTestRunLock, releaseTestRunLock } from "./harness/testlock.ts";
 
 export async function testit(): Promise<void> {
   const pdf = tmpPath("tc2-annot-test.pdf");
@@ -21,9 +22,8 @@ export async function testit(): Promise<void> {
   // We'll use the existing test infrastructure approach
   // For now, test the virtual-to-physical mapping logic
 
-  // Launch SumatraPDF with -for-testing to avoid session restore
-  Bun.spawnSync(["taskkill", "/F", "/IM", "SumatraPDF.exe"]);
-  await sleep(300);
+  // Acquire the app-run lock (serializes app runs across all test processes)
+  await acquireTestRunLock();
 
   const proc = Bun.spawn([EXE, "-for-testing", pdf], { stdout: "ignore", stderr: "ignore" });
   try {
@@ -45,6 +45,8 @@ export async function testit(): Promise<void> {
   } finally {
     proc.kill();
     await sleep(300);
+    // Release the app-run lock
+    releaseTestRunLock();
   }
 }
 

@@ -22,6 +22,7 @@ import {
 import { waitForFrame } from "./win-automation.ts";
 import { EXE, runStandalone, tmpPath } from "./util.ts";
 import { ControlClient, ControlCommand, withControlledSumatra } from "../cmd/control";
+import { acquireTestRunLock, releaseTestRunLock } from "./harness/testlock.ts";
 
 const WM_CLOSE = 0x0010;
 const WM_COMMAND = 0x0111;
@@ -74,6 +75,9 @@ async function runState(name: string, activeGroup: string, groups: { name: strin
   const pdfAbs = PDF;
 
   writeFileSync(join(appdata, "TumatraPDF-settings.txt"), settingsText(activeGroup, groups), "utf8");
+
+  // Acquire the app-run lock
+  await acquireTestRunLock();
 
   let frame = 0;
   let proc: Bun.Subprocess | null = null;
@@ -131,6 +135,8 @@ async function runState(name: string, activeGroup: string, groups: { name: strin
         proc.kill();
       } catch {}
     }
+    // Release the app-run lock
+    releaseTestRunLock();
   }
 }
 

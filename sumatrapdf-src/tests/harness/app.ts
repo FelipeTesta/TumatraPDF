@@ -6,6 +6,7 @@ import { mkdirSync } from "node:fs";
 import { EXE, TMP_DIR } from "../util.ts";
 import { ControlClient, ControlCommand, uniquePipeName, DEBUG_REPORT_EXIT_CODE } from "../../cmd/control.ts";
 import { expectEventually } from "./expect.ts";
+import { acquireTestRunLock, releaseTestRunLock } from "./testlock.ts";
 
 export interface LaunchAppOptions {
   args?: string[];
@@ -67,6 +68,9 @@ export async function launchApp(opts: LaunchAppOptions = {}): Promise<LaunchedAp
   // A DEBUG build always logs to <exeDir>/sumlog.txt (SumatraStartup.cpp:2318-2327).
   const logPath = join(dirname(opts.exe ?? EXE), "sumlog.txt");
 
+  // Acquire the app-run lock BEFORE spawning the app
+  await acquireTestRunLock();
+
   const exe = opts.exe ?? EXE;
   const proc = Bun.spawn([exe, ...args], {
     stdout: "ignore",
@@ -80,8 +84,10 @@ export async function launchApp(opts: LaunchAppOptions = {}): Promise<LaunchedAp
   try {
     client = await ControlClient.connect(pipeName, opts.connectTimeoutMs ?? 10000);
   } catch (e) {
+    // Connection failed - release the lock before re-throwing
     proc.kill();
     await proc.exited;
+    releaseTestRunLock();
     throw e;
   }
 
@@ -108,6 +114,9 @@ export async function launchApp(opts: LaunchAppOptions = {}): Promise<LaunchedAp
       proc.kill();
       await proc.exited;
     }
+
+    // Release the app-run lock
+    releaseTestRunLock();
 
     // Check for debug report / crash
     const allowed = opts.allowedExitCodes ?? [];

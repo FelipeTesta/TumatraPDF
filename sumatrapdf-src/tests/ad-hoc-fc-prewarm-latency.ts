@@ -43,6 +43,7 @@
 
 import { ControlClient, ControlCommand, uniquePipeName } from "../cmd/control.ts";
 import { EXE, cmdId, runStandalone, tmpPath } from "./util.ts";
+import { acquireTestRunLock, releaseTestRunLock } from "./harness/testlock.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
@@ -188,13 +189,8 @@ const stat = (arr: number[]) => {
 };
 
 export async function testit(): Promise<void> {
-  // ensure no stale SumatraPDF from a previous run holds sumlog.txt / the pipe
-  try {
-    await Bun.spawnSync("taskkill", ["/F", "/IM", "TumatraPDF.exe"], { stdio: "ignore" });
-  } catch {
-    /* ignore */
-  }
-  await sleep(500);
+  // Acquire the app-run lock (serializes app runs across all test processes)
+  await acquireTestRunLock();
 
   // ---- isolation: fresh temp appdata dir so study state never persists ----
   const appdataRoot = tmpPath("fc-prewarm-latency-appdata");
@@ -265,6 +261,8 @@ export async function testit(): Promise<void> {
     await proc.exited;
     // give the (per-write flushed) log file a moment to settle on disk
     await sleep(500);
+    // Release the app-run lock
+    releaseTestRunLock();
   }
 
   // ---- analysis ----

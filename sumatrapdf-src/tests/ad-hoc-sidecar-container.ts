@@ -27,6 +27,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { EXE, runStandalone, tmpPath, cmdId } from "./util.ts";
 import { ControlClient, ControlCommand, uniquePipeName } from "../cmd/control.ts";
+import { acquireTestRunLock, releaseTestRunLock } from "./harness/testlock.ts";
 
 const PDF = join("ext", "a-zlib", "zlib.3.pdf");
 const ENTRY_READING = "stats/reading-stats.txt";
@@ -77,12 +78,21 @@ async function scRequest(client: ControlClient, mode: string, name?: string, pay
 // Launch the app on a control pipe with a TEMP app-data dir (never the real
 // user data), wait for a document to load, return client+proc.
 async function launch(appdataDir: string, pdfPath: string) {
+  await acquireTestRunLock();
   const pipeName = uniquePipeName("sidecar-test");
   const proc = Bun.spawn([EXE, "-for-testing", "-dbg-control", pipeName, "-appdata", appdataDir, pdfPath], {
     stdout: "ignore",
     stderr: "pipe",
   });
-  const client = await ControlClient.connect(pipeName, 30000);
+  let client: ControlClient;
+  try {
+    client = await ControlClient.connect(pipeName, 30000);
+  } catch (e) {
+    proc.kill();
+    await proc.exited;
+    releaseTestRunLock();
+    throw e;
+  }
   for (let i = 0; i < 60; i++) {
     const res = await client.request(ControlCommand.TestGetPageNo);
     const page = res[0] as number;
@@ -113,6 +123,7 @@ async function quitBounded(client: ControlClient, proc: Bun.Subprocess) {
   } catch {
     /* best effort */
   }
+  releaseTestRunLock();
 }
 
 function countTempFiles(dir: string): number {
