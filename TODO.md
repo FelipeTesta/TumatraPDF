@@ -67,9 +67,108 @@ This system, like autoscroll, must be sensitive to the `Trim` and `Two Columns` 
 
 It will basically use the same commands too. F9 for start/stop, F7 decreases the speed, F8 increases it, Ctrl pauses, and it counts the time into the profile.
 
+pdf
+|1.pagina1|
+|2.pagina1|
+|3.pagina1|
+|4.pagina1|
+|5.pagina1|
+===========
+|1.pagina2|
+|2.pagina2|
+|3.pagina2|
+|4.pagina2|
+|5.pagina2|
+
+autoroller=on:
+step1:
+___________
+|1.pagina1|
+|2.pagina1|
+|3.pagina1|
+|4.pagina1|
+|5.pagina1|
+
+step2:
+|1.pagina2|
+-----------
+|2.pagina1|
+|3.pagina1|
+|4.pagina1|
+|5.pagina1|
+
+step3:
+|1.pagina2|
+|2.pagina2|
+-----------
+|3.pagina1|
+|4.pagina1|
+|5.pagina1|
+
+step4:
+|1.pagina2|
+|2.pagina2|
+|3.pagina2|
+-----------
+|4.pagina1|
+|5.pagina1|
+
+step5:
+|1.pagina2|
+|2.pagina2|
+|3.pagina2|
+|4.pagina2|
+-----------
+|5.pagina1|
+
+step6:
+___________
+|1.pagina2|
+|2.pagina2|
+|3.pagina2|
+|4.pagina2|
+|5.pagina2|
+
+___
+
+Viewport:
+|user view|
+|pag1========|pag2========|pag3========|pag4========|pag5========| Pages
+
+Autoroller:on:
+
+|user view|
+|pag1========|pag2========|pag3========|pag4========|pag5========| Pages
+
+       |`A`|user view2| → `AR`
+|user view1|
+|pag1========|pag2========|pag3========|pag4========|pag5========| Pages
+
+                  |`A`|user view2| 
+       |    user view1|
+|pag1========|pag2========|pag3========|pag4========|pag5========| Pages
+
+                             |`A`|user view2| 
+                  |    user view1|
+|pag1========|pag2========|pag3========|pag4========|pag5========| Pages
+
+                                        |`A`|user view2| 
+                             |    user view1|
+|pag1========|pag2========|pag3========|pag4========|pag5========| Pages
+
+`A` → offset (evitando perder/cortar) a ultima frase
+`AR` → autoroller: desenrolando user view2 (render progressivo) top→bottom na tela
+
+Pages: sensivel a outras ferramentas: `Trim`, `Two Columns`, `Selection`, Flashcard making.
+
 ### Study preload
 
 - [ ] Flashcard study preload: pre-load next cards' pages/annots during study=on (esp. cross-doc session) to cut card-to-card load time; ADAPTIVE lookahead (budget by measured render time; low-priority background; caps so weak machines not burdened). P1+P2 shipped s64-R9p (EWMA-driven N, BELOW_NORMAL worker, epoch invalidation, caps, silent N=0 degrade; probe mechanism-verified; warm jobs untested — dev box memory-degraded). P3 = opt-in setting only (`flashcardPreloadSessionBooks`, lazy-tab background load NOT implemented). LOG s90: cross-tab background scroll navigates the background tab to the card's virtual page before centering it. LOG s89: history sidecars now live in the `.tmt` container in the data root. Awaiting user live validation + lighter-machine check of warm-job path (see USER validation queue).
+
+### Auditoria de otimizacao por guia PDF
+vamos ler a referencia em PDF das 10 regras de código da nasa
+`D:\1 Principal\4 Trabalhos\1 Projetos\00 EXECUTANDO\APPS\PDF Tools\10 rules of code.pdf`
+vamos criar um plano de auditoria geral do código e identificar pontos de melhoria e redução de erros depois criar um plano de otimização do código com ordem de menor esforço/benefício.
 
 ## New bookmark-related open items
 
@@ -104,6 +203,8 @@ Goal: make reading long file names easier. Clicking a tab in the list focuses th
 - [ ] **BUG-4** Contrast × Trim Config ONE-SHOT vanish (first trim-config open after launch). Fix v2 (`EnsureContrastOverlayState` invariant + self-healing) deployed 2026-09-22 — awaiting user confirmation of the exact flow; `[contrast]` breadcrumbs in debug build. NOTE (s36-az): 2026-10-25 "contrast stopped working" = save-reload state wipe (FIXED — ReloadDocument preserves extras; LOG s36-az); if it still reproduces, it is a separate flow. [code state: self-healing invariant implemented (src/ContrastOverlay.cpp:132-150 EnsureContrastOverlayState) and called from trim-config save AND cancel paths (src/TrimConfigDialog.cpp:194, :223), plus doc load / reload / home paths.]
 - [ ] **Ctrl+click flashcard highlight opens List** — implemented s34-b (Canvas ctrl+click detects `TumatraPDF-Flashcard` author → FlashcardSidebarShow; turns flashcard mode on if off). USER live-test pending — see queue.
 - [ ] **s34-g user validation pending**: Arch Measure Radius + Ref Line UX, resize-enlarge on a real book, flicker-free drag confirm (shipped + E2E 2026-10-11) — see queue.
+- [ ] **Background-image drag blocks the page pan (user request, 2026-12-12)**: in a scanned-book PDF (the page content is a background IMAGE) a click-and-drag on the background starts an image drag-out ("the click grabs the image as if it were being dropped somewhere") instead of panning the page. WANTED: a click on the background always pans the page, whether the background is an image or the page itself; the figure drag-out must stay only for a REAL figure inside a text page. CURRENT RULE: `IsFullPageImage` (src/Canvas.cpp) classifies a page as a scan when it has NO extractable text (then every image on it is a page background -> pan); a text PDF keeps the figure drag-out (s31; the same rule was shipped as fixed in s36-az item 5). THAT RULE MISSES THE USER'S CASE: a scanned book WITH an OCR text layer HAS text -> it is not classified as a scan -> the background image is still draggable; and the text extraction is LAZY (`HasTextForPage` only reads the engine's text cache, while `RequestTextExtraction` runs async from the Canvas WM_MOUSEMOVE), so a click without a prior hover (a touch tap, a synthetic probe) sees NotExtracted and falls back to the area rule for that click only. STATE THE OPEN QUESTION: which signal decides "this image IS the page background" (the 0.8 area ratio alone misses scans with margins/tiles; the OCR layer breaks the no-text rule) - candidates: (a) the image covers the page's content area (the area rule) REGARDLESS of the text layer, (b) the no-text rule plus an explicit user setting "always pan on the background", (c) the image is the page's only/first content and its bounds match the media box. ACCEPTANCE: on a scanned-book PDF (with AND without an OCR text layer) a click-drag on the background pans the page; a click-drag on a figure inside a text page still drag-outs that image; a probe covers both (the synthetic PDF needs /Encoding /WinAnsiEncoding or MuPDF extracts nothing silently, and the probe must post WM_MOUSEMOVE first to prime the lazy text cache).
+- [ ] **Flashcard chapter label can stay hidden with study=on (user report, 2026-12-12)**: the floating chapter label (the pill with the previous chapter line + the current chapter line) did not appear while the flashcard study mode was on; it came back after a fullscreen (F11) round-trip back to windowed - i.e. any canvas WM_SIZE "unstuck" it. SUSPECTED MECHANISM: `UpdateChapterOverlayText` (src/FlashcardChapterPath.cpp:390) recomputes ONLY when the PHYSICAL page changed (`if (physPage == gLastPhysPage) return;` :422) and it HIDES the overlay when the TOC path is empty (:432-443) while caching that page. If the TOC tree is not ready yet when the flashcard mode turns on (the sidebar's tree is built asynchronously, and the fallback `tab->ctrl->GetToc()` can still be null), the overlay hides and NOTHING re-evaluates it until the page changes - so the label stays hidden for the whole study session. The F11 round-trip helps because the canvas WM_SIZE (Canvas.cpp:7539-7541) repositions the overlay and re-invalidates the canvas. NOTE: only ONE commit since v1.0.24 touched this file (`8044f27`, the Filter card counts) and the regression is not yet attributed - the repro needs the user's steps (the document + the exact sequence: study=on -> the label missing -> F11 -> it appears). STATE THE OPEN QUESTION: which events must invalidate the label's cache (the TOC arriving / the TOC being rebuilt / the flashcard mode toggling / the tab switching / the window mode changing) instead of keying it ONLY on the physical page. ACCEPTANCE: with study=on the label appears as soon as the TOC is available (no page change needed); it keeps following the study navigation (the per-card pages); a fullscreen round-trip does not change what the label shows; a probe covers the "the TOC arrives late" case (the label must appear without a page change).
 - [ ] Revisar outros elementos com divergência .md vs PDF (padrão: PDF) — auditoria ampla ainda não feita; fixes pontuais desta sessão: home overlay + F (fullscreen).
 
 ## Planned features
@@ -131,7 +232,18 @@ Toolbar replacing the redundant "Flashcards" title at the top of the List panel;
 
 ### Ranking (importance stars)
 
-Levels ⭐⭐⭐/⭐⭐/⭐/-; default = 2 stars; the user sets the level during study or from the List; later it becomes a modifier of the SM-2 algorithm (cards more important have a slightly LOWER ease → repeat sooner, since the user needs to learn that information first); 1 star → slightly higher ease. Persistence proposal: encode the star level in the annotation AUTHOR using `§` separator, surviving save/reload without breaking existing parsers (e.g. `TumatraPDF-Flashcard§3` for single-page, `TumatraPDF-Flashcard#A1B2C3D4§3` for cross-page). The `§` does not collide with the existing `#` group-token separator. This ranking also must reflect in the filters and add a column to the List panel. Marked PLANNED / not implemented. Implementation anchors: `FlashcardSm2Update` (Flashcard.cpp:1447), `FlashcardAuthorPrefix` (Flashcard.cpp:49-51), `FlashcardAuthorToken` (Flashcard.cpp:66-92), `FlashcardFilterEval` (Flashcard.cpp:872).
+- [ ] **Ranking (importance stars)** — SECOND PRIORITY for the next release (v1.0.26); NOT part of v1.0.25. Status: phase-1 research + plan DONE (artifacts: `%TEMP%\opencode\artifacts\fc-ranking-stars\phase1\research.md` + `plan.md`; Lemma `m81f2ef9aac13`); implementation NOT started (each step = its own commit, gated by a probe that fails-before/passes-after).
+
+**Spec (owner, 2026-12-13):**
+- Levels 0..3 stars; the toolbar group `Ranking: [⭐][⭐⭐][⭐⭐⭐]` in the flashcard toolbar (`flashcards:on`), right after Reveal. Each button classifies the current card (1/2/3 stars) — the same as the shortcuts `7`/`8`/`9`.
+- The button state follows the card: with `study:on` OR a card selected in the List (active), the matching button is ACTIVATED (the repo's checked-button pattern, `SetToolbarButtonCheckedState`; owner-drawn, so dark AND light). Clicking another ranking button RE-CLASSIFIES that card.
+- The List panel gets a `⭐` column; the cell shows the level as a NUMBER to save horizontal space (`n/3`, right-aligned); a header-click sort is new (there is no sort model today).
+- The Filter dialog gets a SELECTOR to include/remove the cards with 0-3 stars from the study queue (AND-composed with the other filters; the page-expression grammar stays untouched).
+- With `session study:on` the List lists the flashcards of ALL the SELECTED documents, and clicking a card of ANOTHER document switches the active tab to it and shows that card.
+
+**Plan (phase 1, 9 steps):** format core (the level + the parser) → the star setter (rewrites the author) → the SM-2 modifier → the commands + the accelerators → the toolbar group → the List column → the filter selector → the session List + the click tab-switch → the docs. The persistence: the level rides in the annotation AUTHOR after the existing cross-page group token (`TumatraPDF-Flashcard|<digit>`; the research recommends the ASCII pipe over the `§` — zero encoding risk). The level is ABSENT = 2 stars (the default), a malformed value = 2. Only 2 parsers change (the loader + the writer); the token/identity/content parsers stay untouched (the identity check stays `StartsWith`, never `Eq`; the annotation CONTENT stays empty). The SM-2 modifier is TRANSIENT: `effectiveEase = clamp(stored + (2-level)*0.15, 1.3, 2.5)`, used for the Good/Easy intervals only (the stored ease is never rewritten). The session List's click reuses `FlashcardNavigateToEntryInner` (the same mechanism as `CmdFlashcardFocus`, which already switches the tab + centers the card).
+
+**Open decisions (owner):** D1 the separator (pipe recommended vs `§`); D2 how a card gets to 0 stars (re-click the active button = toggle off, and the plain `0` key — recommended; vs a 4th button); D3 the default level (2 stars — recommended) and whether the spec's "more important = lower ease = repeat sooner" is really wanted (it contradicts the usual intuition; the research flagged it with the numbers).
 
 ## Stats
 
