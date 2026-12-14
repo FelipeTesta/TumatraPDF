@@ -381,6 +381,30 @@ static bool FlashcardTabInSelection(MainWindow* win, WindowTab* tab) {
     return false;
 }
 
+// True when sessionDocSelection is non-empty but matches NONE of the window's
+// open tabs - every path in it is stale (document renamed/moved/closed since
+// the selection was written). The Filter dialog treats such a selection as "no
+// restriction" (all checked + rebuild); the study path must do the same, else
+// a stale selection silently excludes the current document and EMPTIES the
+// study order (nothing rated, nothing saved). The selection itself is NOT
+// cleared here - the user keeps their choice for the next session; only the
+// study scope ignores it.
+static bool FlashcardSelectionMatchesNoOpenTab(MainWindow* win) {
+    auto& sel = win->flashcard.sessionDocSelection;
+    if (len(sel) == 0) {
+        return false; // empty selection is no restriction, not a stale one
+    }
+    auto tabs = win->Tabs();
+    for (WindowTab* tab : tabs) {
+        for (int i = 0; i < len(sel); i++) {
+            if (str::Eq(tab->filePath, sel[i])) {
+                return false; // at least one open tab is still selected
+            }
+        }
+    }
+    return true;
+}
+
 static void BuildFilteredStudyOrder(MainWindow* win) {
     win->flashcard.studyOrder.Reset();
     i64 now = (i64)time(nullptr) * 1000;
@@ -400,9 +424,17 @@ static void BuildFilteredStudyOrder(MainWindow* win) {
         }
     } else {
         WindowTab* tab = win->CurrentTab();
-        if (tab && FlashcardEnsureTabCards(tab) && FlashcardTabInSelection(win, tab)) {
-            nTabsUsed = 1;
-            CollectTabCards(win, tab, now, newCards, dueCards);
+        if (tab && FlashcardEnsureTabCards(tab)) {
+            if (FlashcardTabInSelection(win, tab)) {
+                nTabsUsed = 1;
+                CollectTabCards(win, tab, now, newCards, dueCards);
+            } else if (FlashcardSelectionMatchesNoOpenTab(win)) {
+                // stale selection: every path in it is closed/gone - study the
+                // current document instead of emptying the queue
+                logf("[fc] session selection matches no open document - ignoring it (no restriction)\n");
+                nTabsUsed = 1;
+                CollectTabCards(win, tab, now, newCards, dueCards);
+            }
         }
     }
     // random order (user setting): shuffle WITHIN each group, so the
