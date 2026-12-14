@@ -245,6 +245,22 @@ Toolbar replacing the redundant "Flashcards" title at the top of the List panel;
 
 **Open decisions (owner):** D1 the separator (pipe recommended vs `§`); D2 how a card gets to 0 stars (re-click the active button = toggle off, and the plain `0` key — recommended; vs a 4th button); D3 the default level (2 stars — recommended) and whether the spec's "more important = lower ease = repeat sooner" is really wanted (it contradicts the usual intuition; the research flagged it with the numbers).
 
+### Study timer (merge into the main toolbar timer)
+
+- [ ] **ONE timer for both modes (owner spec, 2026-12-13)** — for the next release (v1.0.26). Status: SPEC ONLY, not analysed/implemented.
+
+**Spec:**
+1. **Decouple the flashcard/study timer** from the flashcard toolbar widget: today the duration is read from the flashcard toolbar's edit box when the study starts (`FlashcardStudyTimerStart` reads `hwndStudyTimerEdit` into `win->flashcard.studyTimerMinutesSetting`) - the timer state must not depend on a widget that the spec now removes.
+2. **Merge the flashcard timer with the main toolbar timer**, keeping the study-exclusive functions CONDITIONAL (the progress bar is the example): with `study:on` the timer runs with the FLASHCARD settings/duration; with `autoscroll`/`autoroller` it runs with the AUTOSCROLL timer.
+3. **Keep only ONE timer (the main toolbar's)** and REMOVE the timer from the flashcard toolbar.
+
+**Current state (the anchors):**
+- the main toolbar's timer: the commands `CmdAutoScrollTimerToggle`/`CmdAutoScrollTimerEdit` (`src/Commands.h:307-308`), the settings `autoScrollTimerEnabled`/`autoScrollTimerMinutes` (`cmd/gen-settings.ts:1090`), the widgets (`src/ToolbarLayout.cpp:132/134`, `src/Toolbar.cpp:2574/2586/2599`), the handlers (`src/Commands_AutoScroll.cpp:39/53`), the state `win->autoScroll.timerEnabled`/`timerMinutesSetting` (`src/Toolbar.cpp:3269-3270`).
+- the flashcard toolbar's timer: the commands `CmdFlashcardStudyTimerToggle`/`CmdFlashcardStudyTimerEdit` (`src/Commands.h:339-340`), the widgets (`src/FlashcardToolbar.cpp:406/418/425`), the handlers (`src/Commands_Flashcard.cpp:2253/2268`), the engine `FlashcardStudyTimerStart/Stop` + the study-only UI `FlashcardStudyTimerUIStart/UIStop` (the progress bar) (`src/Commands_Flashcard.cpp:2274-2546`), the 100Hz Windows timer `kFlashcardStudyTimerID` on the canvas (`src/Canvas.cpp:6906`), the state `win->flashcard.studyTimerEnabled`/`studyTimerMinutesSetting`/`studyTimerMinutes`/`studyTimerStartTick`.
+- the two timers are INDEPENDENT today (two widgets, two commands, two state blocks, two tick paths) - the merge has to decide WHICH state block survives and how the mode selects the duration.
+
+**Open questions (owner / to be analysed):** the two durations coexist or one replaces the other? what does the main toolbar's edit show when `study:on` (the study's minutes or the autoscroll's)? does the progress bar stay in the flashcard toolbar? are the two flashcard commands removed (a generated `Commands.h`/`Commands.cpp` change via `cmd/gen-commands.ts`) or kept as aliases? what happens when the study starts while the autoscroll timer is running (they are mutually exclusive today)?
+
 ## Stats
 
 - [ ] Future feature (user spec): per-book `book_stats` button on the right side of each book row in Home stats, opening a per-book info window:
