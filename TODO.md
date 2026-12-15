@@ -288,7 +288,7 @@ Toolbar replacing the redundant "Flashcards" title at the top of the List panel;
 
 ## Test suite consolidation (fewer app launches)
 
-- [ ] **Consolidate the probes into fewer app launches** — for the next release (v1.0.26). Status: phase-1 audit + plan DONE (artifacts: `%TEMP%\opencode\artifacts\test-consolidation\phase1\research.md` + `plan.md`; Lemma `m60d7693d431d`).
+- [ ] **Consolidate the probes into fewer app launches** — for the next release (v1.0.26). Status: phase-1 audit + plan DONE (artifacts: `%TEMP%\opencode\artifacts\test-consolidation\phase1\research.md` + `plan.md`; Lemma `m60d7693d431d`); **GROUP 1 IN PROGRESS** (the flashcard toolbar / study / chapter / filter checks in ONE app instance - the per-check resets, the per-check naming so a failure stays attributable, and every original fail-before preserved).
 
 **The audit:** the suite launches the app **55 times** today (the 17-test gate suite + the 6-7 release probes + the 81-test regression suite). The hotspots: `ad-hoc-fc-chapter-label.ts` (4 launches), `ad-hoc-eta-vs-chapter-overlay.ts` (3), the bookmark/align group (2 each). The plan: **8 consolidation groups** (the first = the flashcard toolbar / study / chapter / filter — it saves 7 launches and is the lowest risk) + **9 tests that must stay alone** (they need a FRESH app: the first paint, the startup, the settings load, the session restore). The estimated saving: **~35 launches (64%, ~105-175 s)**.
 
