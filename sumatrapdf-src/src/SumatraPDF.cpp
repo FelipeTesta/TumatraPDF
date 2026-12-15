@@ -11149,16 +11149,17 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
         // The button's visible text follows the mode via the shared helper
         // (exact translated text, no padding — the width pad is re-applied by
         // EnforceToolbarTextButtonWidths on the next layout pass).
+        // Both items delegate to AutorollerToggle() which is the single
+        // mode-switcher (AutoScroll <-> Autoroller), so label, check mark
+        // and behavior stay in sync.
         case kAutorollerMenuAutoscroll:
             if (win->autoScroll.autorollerMode) {
-                win->autoScroll.autorollerMode = false;
-                SetAutoScrollButtonLabelForMode(win);
+                AutorollerToggle(win);
             }
             break;
         case kAutorollerMenuAutoroller:
             if (!win->autoScroll.autorollerMode) {
-                win->autoScroll.autorollerMode = true;
-                SetAutoScrollButtonLabelForMode(win);
+                AutorollerToggle(win);
             }
             break;
 

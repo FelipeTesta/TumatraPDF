@@ -16,11 +16,13 @@ void HandleCmdStartAutoScroll(MainWindow* win) {
 }
 
 // Toggle continuous auto-scroll on/off (branches on autorollerMode)
+// The button is a MODE SWITCHER between AutoScroll and Autoroller:
+//   - From AutoScroll mode (autorollerMode=false): activates Autoroller mode
+//   - From Autoroller mode (autorollerMode=true): deactivates Autoroller, returns to AutoScroll mode
+// This is exactly what AutorollerToggle() does, so call it unconditionally.
 void HandleCmdAutoScrollToggle(MainWindow* win) {
-    if (win && win->autoScroll.autorollerMode) {
+    if (win) {
         AutorollerToggle(win);
-    } else {
-        AutoScrollToggle(win);
     }
 }
 
