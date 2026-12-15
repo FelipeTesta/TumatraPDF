@@ -70,15 +70,15 @@ export async function testit(): Promise<void> {
         await sleep(3000);
         const canvas = findCanvas(frame) || frame;
 
-        // sanity: rows visible at startup show a directory
-        const atTop = dirColumnTextPixels(frame, 0.3, 60);
+        // sanity: rows visible at startup show a directory (measure on canvas, not frame)
+        const atTop = dirColumnTextPixels(canvas, 0.3, 60);
         if (atTop < kMinTextPixels) {
             throw new Error(`no directory text in the initial rows (${atTop} text pixels): test setup is wrong`);
         }
 
         postMessage(canvas, WM_VSCROLL, SB_PAGEDOWN, 0);
         await sleep(1500);
-        const atBottom = dirColumnTextPixels(frame, 0.86, 60) + dirColumnTextPixels(frame, 0.9, 60);
+        const atBottom = dirColumnTextPixels(canvas, 0.86, 60) + dirColumnTextPixels(canvas, 0.9, 60);
         if (atBottom < kMinTextPixels) {
             throw new Error(`rows scrolled into view show no directory path (${atBottom} text pixels)`);
         }

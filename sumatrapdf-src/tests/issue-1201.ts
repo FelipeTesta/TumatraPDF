@@ -11,7 +11,7 @@ import { EXE, ROOT, runStandalone, tmpPath } from "./util.ts";
 const FIXTURE = join(ROOT, "tests", "issue-1201.cbz");
 const COMICS_LIST = tmpPath("issue-1201-comics.txt");
 
-const EXPECTED_FIXTURE = ["Cover|page=1", "Chapter 1|page=3", "Chapter 2|page=5"].join("\n") + "\n";
+const EXPECTED_FIXTURE = ["Cover|page=1|depth=0", "Chapter 1|page=3|depth=0", "Chapter 2|page=5|depth=0"].join("\n") + "\n";
 
 async function expectOpensWithToc(path: string, label: string): Promise<void> {
   const [exitCode, raw] = await runControlCommand(EXE, ControlCommand.TestGetToc, [path]);
