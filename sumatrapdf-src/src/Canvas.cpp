@@ -6931,15 +6931,15 @@ static void OnTimer(MainWindow* win, HWND hwnd, WPARAM timerId) {
             break;
 
         case kContinuousAutoScrollTimerID:
-            if (win->autoScroll.autorollerMode) {
+            // Merged timer: route to the appropriate handler based on active mode.
+            // Study mode takes precedence (mutually exclusive with autoscroll/autoroller).
+            if (win->flashcard.studyMode) {
+                FlashcardStudyTick(win, hwnd);
+            } else if (win->autoScroll.autorollerMode) {
                 AutorollerContinuousTick(win, hwnd);
             } else {
                 AutoScrollContinuousTick(win, hwnd);
             }
-            break;
-
-        case kFlashcardStudyTimerID:
-            FlashcardStudyTick(win, hwnd);
             break;
 
         case kHideCursorTimerID:

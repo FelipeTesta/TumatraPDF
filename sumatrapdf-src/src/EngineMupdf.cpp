@@ -3863,6 +3863,11 @@ static bool PersistOutlineEdits(EngineMupdf* epdf) {
         return true;
     }
     fz_context* ctx = epdf->Ctx();
+    // MuPDF's fz_catch pops the error stack as the CONDITION of a separate `if`
+    // (fz_do_caught): a `return` inside the fz_try skips that evaluation and leaves the
+    // stack pushed -> the assert at the context drop (mupdf/source/fitz/context.c:212).
+    // So the try block NEVER returns early: it sets `ok` and breaks out of the loop.
+    bool ok = true;
     fz_try(ctx) {
         fz_outline_iterator* iter = nullptr;
         for (EngineMupdf::OutlineEditEntry& e : epdf->outlineEdits) {
@@ -3877,7 +3882,8 @@ static bool PersistOutlineEdits(EngineMupdf* epdf) {
             }
             iter = pdf_new_outline_iterator(ctx, epdf->pdfdoc);
             if (!iter) {
-                return false;
+                ok = false;
+                break;
             }
             bool needFind = (e.op != 1); // op=1 add: insert at top-level (no search)
             bool found = !needFind;
@@ -4038,6 +4044,9 @@ static bool PersistOutlineEdits(EngineMupdf* epdf) {
     }
     fz_catch(ctx) {
         fz_report_error(ctx);
+        return false;
+    }
+    if (!ok) {
         return false;
     }
     return true;

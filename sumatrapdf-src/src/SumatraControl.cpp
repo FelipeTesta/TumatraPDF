@@ -576,6 +576,31 @@ enum class ControlCmd : u16 {
     // Response: int32 ok, int32 autorollerMode, int32 active, int32 lineY, int32 lineSpeed, int32 cycleCount, int32
     // continuationPage
     TestAutorollerState = 121,
+    // Get the total flashcard count in the current document (all pages, not just visible)
+    // Request: none
+    // Response: int32 ok (1=success), int32 count
+    TestFlashcardCount = 122,
+    // Set the star level (0..3) of a flashcard in the current document.
+    // Request: int32 cardIdx (index in tab->flashcard.cards), int32 stars (0..3)
+    // Response: int32 ok (1=success, 0=error), string message
+    TestFlashcardSetStars = 123,
+    // Check if the current document has unsaved annotations.
+    // Request: none
+    // Response: int32 ok (1=has unsaved annotations, 0=clean), string "dirty\n" or "clean\n"
+    TestUnsavedAnnotations = 124,
+    // Test the SM-2 algorithm with specific parameters (for P3 probe).
+    // Request: int32 rating (1=Again, 2=Hard, 3=Good, 4=Easy), int32 stars (0..3), int32 storedEaseFactor (x100, e.g. 200=2.0), int32 storedInterval (days)
+    // Response: int32 ok (1=success), int32 newInterval, int32 newEaseFactor (x100), int32 effectiveEaseFactor (x100)
+    TestFlashcardSm2 = 125,
+    // Report the merged study/auto-scroll timer state for testing.
+    // Request: none
+    // Response: int32 ok, int32 timerEnabled, int32 timerMinutes, int32 elapsedMs, int32 currentMode
+    // (0=none, 1=study, 2=autoscroll, 3=autoroller), int32 progressBarVisible
+    TestStudyTimerState = 126,
+    // Get the Study button's label text from the flashcard toolbar to verify
+    // no leading spaces (which would indicate reserved timer trio space).
+    // Request: none. Response: int32 ok, string labelText
+    TestFlashcardStudyButtonLabel = 127,
 };
 
 enum class ControlArgType : u16 {
@@ -879,6 +904,12 @@ static int ToolbarButtonEnabledOnUiThread(void* p) {
         return 1;
     }
     HWND hwnd = win->hwndToolbar;
+    // First check if the button exists using TB_COMMANDTOINDEX to avoid
+    // TB_GETBUTTONINFOW returning -1 and triggering ReportDebugIf in debug builds.
+    int idx = (int)SendMessageW(hwnd, TB_COMMANDTOINDEX, c->cmdId, 0);
+    if (idx < 0) {
+        return 0; // not present
+    }
     TBBUTTONINFOW bi{};
     bi.cbSize = sizeof(bi);
     bi.dwMask = TBIF_COMMAND | TBIF_STATE | TBIF_TEXT;
@@ -2142,13 +2173,18 @@ static void ExecuteControlRequest(ControlRequest* req) {
 
         case ControlCmd::TestCreateFlashcard: {
             // Create a test flashcard at a specific page.
-            // Request: int32 pageNo
+            // Request: int32 pageNo, optional int32 stars (default 2), optional int64 groupToken (default 0 = single-page)
             // Response: int32 ok (1 = created, 0 = error), int64 key (the card key)
             i32 pageNo = 0;
             if (!IntArg(req, 0, pageNo)) {
                 AppendError(req, "TestCreateFlashcard expects int pageNo");
                 break;
             }
+            i32 stars = 2; // default
+            IntArg(req, 1, stars); // optional
+            i32 groupTokenInt = 0; // default = single-page card
+            IntArg(req, 2, groupTokenInt); // optional
+            u64 groupToken = (u64)groupTokenInt;
             if (len(gWindows) == 0) {
                 AppendError(req, "TestCreateFlashcard no-window");
                 break;
@@ -2188,8 +2224,7 @@ static void ExecuteControlRequest(ControlRequest* req) {
             sTestCardOffset++;
             Vec<RectF> rects;
             rects.Append(rect);
-            u64 groupToken = 0; // single-page card
-            Annotation* annot = FlashcardCreateHighlightAnnot(engine, pageNo, rects, groupToken);
+            Annotation* annot = FlashcardCreateHighlightAnnot(engine, pageNo, rects, groupToken, stars);
             if (!annot) {
                 AppendError(req, "TestCreateFlashcard failed to create annotation");
                 break;
@@ -3073,6 +3108,47 @@ static void ExecuteControlRequest(ControlRequest* req) {
             break;
         }
 
+        case ControlCmd::TestFlashcardStudyButtonLabel: {
+            // Get the Study button's label text from the flashcard toolbar to verify
+            // no leading spaces (which would indicate reserved timer trio space).
+            // Request: none. Response: int32 ok, string labelText
+            if (len(gWindows) == 0) {
+                AppendError(req, "TestFlashcardStudyButtonLabel no-window");
+                break;
+            }
+            MainWindow* win = gWindows[0];
+            if (!win || !win->flashcard.hwndToolbarFlashcard) {
+                AppendError(req, "TestFlashcardStudyButtonLabel no-toolbar");
+                break;
+            }
+            HWND hwndTb = win->flashcard.hwndToolbarFlashcard;
+            int n = (int)SendMessageW(hwndTb, TB_BUTTONCOUNT, 0, 0);
+            bool found = false;
+            Str labelText = StrL("");
+            for (int i = 0; i < n; i++) {
+                TBBUTTONINFOW bi{};
+                bi.cbSize = sizeof(bi);
+                bi.dwMask = TBIF_BYINDEX | TBIF_COMMAND | TBIF_TEXT;
+                WCHAR txtBuf[256]{};
+                bi.pszText = txtBuf;
+                bi.cchText = dimof(txtBuf);
+                if (TbGetButtonInfo(hwndTb, i, &bi) >= 0 && bi.idCommand == CmdFlashcardStudy) {
+                    // Found the Study button - get its text
+                    labelText = ToUtf8Temp(WStr(txtBuf));
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                AppendError(req, "TestFlashcardStudyButtonLabel study-button-not-found");
+                break;
+            }
+            AppendArgInt(req->results, 1); // ok
+            AppendArgString(req->results, labelText);
+            AppendArgEnd(req->results);
+            break;
+        }
+
         case ControlCmd::TestFlashcardActiveCardRect: {
             if (len(gWindows) == 0) {
                 AppendError(req, "TestFlashcardActiveCardRect no-window");
@@ -3456,6 +3532,169 @@ static void ExecuteControlRequest(ControlRequest* req) {
             AppendArgInt(req->results, win->autoScroll.autorollerMode ? 0 : 1); // checked when autoscroll mode
             AppendArgString(req->results, "Autoroller");
             AppendArgInt(req->results, win->autoScroll.autorollerMode ? 1 : 0); // checked when autoroller mode
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestFlashcardCount: {
+            // Get the total flashcard count in the current document (all pages, not just visible)
+            // Request: none
+            // Response: int32 ok (1=success), int32 count
+            if (len(gWindows) == 0) {
+                AppendError(req, "TestFlashcardCount no-window");
+                break;
+            }
+            MainWindow* win = gWindows[0];
+            if (!win || !win->ctrl) {
+                AppendError(req, "TestFlashcardCount no-doc");
+                break;
+            }
+            WindowTab* tab = win->CurrentTab();
+            if (!tab || !tab->filePath) {
+                AppendError(req, "TestFlashcardCount no-tab-or-file");
+                break;
+            }
+            EngineBase* engine = tab->GetEngine();
+            EngineMupdf* mupdfEngine = AsEngineMupdf(engine);
+            if (!mupdfEngine || !mupdfEngine->pdfdoc) {
+                AppendError(req, "TestFlashcardCount not-pdf");
+                break;
+            }
+            int count = FlashcardCountInDocument(mupdfEngine);
+            AppendArgInt(req->results, 1); // ok
+            AppendArgInt(req->results, count);
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestFlashcardSetStars: {
+            // Set the star level (0..3) of a flashcard in the current document.
+            // Request: int32 cardIdx (index in tab->flashcard.cards), int32 stars (0..3)
+            // Response: int32 ok (1=success, 0=error), string message
+            i32 cardIdx = 0;
+            i32 stars = 0;
+            if (!IntArg(req, 0, cardIdx) || !IntArg(req, 1, stars)) {
+                AppendError(req, "TestFlashcardSetStars expects int cardIdx, int stars");
+                break;
+            }
+            if (len(gWindows) == 0) {
+                AppendError(req, "TestFlashcardSetStars no-window");
+                break;
+            }
+            MainWindow* win = gWindows[0];
+            if (!win || !win->ctrl) {
+                AppendError(req, "TestFlashcardSetStars no-doc");
+                break;
+            }
+            WindowTab* tab = win->CurrentTab();
+            if (!tab || !tab->filePath) {
+                AppendError(req, "TestFlashcardSetStars no-tab-or-file");
+                break;
+            }
+            if (cardIdx < 0 || cardIdx >= len(tab->flashcard.cards)) {
+                AppendError(req, "TestFlashcardSetStars cardIdx out of range");
+                break;
+            }
+            EngineBase* engine = tab->GetEngine();
+            EngineMupdf* mupdfEngine = AsEngineMupdf(engine);
+            if (!mupdfEngine || !mupdfEngine->pdfdoc) {
+                AppendError(req, "TestFlashcardSetStars not-pdf");
+                break;
+            }
+            Flashcard& card = tab->flashcard.cards[cardIdx];
+            bool ok = FlashcardSetCardStars(mupdfEngine, card, stars);
+            if (ok) {
+                AppendArgInt(req->results, 1);
+                AppendArgString(req->results, StrL("ok"));
+            } else {
+                AppendArgInt(req->results, 0);
+                AppendArgString(req->results, StrL("failed to set stars"));
+            }
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestUnsavedAnnotations: {
+            int dirty = 0;
+            if (len(gWindows) > 0) {
+                MainWindow* win = gWindows[0];
+                if (auto* tab = win->CurrentTab()) {
+                    if (auto* engine = tab->GetEngine()) {
+                        dirty = EngineHasUnsavedAnnotations(engine) ? 1 : 0;
+                    }
+                }
+            }
+            AppendTestResult(req, dirty, dirty ? StrL("dirty\n") : StrL("clean\n"));
+            break;
+        }
+
+        case ControlCmd::TestFlashcardSm2: {
+            // Test the SM-2 algorithm with specific parameters (for P3 probe).
+            // Request: int32 rating (1=Again, 2=Hard, 3=Good, 4=Easy), int32 stars (0..3), int32 storedEaseFactor (x100, e.g. 200=2.0), int32 storedInterval (days)
+            // Response: int32 ok (1=success), int32 newInterval, int32 newEaseFactor (x100), int32 effectiveEaseFactor (x100)
+            i32 rating = 0;
+            i32 stars = 0;
+            i32 storedEaseFactor = 0;
+            i32 storedInterval = 0;
+            if (!IntArg(req, 0, rating) || !IntArg(req, 1, stars) || !IntArg(req, 2, storedEaseFactor) || !IntArg(req, 3, storedInterval)) {
+                AppendError(req, "TestFlashcardSm2 expects int rating, int stars, int storedEaseFactor(x100), int storedInterval");
+                break;
+            }
+            if (rating < 1 || rating > 4 || stars < 0 || stars > 3 || storedEaseFactor < 130 || storedEaseFactor > 250 || storedInterval < 0) {
+                AppendError(req, "TestFlashcardSm2 invalid parameters");
+                break;
+            }
+            FlashcardStudyState state = {};
+            state.easeFactor = storedEaseFactor / 100.0f;
+            state.interval = storedInterval;
+            // Save stored ease for comparison
+            float storedEaseBefore = state.easeFactor;
+            // Call the SM-2 update with the stars parameter
+            FlashcardSm2Update(state, rating, stars);
+            // Compute effective ease used
+            float effectiveEase = state.easeFactor;
+            if (rating == 3 || rating == 4) {
+                float delta = (2.0f - (float)stars) * 0.15f;
+                effectiveEase = storedEaseBefore + delta;
+                if (effectiveEase < 1.3f) effectiveEase = 1.3f;
+                if (effectiveEase > 2.5f) effectiveEase = 2.5f;
+            }
+            AppendArgInt(req->results, 1); // ok
+            AppendArgInt(req->results, state.interval);
+            AppendArgInt(req->results, (int)(state.easeFactor * 100.0f + 0.5f));
+            AppendArgInt(req->results, (int)(effectiveEase * 100.0f + 0.5f));
+            AppendArgEnd(req->results);
+            break;
+        }
+
+        case ControlCmd::TestStudyTimerState: {
+            // Report the merged study/auto-scroll timer state for testing.
+            // Request: none
+            // Response: int32 ok, int32 timerEnabled, int32 timerMinutes, int32 elapsedMs, int32 currentMode
+            // (0=none, 1=study, 2=autoscroll, 3=autoroller), int32 progressBarVisible
+            if (len(gWindows) == 0) {
+                AppendError(req, "TestStudyTimerState no-window");
+                break;
+            }
+            MainWindow* win = gWindows[0];
+            AppendArgInt(req->results, 1); // ok
+            AppendArgInt(req->results, win->autoScroll.timerEnabled ? 1 : 0);
+            AppendArgInt(req->results, (int)win->autoScroll.timerMinutes);
+            int elapsedMs = 0;
+            if (win->autoScroll.timerMinutes > 0 && win->autoScroll.startTick > 0) {
+                elapsedMs = (int)(GetTickCount64() - win->autoScroll.startTick);
+            }
+            AppendArgInt(req->results, elapsedMs);
+            int currentMode = 0; // 0=none, 1=study, 2=autoscroll, 3=autoroller
+            if (win->flashcard.studyMode) {
+                currentMode = 1;
+            } else if (win->autoScroll.active) {
+                currentMode = win->autoScroll.autorollerMode ? 3 : 2;
+            }
+            AppendArgInt(req->results, currentMode);
+            // Progress bar is visible only in study mode with timer enabled
+            int progressBarVisible = (win->flashcard.studyMode && win->autoScroll.timerMinutes > 0 && FlashcardStudyProgressVisible(win)) ? 1 : 0;
+            AppendArgInt(req->results, progressBarVisible);
             AppendArgEnd(req->results);
             break;
         }

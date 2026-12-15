@@ -192,7 +192,11 @@ static fz_image* dm_build_processed_image(fz_context* ctx, fz_image* srcImage, D
         if (processed == src) {
             fz_drop_pixmap(ctx, src);
             src = nullptr;
-            return nullptr;
+            // MuPDF's fz_catch pops the error stack as the CONDITION of a separate `if`:
+            // a `return` inside the fz_try skips it and leaves the stack pushed (the
+            // assert at the context drop). Break out of the try instead - the result
+            // stays null, which is what the early return meant.
+            break;
         }
         fz_drop_pixmap(ctx, src);
         src = nullptr;

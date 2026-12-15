@@ -749,6 +749,18 @@ void ToolbarUpdateStateForWindow(MainWindow* win, bool setButtonsVisibility) {
     SetToolbarButtonCheckedState(win, CmdArchAlign, win->archTools.toolMode == 5);
     SetToolbarButtonCheckedState(win, CmdArchPageCrop, win->archTools.toolMode == 6);
 
+    // Sync the timer checkbox/edit with the current mode's timer state.
+    // The merged timer uses the main toolbar's autoScroll state for all modes.
+    if (win->autoScroll.hwndTimerCheck) {
+        CheckDlgButton(win->hwndToolbar, CmdAutoScrollTimerToggle,
+                       win->autoScroll.timerEnabled ? BST_CHECKED : BST_UNCHECKED);
+    }
+    if (win->autoScroll.hwndTimerEdit) {
+        WCHAR buf[16];
+        StringCchPrintfW(buf, 16, L"%u", win->autoScroll.timerMinutesSetting);
+        SetWindowTextW(win->autoScroll.hwndTimerEdit, buf);
+    }
+
     // reposition the floating find bar over the search icon (and hide it if the
     // current document doesn't support find) when toolbar buttons change
     if (setButtonsVisibility) {

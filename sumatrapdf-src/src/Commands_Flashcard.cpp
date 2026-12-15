@@ -279,9 +279,17 @@ static void CollectTabCards(MainWindow* win, WindowTab* tab, i64 now, Vec<Flashc
         int leftColumn = 2 * physicalPageNo - 1;
         return virtualPageInFilter(leftColumn) || virtualPageInFilter(leftColumn + 1);
     };
+    // Star level filter: check if card's stars level is included in the tab's starFilterMask
+    auto starInFilter = [&](int stars) {
+        return (tab->flashcard.starFilterMask & (1 << stars)) != 0;
+    };
     int nBefore = len(newCards) + len(dueCards);
     for (int i = 0; i < len(tab->flashcard.cards); i++) {
         Flashcard& card = tab->flashcard.cards[i];
+        // Star level filter: skip cards whose star level is not included
+        if (!starInFilter(card.stars)) {
+            continue;
+        }
         if (filtered) {
             bool ok = pageInFilter(card.pageNo);
             for (int k = 0; !ok && k < len(card.extraPages); k++) {
@@ -368,7 +376,7 @@ static bool FlashcardDeleteCardAnnotations(WindowTab* tab, Flashcard& card) {
 // empty there is no restriction; otherwise only tabs whose filePath is in the
 // selection are included. The parallel agent populates sessionDocSelection from
 // the filter dialog. crossDocSession=on ignores this (all documents).
-static bool FlashcardTabInSelection(MainWindow* win, WindowTab* tab) {
+bool FlashcardTabInSelection(MainWindow* win, WindowTab* tab) {
     auto& sel = win->flashcard.sessionDocSelection;
     if (len(sel) == 0) {
         return true; // no restriction
@@ -1307,7 +1315,7 @@ static void FlashcardPrefetchUpcoming(MainWindow* win, int fromIdx, int count) {
 // filter changed (Filter dialog) or after the study scope toggled: rebuild
 // the queue and restart from its first card (centered) when a session is
 // active, so Next / advance / back stay coherent with the configuration
-static void FlashcardNavigateToEntry(MainWindow* win, const FlashcardQueueEntry& e, bool centerVertically);
+void FlashcardNavigateToEntry(MainWindow* win, const FlashcardQueueEntry& e, bool centerVertically);
 void FlashcardApplyStudyOrder(MainWindow* win) {
     FlashcardPrewarmInvalidate(); // order/filter rebuild: stale queued jobs no-op
     if (win->flashcard.studyMode) {
@@ -1398,7 +1406,7 @@ static void FlashcardNavigateToEntryInner(MainWindow* win, const FlashcardQueueE
     }
 }
 
-static void FlashcardNavigateToEntry(MainWindow* win, const FlashcardQueueEntry& e, bool centerVertically) {
+void FlashcardNavigateToEntry(MainWindow* win, const FlashcardQueueEntry& e, bool centerVertically) {
     FlashcardNavigateToEntryInner(win, e, centerVertically);
 }
 
@@ -1411,6 +1419,28 @@ void FlashcardNavigateToCardInCurrentTab(MainWindow* win, int cardIdx) {
     }
     FlashcardQueueEntry e{tab, cardIdx};
     logf("[fc] Lista - navigating to card %d of '%s'\n", cardIdx, FlashcardTabLogName(tab));
+    FlashcardNavigateToEntry(win, e, true);
+}
+
+// public helper: navigate to a specific card in a specific tab (used by
+// cross-document Lista clicks). Handles tab switch + centering the card.
+void FlashcardNavigateToCard(MainWindow* win, WindowTab* tab, int cardIdx) {
+    if (!tab) {
+        return;
+    }
+    // Verify the tab still belongs to this window
+    int tabIdx = FindTabIndex(win, tab);
+    if (tabIdx < 0) {
+        logf("[fc] NavigateToCard - tab no longer in this window, skipping\n");
+        return;
+    }
+    if (cardIdx < 0 || cardIdx >= len(tab->flashcard.cards)) {
+        logf("[fc] NavigateToCard - invalid cardIdx %d for '%s'\n", cardIdx, FlashcardTabLogName(tab));
+        return;
+    }
+    FlashcardQueueEntry e{tab, cardIdx};
+    logf("[fc] NavigateToCard - card %d of '%s' (tab switch=%s)\n", cardIdx, FlashcardTabLogName(tab),
+         win->CurrentTab() != tab ? StrL("yes") : StrL("no"));
     FlashcardNavigateToEntry(win, e, true);
 }
 
@@ -1445,7 +1475,7 @@ static void HandleFlashcardRate(MainWindow* win, int rating) {
     if (foundIdx >= 0) {
         state = e.tab->flashcard.studyDoc.states[foundIdx].state;
     }
-    FlashcardSm2Update(state, rating);
+    FlashcardSm2Update(state, rating, card.stars);
 
     // Relearn: rating 1 (Again) reinserts this card at the end of the session
     // queue so it is presented again (matching Anki's relearning behavior).
@@ -1895,7 +1925,7 @@ bool HandleCommandFlashcard(MainWindow* win, int cmd) {
                     if (pageNo != sel.pageNo) continue;
                     rects.Append(sel.rect);
                 }
-                annot = FlashcardCreateHighlightAnnot(engine, pageNo, rects, groupToken);
+                annot = FlashcardCreateHighlightAnnot(engine, pageNo, rects, groupToken, 2);
             }
 
             if (annot) {
@@ -2058,6 +2088,104 @@ bool HandleCommandFlashcard(MainWindow* win, int cmd) {
             logf("[fc] CmdFlashcardRate4 (Easy) - card %d\n", win->flashcard.currentCardIdx);
             if (!win->flashcard.studyMode || win->flashcard.currentCardIdx < 0) return true;
             HandleFlashcardRate(win, 4);
+            return true;
+        }
+        case CmdFlashcardStars0: {
+            logf("[fc] CmdFlashcardStars0 - setting level 0 on card %d\n", win->flashcard.currentCardIdx);
+            if (!win->flashcard.studyMode || win->flashcard.currentCardIdx < 0) return true;
+            {
+                int curIdx = win->flashcard.currentCardIdx;
+                if (curIdx < 0 || curIdx >= len(win->flashcard.studyOrder)) return true;
+                FlashcardQueueEntry e = win->flashcard.studyOrder[curIdx];
+                if (!e.tab || e.cardIdx < 0 || e.cardIdx >= len(e.tab->flashcard.cards)) return true;
+                Flashcard& card = e.tab->flashcard.cards[e.cardIdx];
+                EngineBase* engine = e.tab->GetEngine();
+                EngineMupdf* mupdfEngine = AsEngineMupdf(engine);
+                if (mupdfEngine) {
+                    if (!FlashcardSetCardStars(mupdfEngine, card, 0)) {
+                        logf("[fc] CmdFlashcardStars0 - FAILED to set stars on card %d\n", e.cardIdx);
+                        // In-memory card.stars was NOT changed (setter only updates on full success)
+                        // Show error to user
+                        MessageBoxW(win->hwndCanvas, L"Failed to save star level. The document may be read-only or the annotation was lost.", L"TumatraPDF", MB_OK | MB_ICONWARNING);
+                        return true;
+                    }
+                }
+                FlashcardSidebarPopulate(win);
+                FlashcardToolbarUpdateState(win);
+                MainWindowRepaint(win);
+            }
+            return true;
+        }
+        case CmdFlashcardStars1: {
+            logf("[fc] CmdFlashcardStars1 - setting level 1 on card %d\n", win->flashcard.currentCardIdx);
+            if (!win->flashcard.studyMode || win->flashcard.currentCardIdx < 0) return true;
+            {
+                int curIdx = win->flashcard.currentCardIdx;
+                if (curIdx < 0 || curIdx >= len(win->flashcard.studyOrder)) return true;
+                FlashcardQueueEntry e = win->flashcard.studyOrder[curIdx];
+                if (!e.tab || e.cardIdx < 0 || e.cardIdx >= len(e.tab->flashcard.cards)) return true;
+                Flashcard& card = e.tab->flashcard.cards[e.cardIdx];
+                EngineBase* engine = e.tab->GetEngine();
+                EngineMupdf* mupdfEngine = AsEngineMupdf(engine);
+                if (mupdfEngine) {
+                    if (!FlashcardSetCardStars(mupdfEngine, card, 1)) {
+                        logf("[fc] CmdFlashcardStars1 - FAILED to set stars on card %d\n", e.cardIdx);
+                        MessageBoxW(win->hwndCanvas, L"Failed to save star level. The document may be read-only or the annotation was lost.", L"TumatraPDF", MB_OK | MB_ICONWARNING);
+                        return true;
+                    }
+                }
+                FlashcardSidebarPopulate(win);
+                FlashcardToolbarUpdateState(win);
+                MainWindowRepaint(win);
+            }
+            return true;
+        }
+        case CmdFlashcardStars2: {
+            logf("[fc] CmdFlashcardStars2 - setting level 2 on card %d\n", win->flashcard.currentCardIdx);
+            if (!win->flashcard.studyMode || win->flashcard.currentCardIdx < 0) return true;
+            {
+                int curIdx = win->flashcard.currentCardIdx;
+                if (curIdx < 0 || curIdx >= len(win->flashcard.studyOrder)) return true;
+                FlashcardQueueEntry e = win->flashcard.studyOrder[curIdx];
+                if (!e.tab || e.cardIdx < 0 || e.cardIdx >= len(e.tab->flashcard.cards)) return true;
+                Flashcard& card = e.tab->flashcard.cards[e.cardIdx];
+                EngineBase* engine = e.tab->GetEngine();
+                EngineMupdf* mupdfEngine = AsEngineMupdf(engine);
+                if (mupdfEngine) {
+                    if (!FlashcardSetCardStars(mupdfEngine, card, 2)) {
+                        logf("[fc] CmdFlashcardStars2 - FAILED to set stars on card %d\n", e.cardIdx);
+                        MessageBoxW(win->hwndCanvas, L"Failed to save star level. The document may be read-only or the annotation was lost.", L"TumatraPDF", MB_OK | MB_ICONWARNING);
+                        return true;
+                    }
+                }
+                FlashcardSidebarPopulate(win);
+                FlashcardToolbarUpdateState(win);
+                MainWindowRepaint(win);
+            }
+            return true;
+        }
+        case CmdFlashcardStars3: {
+            logf("[fc] CmdFlashcardStars3 - setting level 3 on card %d\n", win->flashcard.currentCardIdx);
+            if (!win->flashcard.studyMode || win->flashcard.currentCardIdx < 0) return true;
+            {
+                int curIdx = win->flashcard.currentCardIdx;
+                if (curIdx < 0 || curIdx >= len(win->flashcard.studyOrder)) return true;
+                FlashcardQueueEntry e = win->flashcard.studyOrder[curIdx];
+                if (!e.tab || e.cardIdx < 0 || e.cardIdx >= len(e.tab->flashcard.cards)) return true;
+                Flashcard& card = e.tab->flashcard.cards[e.cardIdx];
+                EngineBase* engine = e.tab->GetEngine();
+                EngineMupdf* mupdfEngine = AsEngineMupdf(engine);
+                if (mupdfEngine) {
+                    if (!FlashcardSetCardStars(mupdfEngine, card, 3)) {
+                        logf("[fc] CmdFlashcardStars3 - FAILED to set stars on card %d\n", e.cardIdx);
+                        MessageBoxW(win->hwndCanvas, L"Failed to save star level. The document may be read-only or the annotation was lost.", L"TumatraPDF", MB_OK | MB_ICONWARNING);
+                        return true;
+                    }
+                }
+                FlashcardSidebarPopulate(win);
+                FlashcardToolbarUpdateState(win);
+                MainWindowRepaint(win);
+            }
             return true;
         }
         case CmdFlashcardBack: {
@@ -2309,92 +2437,69 @@ bool HandleCommandFlashcard(MainWindow* win, int cmd) {
             // the folder change execute inside it (see FlashcardToolbar.cpp)
             FlashcardConfigDialog(win);
             return true;
-        case CmdFlashcardStudyTimerToggle: {
-            // Session timer checkbox: handler owns the state (BS_CHECKBOX,
-            // not BS_AUTOCHECKBOX — R6-left lesson)
-            win->flashcard.studyTimerEnabled = !win->flashcard.studyTimerEnabled;
-            CheckDlgButton(win->flashcard.hwndToolbarFlashcard, CmdFlashcardStudyTimerToggle,
-                           win->flashcard.studyTimerEnabled ? BST_CHECKED : BST_UNCHECKED);
-            logf("[fc] StudyTimerToggle - session timer %s\n",
-                 // StrL each branch separately: bare ternary decays to const
-                 // char* (deleted FmtArg ctor)
-                 win->flashcard.studyTimerEnabled ? StrL("ON") : StrL("OFF"));
-            return true;
-        }
-        case CmdFlashcardStudyTimerEdit:
-            // Minutes are read from the edit when Study starts
-            // (FlashcardStudyTimerStart); nothing to do on the command itself.
-            return true;
         default:
             return false;
     }
 }
 
-// Start the flashcard study timer (kFlashcardStudyTimerID on hwndCanvas).
-// Called when study mode becomes active. Arms the session timer (if enabled
-// in the toolbar) and shows the progress bar.
+// Start the merged study/auto-scroll timer using the main toolbar's timer state.
+// Called when study mode becomes active. Uses the main toolbar's timer settings
+// (win->autoScroll.timerMinutesSetting, win->autoScroll.timerEnabled) and the
+// shared timer ID (kContinuousAutoScrollTimerID). The progress bar is shown
+// conditionally only in study mode.
 void FlashcardStudyTimerStart(MainWindow* win) {
     if (!win || !win->hwndCanvas) {
         return;
     }
-    // Read the configured minutes from the toolbar edit (keep the setting
-    // current even if the user edited the box without pressing Enter)
-    if (win->flashcard.hwndStudyTimerEdit) {
-        WCHAR buf[16]{};
-        GetWindowTextW(win->flashcard.hwndStudyTimerEdit, buf, (int)dimof(buf));
-        int mins = _wtoi(buf);
-        if (mins > 0 && mins <= 600) {
-            win->flashcard.studyTimerMinutesSetting = (DWORD)mins;
-        }
-    }
-    // USER_TIMER_MINIMUM = 10ms (100Hz) — same as auto-scroll continuous tick
-    SetTimer(win->hwndCanvas, kFlashcardStudyTimerID, USER_TIMER_MINIMUM, nullptr);
-    // Arm the session timer: effective countdown from the configured minutes
-    win->flashcard.studyTimerMinutes = win->flashcard.studyTimerEnabled ? win->flashcard.studyTimerMinutesSetting : 0;
-    win->flashcard.studyTimerStartTick = GetTickCount64();
-    // Progress bar tracks the session timer (only when enabled)
-    if (win->flashcard.studyTimerMinutes > 0) {
+    // Read the configured minutes from the main toolbar's edit (kept current
+    // by HandleCmdAutoScrollTimerEdit). The study mode uses the SAME timer
+    // settings as autoscroll/autoroller — the duration's canonical owner is
+    // win->autoScroll.timerMinutesSetting.
+    win->autoScroll.timerMinutes = win->autoScroll.timerEnabled ? win->autoScroll.timerMinutesSetting : 0;
+    win->autoScroll.startTick = GetTickCount64();
+    // Arm the shared timer (same ID as autoscroll/autoroller continuous tick)
+    SetTimer(win->hwndCanvas, kContinuousAutoScrollTimerID, USER_TIMER_MINIMUM, nullptr);
+    // Progress bar tracks the session timer (only in study mode, only when timer enabled)
+    if (win->autoScroll.timerMinutes > 0) {
         FlashcardStudyTimerUIStart(win);
     }
-    logf("[fc] StudyTimerStart - timer started (session timer %s, %u min)\n",
-         // StrL only takes literals: wrap each branch separately, else the
-         // ternary decays to const char* (deleted FmtArg ctor)
-         win->flashcard.studyTimerMinutes > 0 ? StrL("ON") : StrL("OFF"), win->flashcard.studyTimerMinutes);
+    logf("[fc] StudyTimerStart - merged timer started (session timer %s, %u min)\n",
+         win->autoScroll.timerMinutes > 0 ? StrL("ON") : StrL("OFF"), win->autoScroll.timerMinutes);
 }
 
-// Stop the flashcard study timer.
+// Stop the merged study/auto-scroll timer.
 void FlashcardStudyTimerStop(MainWindow* win) {
     if (!win || !win->hwndCanvas) {
         return;
     }
-    KillTimer(win->hwndCanvas, kFlashcardStudyTimerID);
+    KillTimer(win->hwndCanvas, kContinuousAutoScrollTimerID);
     FlashcardStudyTimerUIStop(win);
-    win->flashcard.studyTimerMinutes = 0;
+    win->autoScroll.timerMinutes = 0;
     // flush any fractional seconds accumulated in FlashcardStats
     FlashcardStatsOnSessionEnd();
-    logf("[fc] StudyTimerStop - timer stopped\n");
+    logf("[fc] StudyTimerStop - merged timer stopped\n");
 }
 
-// Flashcard study timer tick: called from Canvas.cpp when kFlashcardStudyTimerID fires.
-// Two independent concerns:
-//  1. STATS capture — credit time to the current card, capped at maxPerCardSec
-//     (60s) per card. The cap only stops crediting; no visual feedback, no
-//     beep, the user keeps studying.
-//  2. SESSION timer — like the autoscroll timer: a user-configured countdown
-//     (minutes) that limits the study session. On expiry: stop study mode,
-//     beep + "∴" overlay (same as autoscroll).
+// Flashcard study timer tick: called from Canvas.cpp when kContinuousAutoScrollTimerID fires
+// (shared with autoscroll/autoroller). In study mode, runs the study-specific logic:
+//  1. SESSION timer check — uses the shared autoScroll timer fields (same as autoscroll).
+//     On expiry: stop study mode, beep + "∴" overlay (reuses autoscroll's ShowTimerDoneOverlay).
+//  2. STATS capture — credit time to the current card, capped at maxPerCardSec (60s).
+//  3. Idle prewarm pump.
+//  4. Deferred bookkeeping.
+//  5. Background scroll apply.
 void FlashcardStudyTick(MainWindow* win, HWND hwnd) {
     if (!win || !win->flashcard.studyMode) {
         return;
     }
 
-    // --- 2. Session timer check (autoscroll pattern: wall-clock vs startTick) ---
-    if (win->flashcard.studyTimerMinutes > 0 && win->flashcard.studyTimerStartTick > 0) {
-        u64 elapsedMs = GetTickCount64() - win->flashcard.studyTimerStartTick;
-        u64 totalMs = (u64)win->flashcard.studyTimerMinutes * 60 * 1000;
+    // --- 1. Session timer check (uses shared autoScroll timer fields) ---
+    if (win->autoScroll.timerMinutes > 0 && win->autoScroll.startTick > 0) {
+        u64 elapsedMs = GetTickCount64() - win->autoScroll.startTick;
+        u64 totalMs = (u64)win->autoScroll.timerMinutes * 60 * 1000;
         if (elapsedMs >= totalMs) {
             logf("[fc] StudyTick - session timer expired (%u min), ending study session\n",
-                 win->flashcard.studyTimerMinutes);
+                 win->autoScroll.timerMinutes);
             // End the session (same as the Study toggle OFF path)
             FlashcardFlushBookkeeping(win);
             FlashcardPrewarmInvalidate();
@@ -2410,14 +2515,14 @@ void FlashcardStudyTick(MainWindow* win, HWND hwnd) {
             // study ended -> autoscroll button enable state must be re-evaluated
             ToolbarUpdateStateForWindow(win, true);
             MainWindowRepaint(win);
-            // Feedback: beep + "∴" overlay (same as autoscroll timer done)
+            // Feedback: beep + "∴" overlay (reuse autoscroll's ShowTimerDoneOverlay)
             MessageBeep(MB_OK);
-            FlashcardShowTimerDoneOverlay(win);
+            ShowTimerDoneOverlay(win);
             return;
         }
     }
 
-    // --- 1. Stats capture (per-card cap, NO visual feedback) ---
+    // --- 2. Stats capture (per-card cap, NO visual feedback) ---
     // When revealMode is ON, the user is looking at the answer — pause capture
     if (win->flashcard.revealMode) {
         return;
@@ -2564,14 +2669,15 @@ static void RegisterFlashcardTimerUIOverlayClass() {
 }
 
 // Start the progress-bar overlay for the study session timer.
+// Uses the merged timer state (win->autoScroll.timerMinutes, win->autoScroll.startTick).
 void FlashcardStudyTimerUIStart(MainWindow* win) {
     if (!win || !win->hwndFrame) {
         return;
     }
     RegisterFlashcardTimerUIOverlayClass();
-    // Session window for the paint callback
-    gFcSessTotalMs = (u64)win->flashcard.studyTimerMinutes * 60 * 1000;
-    gFcSessStartTick = win->flashcard.studyTimerStartTick;
+    // Session window for the paint callback (uses merged timer state)
+    gFcSessTotalMs = (u64)win->autoScroll.timerMinutes * 60 * 1000;
+    gFcSessStartTick = win->autoScroll.startTick;
 
     int screenW = GetSystemMetrics(SM_CXSCREEN);
     int screenH = GetSystemMetrics(SM_CYSCREEN);
@@ -2598,7 +2704,7 @@ void FlashcardStudyTimerUIStart(MainWindow* win) {
     // Repaint timer (100ms) — the progress derives from the session clock
     SetTimer(hwndOverlay, kFlashcardTimerUIPaintTimerId, 100, nullptr);
     logf("[fc] TimerUIStart - progress bar started (fullscreen=%d, y=%d, %u min)\n", isFullscreen, gFcSessOverlayY,
-         win->flashcard.studyTimerMinutes);
+         win->autoScroll.timerMinutes);
 }
 
 // Stop the progress-bar overlay.
@@ -2611,98 +2717,9 @@ void FlashcardStudyTimerUIStop(MainWindow* win) {
     logf("[fc] TimerUIStop - progress bar stopped\n");
 }
 
-// --- "Timer done" overlay ("∴" glyph for 3s, same as autoscroll) ---
-
-static HWND gFlashcardTimerDoneHwnd = nullptr;
-static constexpr UINT_PTR kFlashcardTimerDoneOverlayTimerId = 97;
-static constexpr wchar_t kFlashcardTimerDoneOverlayClass[] = L"TumatraFlashcardTimerDoneOverlay";
-
-static LRESULT CALLBACK FlashcardTimerDoneOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    switch (msg) {
-        case WM_ERASEBKGND: {
-            RECT rc;
-            GetClientRect(hwnd, &rc);
-            HBRUSH br = CreateSolidBrush(ThemeWindowBackgroundColor());
-            FillRect((HDC)wp, &rc, br);
-            DeleteObject(br);
-            return 1;
-        }
-        case WM_PAINT: {
-            PAINTSTRUCT ps;
-            HDC hdc = BeginPaint(hwnd, &ps);
-            RECT rc;
-            GetClientRect(hwnd, &rc);
-            SetBkMode(hdc, TRANSPARENT);
-            SetTextColor(hdc, ThemeWindowTextColor());
-            HFONT hFont = CreateFontW(DpiScale(hwnd, 52), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                                      OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                                      DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-            HFONT hOld = (HFONT)SelectObject(hdc, hFont);
-            DrawTextW(hdc, L"\u2234", -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            SelectObject(hdc, hOld);
-            DeleteObject(hFont);
-            EndPaint(hwnd, &ps);
-            return 0;
-        }
-        case WM_TIMER:
-            if (wp == kFlashcardTimerDoneOverlayTimerId) {
-                KillTimer(hwnd, kFlashcardTimerDoneOverlayTimerId);
-                DestroyWindow(hwnd);
-                gFlashcardTimerDoneHwnd = nullptr;
-            }
-            return 0;
-        case WM_LBUTTONDOWN:
-            KillTimer(hwnd, kFlashcardTimerDoneOverlayTimerId);
-            DestroyWindow(hwnd);
-            gFlashcardTimerDoneHwnd = nullptr;
-            return 0;
-        case WM_DESTROY:
-            gFlashcardTimerDoneHwnd = nullptr;
-            return 0;
-        default:
-            break;
-    }
-    return DefWindowProcW(hwnd, msg, wp, lp);
-}
-
-static void RegisterFlashcardTimerDoneOverlayClass() {
-    static bool registered = false;
-    if (registered) {
-        return;
-    }
-    registered = true;
-    WNDCLASSEXW wc = {};
-    wc.cbSize = sizeof(wc);
-    wc.lpfnWndProc = FlashcardTimerDoneOverlayProc;
-    wc.hInstance = GetModuleHandleW(nullptr);
-    wc.lpszClassName = kFlashcardTimerDoneOverlayClass;
-    wc.hbrBackground = nullptr; // WM_ERASEBKGND paints the theme surface
-    RegisterClassExW(&wc);
-}
-
-// Show the "timer done" overlay (centered "∴" glyph for 3s) when the study
-// session timer expires. Same visuals as the autoscroll timer-done overlay.
-void FlashcardShowTimerDoneOverlay(MainWindow* win) {
-    if (gFlashcardTimerDoneHwnd) {
-        KillTimer(gFlashcardTimerDoneHwnd, kFlashcardTimerDoneOverlayTimerId);
-        DestroyWindow(gFlashcardTimerDoneHwnd);
-        gFlashcardTimerDoneHwnd = nullptr;
-    }
-    RegisterFlashcardTimerDoneOverlayClass();
-    int screenW = GetSystemMetrics(SM_CXSCREEN);
-    int screenH = GetSystemMetrics(SM_CYSCREEN);
-    int overlayW = DpiScale(win->hwndFrame, 200);
-    int overlayH = DpiScale(win->hwndFrame, 80);
-    int x = (screenW - overlayW) / 2;
-    int y = screenH - overlayH - DpiScale(win->hwndFrame, 40);
-    HWND hwndPopup = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                                     kFlashcardTimerDoneOverlayClass, L"", WS_POPUP | WS_VISIBLE, x, y, overlayW,
-                                     overlayH, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
-    if (!hwndPopup) {
-        return;
-    }
-    gFlashcardTimerDoneHwnd = hwndPopup;
-    ShowWindow(hwndPopup, SW_SHOW);
-    UpdateWindow(hwndPopup);
-    SetTimer(hwndPopup, kFlashcardTimerDoneOverlayTimerId, 3000, nullptr);
+// Returns true if the study timer progress bar overlay is currently visible.
+// Used by the control protocol TestStudyTimerState hook.
+bool FlashcardStudyProgressVisible(MainWindow* win) {
+    (void)win;
+    return gFlashcardTimerUIHwnd != nullptr;
 }

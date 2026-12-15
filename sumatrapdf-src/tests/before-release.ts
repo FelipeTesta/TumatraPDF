@@ -16,6 +16,18 @@ export async function testit(opts?: { silent?: boolean }): Promise<void> {
   // '5' / numpad 5 trigger Flashcard Focus (recenter active card)
   const { testit: fcShortcutFocus } = await import("./ad-hoc-fc-shortcut-focus.ts");
   await fcShortcutFocus();
+  // fc-ranking format core probe (format, parser, writer, cross-page, legacy compat)
+  const { testit: fcRankingFormat } = await import("./ad-hoc-fc-ranking-format.ts");
+  await fcRankingFormat();
+  // Merged study/auto-scroll timer probe (fails on old code, passes on new)
+  const { testit: studyTimerMerge } = await import("./ad-hoc-study-timer-merge.ts");
+  await studyTimerMerge();
+  // Flashcard Filter crash probe (fails on old code, passes on new)
+  const { testit: fcFilterCrash } = await import("./ad-hoc-fc-filter-crash.ts");
+  await fcFilterCrash();
+  // Cross-page flashcard star level save+reopen regression (fails on old code, passes on new)
+  const { testit: fcCrosspageStarsSave } = await import("./ad-hoc-fc-crosspage-stars-save.ts");
+  await fcCrosspageStarsSave();
 }
 
 if (import.meta.main) {

@@ -42,6 +42,10 @@ void RecalcAutoScrollEta(MainWindow* win);
 // Calculate effective scroll speed in pixels per second
 float AutoScrollPxPerSec(MainWindow* win);
 
+// Show the "timer done" overlay (centered "∴" glyph for 3s) when the
+// auto-scroll or study session timer expires.
+void ShowTimerDoneOverlay(MainWindow* win);
+
 // --- Autoroller feature ---
 // Toggle Autoroller mode on/off (branches on win->autoScroll.autorollerMode)
 void AutorollerToggle(MainWindow* win);

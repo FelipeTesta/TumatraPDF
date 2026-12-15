@@ -324,6 +324,10 @@ static SeqStrings gCommandNames =
     "CmdFlashcardRate2\0"
     "CmdFlashcardRate3\0"
     "CmdFlashcardRate4\0"
+    "CmdFlashcardStars0\0"
+    "CmdFlashcardStars1\0"
+    "CmdFlashcardStars2\0"
+    "CmdFlashcardStars3\0"
     "CmdFlashcardLista\0"
     "CmdFlashcardNext\0"
     "CmdFlashcardOrderOptions\0"
@@ -343,8 +347,6 @@ static SeqStrings gCommandNames =
     "CmdArchRefLine\0"
     "CmdArchAlign\0"
     "CmdArchAlignApply\0"
-    "CmdFlashcardStudyTimerToggle\0"
-    "CmdFlashcardStudyTimerEdit\0"
     "CmdProfileBackups\0"
     "CmdCaptureTool\0"
     "CmdRepairDocumentFile\0"
@@ -668,6 +670,10 @@ static i32 gCommandIds[] = {
     CmdFlashcardRate2,
     CmdFlashcardRate3,
     CmdFlashcardRate4,
+    CmdFlashcardStars0,
+    CmdFlashcardStars1,
+    CmdFlashcardStars2,
+    CmdFlashcardStars3,
     CmdFlashcardLista,
     CmdFlashcardNext,
     CmdFlashcardOrderOptions,
@@ -687,8 +693,6 @@ static i32 gCommandIds[] = {
     CmdArchRefLine,
     CmdArchAlign,
     CmdArchAlignApply,
-    CmdFlashcardStudyTimerToggle,
-    CmdFlashcardStudyTimerEdit,
     CmdProfileBackups,
     CmdCaptureTool,
     CmdRepairDocumentFile,
@@ -1012,6 +1016,10 @@ SeqStrings gCommandDescriptions =
     "Rate Card: Hard\0"
     "Rate Card: Good\0"
     "Rate Card: Easy\0"
+    "Flashcard Stars: 0 (Dash)\0"
+    "Flashcard Stars: 1\0"
+    "Flashcard Stars: 2\0"
+    "Flashcard Stars: 3\0"
     "Toggle Flashcard List Sidebar\0"
     "Skip To Next Card (No Rating)\0"
     "Flashcard Study Order Options\0"
@@ -1031,8 +1039,6 @@ SeqStrings gCommandDescriptions =
     "Arch: Reference Line\0"
     "Crop Align: draw 2-point line, preview rotated crop rect\0"
     "Crop Align: commit preview rotation/crop for save\0"
-    "Toggle Flashcard Study Session Timer\0"
-    "Edit Flashcard Study Session Timer Duration\0"
     "Profile: Backups...\0"
     "Capture Region to Clipboard\0"
     "Repair Document File\0"

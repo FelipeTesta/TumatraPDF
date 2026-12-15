@@ -43,98 +43,18 @@ void ToolbarRewrapAfterSizing(MainWindow* win, HWND hwndToolbar, bool force);
 // Created when flashcard mode is toggled on.
 // Pattern follows Arch Tools secondary toolbar (Toolbar2).
 
-// ---- study timer trio (checkbox + "Timer:" + minutes edit) ----------------
-// The trio lives INSIDE the Study button's rect, copying the autoscroll
-// format (CreateTimerControls / PositionToolbarChildWindows, Toolbar.cpp):
-// the button is widened by leading spaces in its label, the three controls
-// are children of the toolbar positioned over the button's left part, and
-// the custom-draw POSTPAINT (FlashcardReBarSubclassProc) draws the real
-// label centered in the remaining right part (user sketch: "| [] timer -
-// Study |"). BS_CHECKBOX (not BS_AUTOCHECKBOX): the command handler owns the
-// state (R6-left lesson — keyboard/palette invocation stays in sync).
-
 // subclass ids for the flashcard-specific rebar/toolbar layers (the generic
 // ones use 0)
 constexpr UINT_PTR kFcRebarSubclassId = 0x4652;   // 'FR'
 constexpr UINT_PTR kFcToolbarSubclassId = 0x4653; // 'FS'
 
-// Width the trio occupies inside the Study button
-// (gap|checkbox|gap|"Timer:"|gap|edit), measured from the toolbar's font —
-// control-independent, so it can run at button-build time.
-static int FlashcardMeasureTimerTrioDx(MainWindow* /*win*/, HWND hwndToolbar) {
-    const int gap = DpiScale(hwndToolbar, gToolbarTokens.ctrlGapX);
-    const int ctrlH = DpiScale(hwndToolbar, gToolbarTokens.ctrlH);
-    Size lbl = HwndMeasureText(hwndToolbar, "Timer:");
-    Size edit = HwndMeasureText(hwndToolbar, "8888");
-    int editW = std::max(edit.dx, DpiScale(hwndToolbar, 20));
-    return gap + ctrlH + gap + lbl.dx + gap + editW;
-}
-
-// Lay the trio out inside the Study button (copy of the autoscroll trio
-// layout): measure the pieces, hide the group when the anchor is missing or
-// too narrow, else place checkbox | label | edit left-to-right from the
-// button's left edge.
-static void FlashcardPositionTimerTrio(MainWindow* win) {
-    HWND hwndToolbar = win->flashcard.hwndToolbarFlashcard;
-    HWND hwndCheck = win->flashcard.hwndStudyTimerCheck;
-    HWND hwndLabel = win->flashcard.hwndStudyTimerLabel;
-    HWND hwndEdit = win->flashcard.hwndStudyTimerEdit;
-    if (!hwndToolbar || !hwndCheck || !hwndLabel || !hwndEdit) {
-        return;
-    }
-    Rect anchor = TbGetRectForCmd(hwndToolbar, CmdFlashcardStudy);
-    int gap = DpiScale(hwndToolbar, gToolbarTokens.ctrlGapX);
-    int ctrlH = DpiScale(hwndToolbar, gToolbarTokens.ctrlH);
-    Size editSz = HwndMeasureText(hwndEdit, "8888");
-    int editW = std::max(editSz.dx, DpiScale(hwndToolbar, 20));
-    Size labelSz = HwndMeasureText(hwndLabel, "Timer:");
-    int trioDx = gap + ctrlH + gap + labelSz.dx + gap + editW;
-    int margin = DpiScale(hwndToolbar, 4);
-    bool show = !anchor.IsEmpty() && anchor.dx >= trioDx + margin;
-    if (show) {
-        int y = anchor.y + (anchor.dy - ctrlH) / 2;
-        int x = anchor.x + gap;
-        MoveWindow(hwndCheck, x, y, ctrlH, ctrlH, TRUE);
-        x += ctrlH + gap;
-        MoveWindow(hwndLabel, x, y, labelSz.dx, ctrlH, TRUE);
-        x += labelSz.dx + gap;
-        MoveWindow(hwndEdit, x, y, editW, ctrlH, TRUE);
-    }
-    // one-shot witness for the E2E probe: in-proc geometry of anchor + trio
-    // (cross-process TB_GET* queries are unreliable — marshalling)
-    static bool logged = false;
-    if (!logged) {
-        logged = true;
-        RECT rcChk{}, rcLbl{}, rcEdt{};
-        GetWindowRect(hwndCheck, &rcChk);
-        GetWindowRect(hwndLabel, &rcLbl);
-        GetWindowRect(hwndEdit, &rcEdt);
-        MapWindowPoints(HWND_DESKTOP, hwndToolbar, (LPPOINT)&rcChk, 2);
-        MapWindowPoints(HWND_DESKTOP, hwndToolbar, (LPPOINT)&rcLbl, 2);
-        MapWindowPoints(HWND_DESKTOP, hwndToolbar, (LPPOINT)&rcEdt, 2);
-        logf("[fc] trio: anchor=(%d,%d %dx%d) trioDx=%d show=%d\n", anchor.x, anchor.y, anchor.dx, anchor.dy, trioDx,
-             show ? 1 : 0);
-        logf("[fc] trio: check=(%d,%d %dx%d) label=(%d,%d %dx%d) edit=(%d,%d %dx%d) [toolbar-client]\n", rcChk.left,
-             rcChk.top, rcChk.right - rcChk.left, rcChk.bottom - rcChk.top, rcLbl.left, rcLbl.top,
-             rcLbl.right - rcLbl.left, rcLbl.bottom - rcLbl.top, rcEdt.left, rcEdt.top, rcEdt.right - rcEdt.left,
-             rcEdt.bottom - rcEdt.top);
-    }
-    for (HWND h : {hwndCheck, hwndLabel, hwndEdit}) {
-        bool visible = IsWindowVisible(h) != FALSE;
-        if (visible != show) {
-            ShowWindow(h, show ? SW_SHOW : SW_HIDE);
-        }
-    }
-}
-
 // Rebar-side custom draw for the flashcard toolbar: themed text colors, bold
 // for checked toggles, and the labels re-drawn CENTERED (horizontally AND
 // vertically — design-system rule) in the POSTPAINT, the way the main
-// toolbar does in ReBarWndProc (which only serves win->hwndToolbar). The
-// Study label is drawn in the space right of the trio (its leading spaces
-// only widen the button). This subclass runs FIRST (installed after the
-// generic ones) and consumes ONLY the flashcard toolbar's NM_CUSTOMDRAW;
-// everything else falls through to ReBarWndProc / dmlib.
+// toolbar does in ReBarWndProc (which only serves win->hwndToolbar).
+// This subclass runs FIRST (installed after the generic ones) and consumes
+// ONLY the flashcard toolbar's NM_CUSTOMDRAW; everything else falls through
+// to ReBarWndProc / dmlib.
 static LRESULT CALLBACK FlashcardReBarSubclassProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
                                                    UINT_PTR uIdSubclass, DWORD_PTR /*dwRefData*/) {
     // themed band background (copy of ReBarWndProc's erase, which the main
@@ -222,8 +142,7 @@ static LRESULT CALLBACK FlashcardReBarSubclassProc(HWND hWnd, UINT uMsg, WPARAM 
                     SendMessageW(hwndToolbar, TB_GETITEMRECT, idx, (LPARAM)&rcBtn);
                     // text-only buttons get comctl's own label draw (LIST
                     // style, ellipsized) UNDER this re-draw — wipe it first
-                    // (full rect: the padded Study label centers on the whole
-                    // button and extends left of the trio-shifted text rect),
+                    // (full rect: the padded label centers on the whole button),
                     // else the user sees two overlapping labels
                     {
                         UINT st = custDraw->nmcd.uItemState;
@@ -239,19 +158,9 @@ static LRESULT CALLBACK FlashcardReBarSubclassProc(HWND hWnd, UINT uMsg, WPARAM 
                     }
                     WCHAR* txt = txtBuf;
                     // labels carry leading spaces that reserve width (pad for
-                    // the normal buttons, the timer trio for Study) — draw only
-                    // the real label
+                    // normal buttons) — draw only the real label
                     while (*txt == L' ') {
                         txt++;
-                    }
-                    if (bi2.idCommand == CmdFlashcardStudy) {
-                        // the trio sits on the button's left: keep the label
-                        // inside the remaining right part so it can't slide
-                        // under the edit box
-                        MainWindow* win2 = FindMainWindowByHwnd(hWnd);
-                        if (win2) {
-                            rcBtn.left += FlashcardMeasureTimerTrioDx(win2, hwndToolbar);
-                        }
                     }
                     // checked buttons draw their label BOLD (the classic
                     // checked face was wiped above — bg + underline carry the
@@ -274,13 +183,11 @@ static LRESULT CALLBACK FlashcardReBarSubclassProc(HWND hWnd, UINT uMsg, WPARAM 
         // not our notification → next in the subclass chain
         return DefSubclassProc(hWnd, uMsg, wParam, lParam);
     }
-    // re-lay the trio inside the Study button whenever the rebar — and with it
-    // the band, the toolbar and the button rects — changes
+    // Rebar resize: re-fit the band when the toolbar wraps
     if (WM_SIZE == uMsg) {
         LRESULT res = DefSubclassProc(hWnd, uMsg, wParam, lParam);
         MainWindow* win = FindMainWindowByHwnd(hWnd);
         if (win && win->flashcard.hwndToolbarFlashcard && !win->isBeingClosed) {
-            FlashcardPositionTimerTrio(win);
             // The flashcard toolbar is NOT subclassed with WndProcToolbar, so
             // nothing else re-fits the band when the toolbar wraps on a narrow
             // window: do it here (same helper as the main toolbar — writes only
@@ -316,8 +223,8 @@ static LRESULT CALLBACK FlashcardReBarSubclassProc(HWND hWnd, UINT uMsg, WPARAM 
 
 // Toolbar-side layer (the flashcard toolbar's ONLY subclass — WndProcToolbar
 // is deliberately NOT in its chain). Covers what the generic chain gave the
-// other toolbars: themed WM_CTLCOLOR for the trio controls, a deterministic
-// ON underline under checked buttons, and trio repositioning on resize.
+// other toolbars: themed WM_CTLCOLOR for controls, a deterministic
+// ON underline under checked buttons.
 // TRAP (s36-ax): never install a subclass on top of a toolbar whose base proc
 // is WndProcToolbar — its fallthrough is CallWindowProc(DefWndProcToolbar),
 // a GLOBAL captured proc, so an extra subclass layer re-dispatches the chain
@@ -365,68 +272,12 @@ static LRESULT CALLBACK FlashcardToolbarSubclassProc(HWND hwnd, UINT msg, WPARAM
     }
     if (WM_SIZE == msg) {
         LRESULT res = DefSubclassProc(hwnd, msg, wp, lp);
-        MainWindow* win = FindMainWindowByHwnd(hwnd);
-        if (win && win->flashcard.hwndToolbarFlashcard == hwnd && !win->isBeingClosed) {
-            FlashcardPositionTimerTrio(win);
-        }
         return res;
     }
     if (WM_NCDESTROY == msg) {
         RemoveWindowSubclass(hwnd, FlashcardToolbarSubclassProc, uIdSubclass);
     }
     return DefSubclassProc(hwnd, msg, wp, lp);
-}
-
-// Create the session-timer controls (checkbox + "Timer:" label + minutes
-// edit) as children of the flashcard toolbar, laid out INSIDE the Study
-// button (autoscroll trio format). Positions are finalized by
-// FlashcardPositionTimerTrio.
-void FlashcardCreateStudyTimerControls(MainWindow* win) {
-    if (win->flashcard.hwndStudyTimerCheck) {
-        return; // already created
-    }
-    HWND hwndToolbar = win->flashcard.hwndToolbarFlashcard;
-    if (!hwndToolbar) {
-        return;
-    }
-    Rect r = TbGetRectForCmd(hwndToolbar, CmdFlashcardStudy);
-    HFONT font = (HFONT)SendMessageW(hwndToolbar, WM_GETFONT, 0, 0);
-    if (!font) {
-        font = GetDefaultGuiFontOfSize(GetAppFontSize(win->hwndFrame));
-    }
-    auto* h = GetModuleHandle(nullptr);
-
-    const int ctrlGapX = DpiScale(hwndToolbar, gToolbarTokens.ctrlGapX);
-    const int ctrlH = DpiScale(hwndToolbar, gToolbarTokens.ctrlH);
-    const int labelW = DpiScale(hwndToolbar, 40);
-
-    // Checkbox: left-aligned inside the Study button, vertically centered
-    win->flashcard.hwndStudyTimerCheck = CreateWindowExW(
-        0, L"Button", L"", BS_CHECKBOX | WS_CHILD | WS_VISIBLE, r.x + ctrlGapX, r.y + (r.dy - ctrlH) / 2, ctrlH, ctrlH,
-        hwndToolbar, (HMENU)(INT_PTR)CmdFlashcardStudyTimerToggle, h, nullptr);
-
-    // Static "Timer:" label: right of the checkbox
-    win->flashcard.hwndStudyTimerLabel =
-        CreateWindowExW(0, WC_STATICW, L"Timer:", SS_CENTER | WS_CHILD | WS_VISIBLE, r.x + ctrlGapX + ctrlH + ctrlGapX,
-                        r.y, labelW, r.dy, hwndToolbar, nullptr, h, nullptr);
-
-    // Minutes edit: right of the label, into the remaining button width
-    int editX = r.x + ctrlGapX + ctrlH + 2 * ctrlGapX + labelW;
-    int editW = std::max(r.dx - (editX - r.x) - ctrlGapX, 20);
-    win->flashcard.hwndStudyTimerEdit = CreateWindowExW(
-        0, WC_EDITW, L"30", ES_NUMBER | ES_AUTOHSCROLL | ES_CENTER | WS_CHILD | WS_VISIBLE, editX,
-        r.y + (r.dy - ctrlH) / 2, editW, ctrlH, hwndToolbar, (HMENU)(INT_PTR)CmdFlashcardStudyTimerEdit, h, nullptr);
-
-    SetWindowFont(win->flashcard.hwndStudyTimerCheck, font, FALSE);
-    SetWindowFont(win->flashcard.hwndStudyTimerLabel, font, FALSE);
-    SetWindowFont(win->flashcard.hwndStudyTimerEdit, font, FALSE);
-
-    // Initialize from state
-    CheckDlgButton(hwndToolbar, CmdFlashcardStudyTimerToggle,
-                   win->flashcard.studyTimerEnabled ? BST_CHECKED : BST_UNCHECKED);
-    SetWindowTextW(win->flashcard.hwndStudyTimerEdit, ToWStrTemp(fmt("%u", win->flashcard.studyTimerMinutesSetting)).s);
-
-    FlashcardPositionTimerTrio(win);
 }
 
 void FlashcardToolbarCreate(MainWindow* win) {
@@ -467,7 +318,7 @@ void FlashcardToolbarCreate(MainWindow* win) {
     //  - SetWindowTheme(toolbar, L"", L"") AFTER TbAddButtons invalidates
     //    comctl's per-button layout: TB_GETITEMRECT returns FALSE (debug
     //    assert kills the creation), and a second strip after the buttons
-    //    paints the band blank with no buttons (white bar, only the trio);
+    //    paints the band blank with no buttons;
     //  - A shared theme helper run BEFORE TbAddButtons makes TB_ADDBUTTONS
     //    itself fail (regardless of iBitmap);
     //  - That shared helper's WndProcToolbar (base proc via SetWindowLongPtr)
@@ -484,9 +335,8 @@ void FlashcardToolbarCreate(MainWindow* win) {
     if (UseDarkModeLib()) {
         dmlib::setWindowNotifyCustomDrawSubclass(hwndRebar);
     }
-    // flashcard layers: centered-label custom draw + themed erase + trio
-    // repositioning on the rebar; themed control colors + checked underline +
-    // trio repositioning on the toolbar
+    // flashcard layers: centered-label custom draw + themed erase
+    // on the rebar; themed control colors + checked underline
     SetWindowSubclass(hwndRebar, FlashcardReBarSubclassProc, kFcRebarSubclassId, 0);
     SetWindowSubclass(hwndToolbar, FlashcardToolbarSubclassProc, kFcToolbarSubclassId, 0);
 
@@ -496,16 +346,6 @@ void FlashcardToolbarCreate(MainWindow* win) {
     DWORD tbEx = TbGetExtendedStyle(hwndToolbar);
     tbEx |= TBSTYLE_EX_MIXEDBUTTONS;
     TbSetExtendedStyle(hwndToolbar, tbEx);
-
-    // The Study button hosts the timer trio INSIDE its rect (autoscroll
-    // format). comctl re-derives a BTNS_AUTOSIZE button's width from its
-    // label on every layout pass, so leading spaces are the width mechanism:
-    // they must cover the trio plus slack (a space is much narrower than an
-    // 'n' — derive the real space width from two measured strings).
-    int spaceDx = HwndMeasureText(hwndToolbar, "n n").dx - HwndMeasureText(hwndToolbar, "nn").dx;
-    int trioDx = FlashcardMeasureTimerTrioDx(win, hwndToolbar);
-    int slack = DpiScale(hwndParent, 24);
-    int nStudySpaces = spaceDx > 0 ? (trioDx + slack + spaceDx - 1) / spaceDx + 1 : 0;
 
     // Add study-control buttons (text-only, no icons)
     struct ToolbarButtonInfo2 {
@@ -517,6 +357,10 @@ void FlashcardToolbarCreate(MainWindow* win) {
         {CmdFlashcardStudy, _TRN("Study")},
         {CmdFlashcardFocus, _TRN("Focus")},
         {CmdFlashcardReveal, _TRN("Reveal")},
+        {0, StrL("Ranking:")},        // display button for the Ranking group
+        {CmdFlashcardStars1, _TRN("★")},   // 1 star
+        {CmdFlashcardStars2, _TRN("★★")},  // 2 stars
+        {CmdFlashcardStars3, _TRN("★★★")}, // 3 stars
         {CmdFlashcardBack, _TRN("Back")},
         {CmdFlashcardNext, _TRN("Next")},
         {CmdFlashcardDeleteActive, _TRN("Delete")},
@@ -543,21 +387,7 @@ void FlashcardToolbarCreate(MainWindow* win) {
         b.fsState = TBSTATE_ENABLED;
         b.fsStyle = BTNS_BUTTON | BTNS_SHOWTEXT | BTNS_AUTOSIZE;
         Str s = trans::GetTranslation(bi.toolTip);
-        if (bi.cmdId == CmdFlashcardStudy && nStudySpaces > 0) {
-            // widen the Study button to host the trio: leading spaces (trimmed
-            // by the POSTPAINT draw, which shifts the real label right)
-            WCHAR* lbl = CWStrTemp(s);
-            int lblLen = lstrlenW(lbl);
-            WCHAR* buf = AllocArrayTemp<WCHAR>(nStudySpaces + lblLen + 1);
-            for (int k = 0; k < nStudySpaces; k++) {
-                buf[k] = L' ';
-            }
-            memcpy(buf + nStudySpaces, lbl, lblLen * sizeof(WCHAR));
-            buf[nStudySpaces + lblLen] = 0;
-            b.iString = (INT_PTR)buf;
-        } else {
-            b.iString = (INT_PTR)CWStrTemp(s);
-        }
+        b.iString = (INT_PTR)CWStrTemp(s);
         tbButtons[i] = b;
     }
     TbAddButtons(hwndToolbar, kFlashcardToolbarButtonsCount, tbButtons);
@@ -616,11 +446,6 @@ void FlashcardToolbarCreate(MainWindow* win) {
     // (rebar-side theming + subclasses were installed right after the toolbar
     // was created, BEFORE TbAddButtons — see above)
 
-    // Create study timer controls (checkbox + label + minutes edit) inside the
-    // Study button — MUST come after the assignments above: the function
-    // reads win->flashcard.hwndToolbarFlashcard as its parent
-    FlashcardCreateStudyTimerControls(win);
-
     logf("[fc] FlashcardToolbarCreate - toolbar created with %d buttons\n", kFlashcardToolbarButtonsCount);
 
     // Update the card count label
@@ -638,10 +463,6 @@ void FlashcardToolbarDestroy(MainWindow* win) {
     win->flashcard.hwndToolbarFlashcard = nullptr;
     DestroyWindow(win->flashcard.hwndReBarFlashcard);
     win->flashcard.hwndReBarFlashcard = nullptr;
-    // Timer trio dies with the toolbar (children); drop the stale pointers
-    win->flashcard.hwndStudyTimerCheck = nullptr;
-    win->flashcard.hwndStudyTimerLabel = nullptr;
-    win->flashcard.hwndStudyTimerEdit = nullptr;
 
     logf("[fc] FlashcardToolbarDestroy - done\n");
     logf("[fc] FlashcardToolbarDestroy: destroyed secondary toolbar\n");
@@ -695,9 +516,6 @@ void FlashcardToolbarUpdateCount(MainWindow* win) {
     bi.dwMask = TBIF_TEXT;
     bi.pszText = (WCHAR*)CWStrTemp(ToWStrTemp(Str(text)));
     SendMessageW(win->flashcard.hwndToolbarFlashcard, TB_SETBUTTONINFOW, 0, (LPARAM)&bi);
-    // the count button's width change reflows the row: keep the trio inside
-    // the (moved) Study button
-    FlashcardPositionTimerTrio(win);
 }
 
 // Reflect study/reveal state on the toolbar buttons (checked = active).
@@ -760,6 +578,47 @@ void FlashcardToolbarUpdateState(MainWindow* win) {
         listaState = TBSTATE_ENABLED;
     }
     SendMessageW(hwnd, TB_SETSTATE, (WPARAM)CmdFlashcardLista, MAKELONG(listaState, 0));
+
+    // Ranking buttons (Stars 1/2/3): checked state reflects the active card's level.
+    // Active card comes from study mode (currentCardIdx) OR List selection (activeListCardIdx).
+    // Enabled only when a valid active card exists.
+    int activeCardLevel = 2; // default
+    bool hasActiveCard = false;
+    if (win->flashcard.studyMode && win->flashcard.currentCardIdx >= 0 &&
+        win->flashcard.currentCardIdx < len(win->flashcard.studyOrder)) {
+        FlashcardQueueEntry e = win->flashcard.studyOrder[win->flashcard.currentCardIdx];
+        if (e.tab && e.cardIdx >= 0 && e.cardIdx < len(e.tab->flashcard.cards)) {
+            activeCardLevel = e.tab->flashcard.cards[e.cardIdx].stars;
+            hasActiveCard = true;
+        }
+    } else if (win->flashcard.activeListCardTab &&
+               win->flashcard.activeListCardIdx >= 0 &&
+               win->flashcard.activeListCardTab == win->CurrentTab() &&
+               win->flashcard.activeListCardIdx < len(win->flashcard.activeListCardTab->flashcard.cards)) {
+        activeCardLevel = win->flashcard.activeListCardTab->flashcard.cards[win->flashcard.activeListCardIdx].stars;
+        hasActiveCard = true;
+    }
+
+    // Stars1 (level 1)
+    WPARAM stars1State = hasActiveCard ? TBSTATE_ENABLED : 0;
+    if (hasActiveCard && activeCardLevel == 1) {
+        stars1State |= TBSTATE_CHECKED;
+    }
+    SendMessageW(hwnd, TB_SETSTATE, (WPARAM)CmdFlashcardStars1, MAKELONG(stars1State, 0));
+
+    // Stars2 (level 2)
+    WPARAM stars2State = hasActiveCard ? TBSTATE_ENABLED : 0;
+    if (hasActiveCard && activeCardLevel == 2) {
+        stars2State |= TBSTATE_CHECKED;
+    }
+    SendMessageW(hwnd, TB_SETSTATE, (WPARAM)CmdFlashcardStars2, MAKELONG(stars2State, 0));
+
+    // Stars3 (level 3)
+    WPARAM stars3State = hasActiveCard ? TBSTATE_ENABLED : 0;
+    if (hasActiveCard && activeCardLevel == 3) {
+        stars3State |= TBSTATE_CHECKED;
+    }
+    SendMessageW(hwnd, TB_SETSTATE, (WPARAM)CmdFlashcardStars3, MAKELONG(stars3State, 0));
 }
 
 // ---- shared dialog scaffolding (used by Order / Filter / Config) ---------
@@ -1767,7 +1626,14 @@ static void ImportAnnotComputeDryRun(ImportDialog* d) {
     fz_context* ctx = epdf->Ctx();
     ScopedRecursiveMutex cs(&epdf->docLock);
 
-    int pageCount = fz_count_pages(ctx, epdf->_doc);
+    int pageCount = 0;
+    fz_try(ctx) {
+        pageCount = fz_count_pages(ctx, epdf->_doc);
+    }
+    fz_catch(ctx) {
+        fz_report_error(ctx);
+        return;
+    }
     for (int pageIdx = 0; pageIdx < pageCount; pageIdx++) {
         int pageNo = pageIdx + 1; // 1-based
 
@@ -1785,88 +1651,97 @@ static void ImportAnnotComputeDryRun(ImportDialog* d) {
             continue;
         }
 
-        fz_page* page = fz_load_page(ctx, epdf->_doc, pageIdx);
-        if (!page) {
-            continue;
-        }
-        pdf_page* pdfpage = pdf_page_from_fz_page(ctx, page);
-        if (!pdfpage) {
+        fz_page* page = nullptr;
+        pdf_page* pdfpage = nullptr;
+        fz_try(ctx) {
+            page = fz_load_page(ctx, epdf->_doc, pageIdx);
+            if (!page) {
+                continue;
+            }
+            pdfpage = pdf_page_from_fz_page(ctx, page);
+            if (!pdfpage) {
+                fz_drop_page(ctx, page);
+                continue;
+            }
+
+            for (pdf_annot* annot = pdf_first_annot(ctx, pdfpage); annot; annot = pdf_next_annot(ctx, annot)) {
+                int annotType = pdf_annot_type(ctx, annot);
+
+                // Only the four types we support
+                bool isTargetType = false;
+                if (annotType == PDF_ANNOT_HIGHLIGHT && d->chkHighlight)
+                    isTargetType = true;
+                else if (annotType == PDF_ANNOT_UNDERLINE && d->chkUnderline)
+                    isTargetType = true;
+                else if (annotType == PDF_ANNOT_SQUIGGLY && d->chkSquiggly)
+                    isTargetType = true;
+                else if (annotType == PDF_ANNOT_STRIKE_OUT && d->chkStrikeOut)
+                    isTargetType = true;
+                if (!isTargetType) {
+                    continue;
+                }
+
+                // Skip widgets/form fields
+                if (annotType == PDF_ANNOT_WIDGET) {
+                    continue;
+                }
+
+                // Skip TumatraPDF-Flashcard* annotations (already flashcards)
+                const char* author = pdf_annot_author(ctx, annot);
+                if (author && str::StartsWith(Str(author), StrL("TumatraPDF-Flashcard"))) {
+                    continue;
+                }
+
+                // Get bounds from quad points (same as FlashcardLoadFromDocument)
+                RectF bounds;
+                Vec<RectF> rects;
+                bool ok = false;
+                fz_try(ctx) {
+                    fz_rect rect = pdf_bound_annot(ctx, annot);
+                    bounds = RectF(PointF(rect.x0, rect.y0), PointF(rect.x1, rect.y1));
+
+                    int nQuads = pdf_annot_quad_point_count(ctx, annot);
+                    for (int i = 0; i < nQuads; i++) {
+                        fz_quad q = pdf_annot_quad_point(ctx, annot, i);
+                        fz_rect qr = fz_rect_from_quad(q);
+                        rects.Append(RectF(PointF(qr.x0, qr.y0), PointF(qr.x1, qr.y1)));
+                    }
+                    if (len(rects) == 0) {
+                        rects.Append(bounds);
+                    }
+                    ok = true;
+                }
+                fz_catch(ctx) {
+                    fz_report_error(ctx);
+                }
+                if (!ok) {
+                    continue;
+                }
+
+                // Dedup against existing flashcards (page + bounds ±1pt)
+                bool dup = false;
+                for (int j = 0; j < len(tab->flashcard.cards); j++) {
+                    const Flashcard& ec = tab->flashcard.cards[j];
+                    if (FlashcardCardPageBoundsMatch(ec, pageNo, bounds)) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (dup) {
+                    skipped++;
+                    continue;
+                }
+
+                toConvert++;
+            }
+
             fz_drop_page(ctx, page);
+        }
+        fz_catch(ctx) {
+            fz_report_error(ctx);
+            if (page) fz_drop_page(ctx, page);
             continue;
         }
-
-        for (pdf_annot* annot = pdf_first_annot(ctx, pdfpage); annot; annot = pdf_next_annot(ctx, annot)) {
-            int annotType = pdf_annot_type(ctx, annot);
-
-            // Only the four types we support
-            bool isTargetType = false;
-            if (annotType == PDF_ANNOT_HIGHLIGHT && d->chkHighlight)
-                isTargetType = true;
-            else if (annotType == PDF_ANNOT_UNDERLINE && d->chkUnderline)
-                isTargetType = true;
-            else if (annotType == PDF_ANNOT_SQUIGGLY && d->chkSquiggly)
-                isTargetType = true;
-            else if (annotType == PDF_ANNOT_STRIKE_OUT && d->chkStrikeOut)
-                isTargetType = true;
-            if (!isTargetType) {
-                continue;
-            }
-
-            // Skip widgets/form fields
-            if (annotType == PDF_ANNOT_WIDGET) {
-                continue;
-            }
-
-            // Skip TumatraPDF-Flashcard* annotations (already flashcards)
-            const char* author = pdf_annot_author(ctx, annot);
-            if (author && str::StartsWith(Str(author), StrL("TumatraPDF-Flashcard"))) {
-                continue;
-            }
-
-            // Get bounds from quad points (same as FlashcardLoadFromDocument)
-            RectF bounds;
-            Vec<RectF> rects;
-            bool ok = false;
-            fz_try(ctx) {
-                fz_rect rect = pdf_bound_annot(ctx, annot);
-                bounds = RectF(PointF(rect.x0, rect.y0), PointF(rect.x1, rect.y1));
-
-                int nQuads = pdf_annot_quad_point_count(ctx, annot);
-                for (int i = 0; i < nQuads; i++) {
-                    fz_quad q = pdf_annot_quad_point(ctx, annot, i);
-                    fz_rect qr = fz_rect_from_quad(q);
-                    rects.Append(RectF(PointF(qr.x0, qr.y0), PointF(qr.x1, qr.y1)));
-                }
-                if (len(rects) == 0) {
-                    rects.Append(bounds);
-                }
-                ok = true;
-            }
-            fz_catch(ctx) {
-                fz_report_error(ctx);
-            }
-            if (!ok) {
-                continue;
-            }
-
-            // Dedup against existing flashcards (page + bounds ±1pt)
-            bool dup = false;
-            for (int j = 0; j < len(tab->flashcard.cards); j++) {
-                const Flashcard& ec = tab->flashcard.cards[j];
-                if (FlashcardCardPageBoundsMatch(ec, pageNo, bounds)) {
-                    dup = true;
-                    break;
-                }
-            }
-            if (dup) {
-                skipped++;
-                continue;
-            }
-
-            toConvert++;
-        }
-
-        fz_drop_page(ctx, page);
     }
 
     d->annotToConvert = toConvert;
@@ -1903,7 +1778,14 @@ static int ImportAnnotDoImport(ImportDialog* d) {
     fz_context* ctx = epdf->Ctx();
     ScopedRecursiveMutex cs(&epdf->docLock);
 
-    int pageCount = fz_count_pages(ctx, epdf->_doc);
+    int pageCount = 0;
+    fz_try(ctx) {
+        pageCount = fz_count_pages(ctx, epdf->_doc);
+    }
+    fz_catch(ctx) {
+        fz_report_error(ctx);
+        return 0;
+    }
     for (int pageIdx = 0; pageIdx < pageCount; pageIdx++) {
         int pageNo = pageIdx + 1; // 1-based
 
@@ -1920,102 +1802,111 @@ static int ImportAnnotDoImport(ImportDialog* d) {
             continue;
         }
 
-        fz_page* page = fz_load_page(ctx, epdf->_doc, pageIdx);
-        if (!page) {
-            continue;
-        }
-        pdf_page* pdfpage = pdf_page_from_fz_page(ctx, page);
-        if (!pdfpage) {
+        fz_page* page = nullptr;
+        pdf_page* pdfpage = nullptr;
+        fz_try(ctx) {
+            page = fz_load_page(ctx, epdf->_doc, pageIdx);
+            if (!page) {
+                continue;
+            }
+            pdfpage = pdf_page_from_fz_page(ctx, page);
+            if (!pdfpage) {
+                fz_drop_page(ctx, page);
+                continue;
+            }
+
+            for (pdf_annot* annot = pdf_first_annot(ctx, pdfpage); annot; annot = pdf_next_annot(ctx, annot)) {
+                int annotType = pdf_annot_type(ctx, annot);
+
+                bool isTargetType = false;
+                if (annotType == PDF_ANNOT_HIGHLIGHT && d->chkHighlight)
+                    isTargetType = true;
+                else if (annotType == PDF_ANNOT_UNDERLINE && d->chkUnderline)
+                    isTargetType = true;
+                else if (annotType == PDF_ANNOT_SQUIGGLY && d->chkSquiggly)
+                    isTargetType = true;
+                else if (annotType == PDF_ANNOT_STRIKE_OUT && d->chkStrikeOut)
+                    isTargetType = true;
+                if (!isTargetType) {
+                    continue;
+                }
+
+                if (annotType == PDF_ANNOT_WIDGET) {
+                    continue;
+                }
+
+                const char* author = pdf_annot_author(ctx, annot);
+                if (author && str::StartsWith(Str(author), StrL("TumatraPDF-Flashcard"))) {
+                    continue;
+                }
+
+                RectF bounds;
+                Vec<RectF> rects;
+                bool ok = false;
+                fz_try(ctx) {
+                    fz_rect rect = pdf_bound_annot(ctx, annot);
+                    bounds = RectF(PointF(rect.x0, rect.y0), PointF(rect.x1, rect.y1));
+
+                    int nQuads = pdf_annot_quad_point_count(ctx, annot);
+                    for (int i = 0; i < nQuads; i++) {
+                        fz_quad q = pdf_annot_quad_point(ctx, annot, i);
+                        fz_rect qr = fz_rect_from_quad(q);
+                        rects.Append(RectF(PointF(qr.x0, qr.y0), PointF(qr.x1, qr.y1)));
+                    }
+                    if (len(rects) == 0) {
+                        rects.Append(bounds);
+                    }
+                    ok = true;
+                }
+                fz_catch(ctx) {
+                    fz_report_error(ctx);
+                }
+                if (!ok) {
+                    continue;
+                }
+
+                // Dedup against existing flashcards
+                bool dup = false;
+                for (int j = 0; j < len(tab->flashcard.cards); j++) {
+                    const Flashcard& ec = tab->flashcard.cards[j];
+                    if (FlashcardCardPageBoundsMatch(ec, pageNo, bounds)) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (dup) {
+                    continue;
+                }
+
+                // Intra-run dedup
+                for (const SeenBounds& sb : seenThisRun) {
+                    if (sb.pageNo == pageNo && sb.bounds.x == bounds.x && sb.bounds.y == bounds.y &&
+                        sb.bounds.dx == bounds.dx && sb.bounds.dy == bounds.dy) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (dup) {
+                    continue;
+                }
+
+                // Create the flashcard Highlight annotation with identical quad points
+                Annotation* newAnnot = FlashcardCreateHighlightAnnot(engine, pageNo, rects, 0, 2);
+                if (newAnnot) {
+                    created++;
+                    seenThisRun.Append({pageNo, bounds});
+                    // Mark as modified (same pattern as FlashcardCreateHighlightAnnot / CmdFlashcardAdd)
+                    MarkNotificationAsModified(epdf, newAnnot);
+                }
+            }
+
             fz_drop_page(ctx, page);
+        }
+        fz_catch(ctx) {
+            fz_report_error(ctx);
+            if (page) fz_drop_page(ctx, page);
             continue;
         }
-
-        for (pdf_annot* annot = pdf_first_annot(ctx, pdfpage); annot; annot = pdf_next_annot(ctx, annot)) {
-            int annotType = pdf_annot_type(ctx, annot);
-
-            bool isTargetType = false;
-            if (annotType == PDF_ANNOT_HIGHLIGHT && d->chkHighlight)
-                isTargetType = true;
-            else if (annotType == PDF_ANNOT_UNDERLINE && d->chkUnderline)
-                isTargetType = true;
-            else if (annotType == PDF_ANNOT_SQUIGGLY && d->chkSquiggly)
-                isTargetType = true;
-            else if (annotType == PDF_ANNOT_STRIKE_OUT && d->chkStrikeOut)
-                isTargetType = true;
-            if (!isTargetType) {
-                continue;
-            }
-
-            if (annotType == PDF_ANNOT_WIDGET) {
-                continue;
-            }
-
-            const char* author = pdf_annot_author(ctx, annot);
-            if (author && str::StartsWith(Str(author), StrL("TumatraPDF-Flashcard"))) {
-                continue;
-            }
-
-            RectF bounds;
-            Vec<RectF> rects;
-            bool ok = false;
-            fz_try(ctx) {
-                fz_rect rect = pdf_bound_annot(ctx, annot);
-                bounds = RectF(PointF(rect.x0, rect.y0), PointF(rect.x1, rect.y1));
-
-                int nQuads = pdf_annot_quad_point_count(ctx, annot);
-                for (int i = 0; i < nQuads; i++) {
-                    fz_quad q = pdf_annot_quad_point(ctx, annot, i);
-                    fz_rect qr = fz_rect_from_quad(q);
-                    rects.Append(RectF(PointF(qr.x0, qr.y0), PointF(qr.x1, qr.y1)));
-                }
-                if (len(rects) == 0) {
-                    rects.Append(bounds);
-                }
-                ok = true;
-            }
-            fz_catch(ctx) {
-                fz_report_error(ctx);
-            }
-            if (!ok) {
-                continue;
-            }
-
-            // Dedup against existing flashcards
-            bool dup = false;
-            for (int j = 0; j < len(tab->flashcard.cards); j++) {
-                const Flashcard& ec = tab->flashcard.cards[j];
-                if (FlashcardCardPageBoundsMatch(ec, pageNo, bounds)) {
-                    dup = true;
-                    break;
-                }
-            }
-            if (dup) {
-                continue;
-            }
-
-            // Intra-run dedup
-            for (const SeenBounds& sb : seenThisRun) {
-                if (sb.pageNo == pageNo && sb.bounds.x == bounds.x && sb.bounds.y == bounds.y &&
-                    sb.bounds.dx == bounds.dx && sb.bounds.dy == bounds.dy) {
-                    dup = true;
-                    break;
-                }
-            }
-            if (dup) {
-                continue;
-            }
-
-            // Create the flashcard Highlight annotation with identical quad points
-            Annotation* newAnnot = FlashcardCreateHighlightAnnot(engine, pageNo, rects, 0);
-            if (newAnnot) {
-                created++;
-                seenThisRun.Append({pageNo, bounds});
-                // Mark as modified (same pattern as FlashcardCreateHighlightAnnot / CmdFlashcardAdd)
-                MarkNotificationAsModified(epdf, newAnnot);
-            }
-        }
-
-        fz_drop_page(ctx, page);
     }
 
     if (created > 0) {
@@ -2898,6 +2789,7 @@ enum {
     IDC_FC_FILTER_EDIT = 60001,
     IDC_FC_FILTER_LIST = 60002,
     IDC_FC_FILTER_SESSION_DOCS = 60003,
+    IDC_FC_FILTER_STARS = 60004,
 };
 
 struct FilterBookmarkItem {
@@ -2914,18 +2806,23 @@ struct FilterOptionsDialog {
     HWND hwndEdit = nullptr;
     HWND hwndList = nullptr;        // bookmark listbox (owner-drawn)
     HWND hwndListSession = nullptr; // session document listbox (owner-drawn)
+    HWND hwndListStars = nullptr;   // star level selector listbox (owner-drawn)
     Vec<FilterBookmarkItem> bmItems;
     Vec<bool> bmChecked;
     Vec<Str> sessionDocPaths;      // document paths of the session's loaded PDF tabs
     Vec<Str> sessionDocNames;      // base file name of each session doc (for display only)
     Vec<int> sessionDocCardCounts; // number of cards in each session doc (computed at build time)
     Vec<bool> sessionDocChecked;   // which session docs are selected for study (ALL true on open)
+    // Star level filter checkboxes (0=dash, 1=1star, 2=2stars, 3=3stars)
+    bool starsChecked[4] = {true, true, true, true}; // all included by default
     // INVARIANT: at least one session doc stays checked. An empty selection would silently
     // fall back to "current document" scope (BuildFilteredStudyOrder honours sessionDocSelection
     // only when it is non-empty), so unchecking the last doc is a no-op.
     RECT rcCrossDoc{};
     RECT rcSessionCaption{}; // "Documents in session:" caption
     RECT rcListSession{};    // session document listbox rect
+    RECT rcStarsCaption{};   // "Stars:" caption
+    RECT rcListStars{};      // star level selector listbox rect
     RECT rcEditCaption{}, rcListCaption{};
     RECT rcToggle{}, rcClear{}, rcApply{};
     int holdingClear = 0; // 0 none, 1 holding the Clear button
@@ -3007,6 +2904,14 @@ static void FilterBuildBookmarkItems(FilterOptionsDialog* d) {
         d->bmChecked.Append(false);
     }
     logf("[fc] Filter - bookmark mirror: %d items\n", len(d->bmItems));
+}
+
+// Initialize star level filter checkboxes from the tab's starFilterMask
+static void FilterInitStarsChecked(FilterOptionsDialog* d) {
+    uint8_t mask = d->tab->flashcard.starFilterMask;
+    for (int i = 0; i < 4; i++) {
+        d->starsChecked[i] = (mask & (1 << i)) != 0;
+    }
 }
 
 // Card count of one session-doc tab: cheap and exact when the tab's cards are
@@ -3298,6 +3203,14 @@ static void FilterOptionsLayout(FilterOptionsDialog* d) {
         MoveWindow(d->hwndListSession, pad, y, w - 2 * pad, listSessionH, TRUE);
     }
     y += listSessionH + DpiScale(d->hwnd, 10);
+    // Star level selector: caption + owner-drawn checkbox list
+    d->rcStarsCaption = {pad, y, w - pad, y + capDy};
+    y += capDy + DpiScale(d->hwnd, 4);
+    int listStarsH = DpiScale(d->hwnd, 4 * 24); // 4 star level rows
+    if (d->hwndListStars) {
+        MoveWindow(d->hwndListStars, pad, y, w - 2 * pad, listStarsH, TRUE);
+    }
+    y += listStarsH + DpiScale(d->hwnd, 10);
     d->rcEditCaption = {pad, y, w - pad, y + capDy};
     y += capDy + DpiScale(d->hwnd, 4);
     if (d->hwndEdit) {
@@ -3372,6 +3285,10 @@ static void FilterOptionsPaint(FilterOptionsDialog* d) {
               DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     DrawTextW(hdc, L"Chapters (bookmarks) — checking injects the range into the filter", -1, &d->rcListCaption,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    // Star level selector caption
+    SetTextColor(hdc, ThemeWindowDarkerTextColor());
+    DrawTextW(hdc, L"Stars — uncheck to exclude cards of that level from study", -1,
+              &d->rcStarsCaption, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     // bottom buttons
     bool filterOn = d->tab->flashcard.filterEnabled;
@@ -3453,6 +3370,41 @@ static void FilterDrawSessionDocItem(FilterOptionsDialog* d, const DRAWITEMSTRUC
     SelectObject(hdc, oldFont);
 }
 
+// Owner-draw one star level row: checkbox + level label (0=dash, 1=★, 2=★★, 3=★★★)
+static void FilterDrawStarsItem(FilterOptionsDialog* d, const DRAWITEMSTRUCT* dis) {
+    int idx = (int)dis->itemID;
+    if (idx < 0 || idx >= 4) {
+        return;
+    }
+    HDC hdc = dis->hDC;
+    RECT rc = dis->rcItem;
+    FlashcardFillBg(hdc, rc, ThemeWindowBackgroundColor());
+    HFONT font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    HFONT oldFont = (HFONT)SelectObject(hdc, font);
+    int boxSide = DpiScale(d->hwnd, 14);
+    FilterDrawCheckbox(d->hwnd, hdc, rc.left + DpiScale(d->hwnd, 6), rc.top + (rc.bottom - rc.top - boxSide) / 2,
+                       d->starsChecked[idx]);
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, ThemeWindowTextColor());
+    // level label
+    WCHAR label[32];
+    if (idx == 0) {
+        wcscpy_s(label, L"0  (dash / lowest)");
+    } else {
+        // build star string
+        WCHAR stars[4] = {0};
+        for (int i = 0; i < idx; i++) {
+            stars[i] = 0x2605; // ★
+        }
+        swprintf_s(label, L"%d  %s", idx, stars);
+    }
+    RECT rcText = rc;
+    rcText.left += DpiScale(d->hwnd, 6) + boxSide + DpiScale(d->hwnd, 8);
+    rcText.right -= DpiScale(d->hwnd, 8);
+    DrawTextW(hdc, label, -1, &rcText, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    SelectObject(hdc, oldFont);
+}
+
 // Enter in the edit applies; Esc closes the dialog
 static LRESULT CALLBACK FilterEditProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_KEYDOWN && wp == VK_RETURN) {
@@ -3508,7 +3460,7 @@ static LRESULT CALLBACK FilterOptionsWndProc(HWND hwnd, UINT msg, WPARAM wp, LPA
             return 0;
         case WM_MEASUREITEM: {
             MEASUREITEMSTRUCT* mis = (MEASUREITEMSTRUCT*)lp;
-            if (mis->CtlID == IDC_FC_FILTER_LIST || mis->CtlID == IDC_FC_FILTER_SESSION_DOCS) {
+            if (mis->CtlID == IDC_FC_FILTER_LIST || mis->CtlID == IDC_FC_FILTER_SESSION_DOCS || mis->CtlID == IDC_FC_FILTER_STARS) {
                 mis->itemHeight = DpiScale(hwnd, 24);
                 return TRUE;
             }
@@ -3522,6 +3474,10 @@ static LRESULT CALLBACK FilterOptionsWndProc(HWND hwnd, UINT msg, WPARAM wp, LPA
             }
             if (dis->CtlID == IDC_FC_FILTER_SESSION_DOCS) {
                 FilterDrawSessionDocItem(d, dis);
+                return TRUE;
+            }
+            if (dis->CtlID == IDC_FC_FILTER_STARS) {
+                FilterDrawStarsItem(d, dis);
                 return TRUE;
             }
             break;
@@ -3545,6 +3501,25 @@ static LRESULT CALLBACK FilterOptionsWndProc(HWND hwnd, UINT msg, WPARAM wp, LPA
                     FilterToggleSessionDoc(d, sel);
                 }
                 SendMessageW(d->hwndListSession, LB_SETCURSEL, (WPARAM)-1, 0);
+                return 0;
+            }
+            if (id == IDC_FC_FILTER_STARS && code == LBN_SELCHANGE) {
+                int sel = (int)SendMessageW(d->hwndListStars, LB_GETCURSEL, 0, 0);
+                if (sel >= 0 && sel < 4) {
+                    d->starsChecked[sel] = !d->starsChecked[sel];
+                    // Update the tab's starFilterMask
+                    uint8_t mask = 0;
+                    for (int i = 0; i < 4; i++) {
+                        if (d->starsChecked[i]) {
+                            mask |= (1 << i);
+                        }
+                    }
+                    d->tab->flashcard.starFilterMask = mask;
+                    // Rebuild study order immediately
+                    FilterApplyText(d);
+                    InvalidateRect(d->hwndListStars, nullptr, FALSE);
+                }
+                SendMessageW(d->hwndListStars, LB_SETCURSEL, (WPARAM)-1, 0);
                 return 0;
             }
             break;
@@ -3635,7 +3610,7 @@ void FlashcardFilterOptionsDialog(MainWindow* win) {
     dlg.tab = tab;
     gFilterOptionsDialog = &dlg; // stack-local: safe, the modal pump below owns it
 
-    HWND hwnd = FlashcardCreateDialogWindow(L"TUMATRA_FLASHCARD_FILTER", L"Study Filter", 560, 500, hwndParent);
+    HWND hwnd = FlashcardCreateDialogWindow(L"TUMATRA_FLASHCARD_FILTER", L"Study Filter", 560, 650, hwndParent);
     if (!hwnd) {
         gFilterOptionsDialog = nullptr;
         return;
@@ -3660,6 +3635,12 @@ void FlashcardFilterOptionsDialog(MainWindow* win) {
     SendMessageW(dlg.hwndList, WM_SETFONT, (WPARAM)font, TRUE);
     SendMessageW(dlg.hwndListSession, WM_SETFONT, (WPARAM)font, TRUE);
 
+    // Star level selector listbox (owner-drawn checkboxes for levels 0..3)
+    dlg.hwndListStars = CreateWindowExW(0, L"LISTBOX", nullptr,
+                                        WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT | WS_TABSTOP,
+                                        0, 0, 0, 0, hwnd, (HMENU)IDC_FC_FILTER_STARS, hinst, nullptr);
+    SendMessageW(dlg.hwndListStars, WM_SETFONT, (WPARAM)font, TRUE);
+
     FilterBuildBookmarkItems(&dlg);
     for (int i = 0; i < len(dlg.bmItems); i++) {
         SendMessageW(dlg.hwndList, LB_ADDSTRING, 0, (LPARAM)L"");
@@ -3668,6 +3649,11 @@ void FlashcardFilterOptionsDialog(MainWindow* win) {
     for (int i = 0; i < len(dlg.sessionDocPaths); i++) {
         SendMessageW(dlg.hwndListSession, LB_ADDSTRING, 0, (LPARAM)L"");
     }
+    // Star level selector: 4 items (0=dash, 1=1star, 2=2stars, 3=3stars)
+    for (int i = 0; i < 4; i++) {
+        SendMessageW(dlg.hwndListStars, LB_ADDSTRING, 0, (LPARAM)L"");
+    }
+    FilterInitStarsChecked(&dlg);
     // preset the expression with the tab's current filter
     FilterSetEditText(dlg.hwndEdit, tab->flashcard.filterExpr);
 
