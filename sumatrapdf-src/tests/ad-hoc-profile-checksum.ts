@@ -596,7 +596,7 @@ async function testit(): Promise<void> {
     appdataCheck(ad);
     mkdirSync(ad, { recursive: true });
     const profPath = join(ad, "tumatraPDF-data_1.json");
-    const containerPath = join(ad, "tumatraPDF-sidecar.tmt");
+    const containerPath = join(ad, "TumatraPDF_userdata.tmt");
 
     // Launch 1: the app creates the container whose profile entry is a STUB.
     const stubSeed = join(root, "stub.json");
@@ -948,7 +948,7 @@ async function testit(): Promise<void> {
     appdataCheck(ad);
     mkdirSync(ad, { recursive: true });
     const profPath = join(ad, "tumatraPDF-data_1.json");
-    const containerPath = join(ad, "tumatraPDF-sidecar.tmt");
+    const containerPath = join(ad, "TumatraPDF_userdata.tmt");
     // container exists with a STUB profile entry
     {
       const { client, proc } = await launchControlled(ad, PDF);
