@@ -357,10 +357,6 @@ void FlashcardToolbarCreate(MainWindow* win) {
         {CmdFlashcardStudy, _TRN("Study")},
         {CmdFlashcardFocus, _TRN("Focus")},
         {CmdFlashcardReveal, _TRN("Reveal")},
-        {0, StrL("Ranking:")},        // display button for the Ranking group
-        {CmdFlashcardStars1, _TRN("★")},   // 1 star
-        {CmdFlashcardStars2, _TRN("★★")},  // 2 stars
-        {CmdFlashcardStars3, _TRN("★★★")}, // 3 stars
         {CmdFlashcardBack, _TRN("Back")},
         {CmdFlashcardNext, _TRN("Next")},
         {CmdFlashcardDeleteActive, _TRN("Delete")},
@@ -370,6 +366,10 @@ void FlashcardToolbarCreate(MainWindow* win) {
         {CmdFlashcardImport, _TRN("Import")},
         {CmdFlashcardSession, _TRN("Session")},
         {CmdFlashcardConfig, _TRN("Settings")},
+        {0, StrL("Ranking:")},        // display button for the Ranking group (moved to end)
+        {CmdFlashcardStars1, _TRN("★")},   // 1 star
+        {CmdFlashcardStars2, _TRN("★★")},  // 2 stars
+        {CmdFlashcardStars3, _TRN("★★★")}, // 3 stars
     };
     constexpr int kFlashcardToolbarButtonsCount = dimof(gFlashcardToolbarButtons);
 

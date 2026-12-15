@@ -592,9 +592,9 @@ export async function testit(): Promise<void> {
       console.log("[TEST21] PASS: Fail-before verified - old accelerator table had no binding for 7/8/9/0");
 
       // ============================================================
-      // TEST 22 (P5): TOOLBAR RANKING GROUP - 3 buttons exist after Reveal
+      // TEST 22 (P5): TOOLBAR RANKING GROUP - 3 buttons at the END (far right)
       // ============================================================
-      console.log("[TEST22] P5: Toolbar Ranking group - 3 star buttons exist after Reveal");
+      console.log("[TEST22] P5: Toolbar Ranking group - 3 star buttons at the far RIGHT (last position)");
       const toolbarButtons = await client.request(ControlCommand.TestFlashcardToolbarButtons, []);
       if (toolbarButtons[0] !== 1) {
         throw new Error(`TestFlashcardToolbarButtons failed: ${JSON.stringify(toolbarButtons)}`);
@@ -604,15 +604,15 @@ export async function testit(): Promise<void> {
       const buttonCount = buttonIds.length;
       console.log(`[TEST22] Toolbar button count: ${buttonCount}, IDs: [${buttonIds.join(', ')}]`);
       
-      // Find the Ranking group: after Reveal (CmdFlashcardReveal=504) should be Ranking display (0), Stars1 (510), Stars2 (511), Stars3 (512)
-      const revealIdx = buttonIds.indexOf(cmdId("CmdFlashcardReveal"));
-      assert(revealIdx >= 0, "Reveal button not found in toolbar");
-      assert(revealIdx + 4 < buttonCount, "Not enough buttons after Reveal for Ranking group");
-      assert(buttonIds[revealIdx + 1] === 0, "Ranking display button (id=0) not found after Reveal");
-      assert(buttonIds[revealIdx + 2] === cmdId("CmdFlashcardStars1"), "Stars1 button not found after Ranking display");
-      assert(buttonIds[revealIdx + 3] === cmdId("CmdFlashcardStars2"), "Stars2 button not found after Stars1");
-      assert(buttonIds[revealIdx + 4] === cmdId("CmdFlashcardStars3"), "Stars3 button not found after Stars2");
-      console.log("[TEST22] PASS: Ranking group of 3 star buttons exists after Reveal");
+      // The Ranking group must be the LAST 4 buttons: Ranking display (id=0), Stars1, Stars2, Stars3
+      // Button indices from the end: -4 = Ranking display, -3 = Stars1, -2 = Stars2, -1 = Stars3
+      assert(buttonCount >= 4, "Not enough buttons for Ranking group at the end");
+      const last4Start = buttonCount - 4;
+      assert(buttonIds[last4Start] === 0, "Ranking display button (id=0) not at position -4 (last group start)");
+      assert(buttonIds[last4Start + 1] === cmdId("CmdFlashcardStars1"), "Stars1 button not at position -3");
+      assert(buttonIds[last4Start + 2] === cmdId("CmdFlashcardStars2"), "Stars2 button not at position -2");
+      assert(buttonIds[last4Start + 3] === cmdId("CmdFlashcardStars3"), "Stars3 button not at position -1 (last button)");
+      console.log("[TEST22] PASS: Ranking group of 3 star buttons is the LAST group at the far right");
 
       // ============================================================
       // TEST 23 (P5): STUDY MODE - checked state follows active card level
