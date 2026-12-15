@@ -212,73 +212,82 @@ Vec<Flashcard> FlashcardLoadFromDocument(EngineMupdf* engine) {
             continue;
         }
 
-        fz_page* page = fz_load_page(ctx, engine->_doc, pageIdx);
-        if (!page) {
-            continue;
-        }
-        pdf_page* pdfpage = pdf_page_from_fz_page(ctx, page);
-        if (!pdfpage) {
+        fz_page* page = nullptr;
+        pdf_page* pdfpage = nullptr;
+        fz_try(ctx) {
+            page = fz_load_page(ctx, engine->_doc, pageIdx);
+            if (!page) {
+                continue;
+            }
+            pdfpage = pdf_page_from_fz_page(ctx, page);
+            if (!pdfpage) {
+                fz_drop_page(ctx, page);
+                continue;
+            }
+
+            for (pdf_annot* annot = pdf_first_annot(ctx, pdfpage); annot; annot = pdf_next_annot(ctx, annot)) {
+                int annotType = pdf_annot_type(ctx, annot);
+                if (annotType != PDF_ANNOT_HIGHLIGHT) {
+                    continue;
+                }
+
+                // Only load annotations authored by our flashcard system
+                const char* author = pdf_annot_author(ctx, annot);
+                if (!author || !str::StartsWith(Str(author), FlashcardAuthorPrefix())) {
+                    continue;
+                }
+                u32 token = FlashcardAuthorToken(Str(author));
+                int stars = FlashcardAuthorStars(Str(author));
+
+                // A single corrupt annotation must not abort the whole scan (an
+                // uncaught fz_throw here crashes the app). pdf_annot_rect() must NOT
+                // be used: markup annotations are excluded from rect_subtypes and
+                // throw "Highlight annotations have no Rect property". pdf_bound_annot()
+                // computes the bbox from quad-points and works for all types.
+                TaggedAnnot ta;
+                ta.token = token;
+                ta.pageNo = pageIdx + 1; // 1-based
+                ta.stars = stars;
+                bool ok = false;
+                fz_try(ctx) {
+                    ta.annotId = pdf_to_num(ctx, pdf_annot_obj(ctx, annot));
+                    fz_rect rect = pdf_bound_annot(ctx, annot);
+                    ta.bounds = RectF(PointF(rect.x0, rect.y0), PointF(rect.x1, rect.y1));
+                    // Per-quad subrects so a multi-line cloze masks exactly the
+                    // highlighted text (not the union bbox). pdf_annot_quad_point
+                    // ALREADY applies the page transform (cropbox + rotation) —
+                    // same space as pdf_bound_annot. Do NOT transform again: the
+                    // former extra pageCtm here double-transformed the rects and
+                    // displaced the mask on pages whose ctm isn't identity
+                    // (cropbox offset / rotation), while the native highlight
+                    // rendered correctly.
+                    int nQuads = pdf_annot_quad_point_count(ctx, annot);
+                    for (int i = 0; i < nQuads; i++) {
+                        fz_quad q = pdf_annot_quad_point(ctx, annot, i);
+                        fz_rect qr = fz_rect_from_quad(q);
+                        ta.rects.Append(RectF(PointF(qr.x0, qr.y0), PointF(qr.x1, qr.y1)));
+                    }
+                    if (len(ta.rects) == 0) {
+                        ta.rects.Append(ta.bounds);
+                    }
+                    ok = true;
+                }
+                fz_catch(ctx) {
+                    fz_report_error(ctx);
+                }
+                if (!ok) {
+                    continue;
+                }
+                tagged.Append(ta);
+            }
+
             fz_drop_page(ctx, page);
+        }
+        fz_catch(ctx) {
+            fz_report_error(ctx);
+            if (page) fz_drop_page(ctx, page);
             continue;
         }
-
-        for (pdf_annot* annot = pdf_first_annot(ctx, pdfpage); annot; annot = pdf_next_annot(ctx, annot)) {
-            int annotType = pdf_annot_type(ctx, annot);
-            if (annotType != PDF_ANNOT_HIGHLIGHT) {
-                continue;
-            }
-
-            // Only load annotations authored by our flashcard system
-            const char* author = pdf_annot_author(ctx, annot);
-            if (!author || !str::StartsWith(Str(author), FlashcardAuthorPrefix())) {
-                continue;
-            }
-            u32 token = FlashcardAuthorToken(Str(author));
-            int stars = FlashcardAuthorStars(Str(author));
-
-            // A single corrupt annotation must not abort the whole scan (an
-            // uncaught fz_throw here crashes the app). pdf_annot_rect() must NOT
-            // be used: markup annotations are excluded from rect_subtypes and
-            // throw "Highlight annotations have no Rect property". pdf_bound_annot()
-            // computes the bbox from quad-points and works for all types.
-            TaggedAnnot ta;
-            ta.token = token;
-            ta.pageNo = pageIdx + 1; // 1-based
-            ta.stars = stars;
-            bool ok = false;
-            fz_try(ctx) {
-                ta.annotId = pdf_to_num(ctx, pdf_annot_obj(ctx, annot));
-                fz_rect rect = pdf_bound_annot(ctx, annot);
-                ta.bounds = RectF(PointF(rect.x0, rect.y0), PointF(rect.x1, rect.y1));
-                // Per-quad subrects so a multi-line cloze masks exactly the
-                // highlighted text (not the union bbox). pdf_annot_quad_point
-                // ALREADY applies the page transform (cropbox + rotation) —
-                // same space as pdf_bound_annot. Do NOT transform again: the
-                // former extra pageCtm here double-transformed the rects and
-                // displaced the mask on pages whose ctm isn't identity
-                // (cropbox offset / rotation), while the native highlight
-                // rendered correctly.
-                int nQuads = pdf_annot_quad_point_count(ctx, annot);
-                for (int i = 0; i < nQuads; i++) {
-                    fz_quad q = pdf_annot_quad_point(ctx, annot, i);
-                    fz_rect qr = fz_rect_from_quad(q);
-                    ta.rects.Append(RectF(PointF(qr.x0, qr.y0), PointF(qr.x1, qr.y1)));
-                }
-                if (len(ta.rects) == 0) {
-                    ta.rects.Append(ta.bounds);
-                }
-                ok = true;
-            }
-            fz_catch(ctx) {
-                fz_report_error(ctx);
-            }
-            if (!ok) {
-                continue;
-            }
-            tagged.Append(ta);
-        }
-
-        fz_drop_page(ctx, page);
     }
 
     // Group by token: token 0 = standalone card; a non-zero token merges every
@@ -396,43 +405,52 @@ int FlashcardCountInDocument(EngineMupdf* engine) {
             continue;
         }
 
-        fz_page* page = fz_load_page(ctx, engine->_doc, pageIdx);
-        if (!page) {
-            continue;
-        }
-        pdf_page* pdfpage = pdf_page_from_fz_page(ctx, page);
-        if (!pdfpage) {
-            fz_drop_page(ctx, page);
-            continue;
-        }
+        fz_page* page = nullptr;
+        pdf_page* pdfpage = nullptr;
+        fz_try(ctx) {
+            page = fz_load_page(ctx, engine->_doc, pageIdx);
+            if (!page) {
+                continue;
+            }
+            pdfpage = pdf_page_from_fz_page(ctx, page);
+            if (!pdfpage) {
+                fz_drop_page(ctx, page);
+                continue;
+            }
 
-        for (pdf_annot* annot = pdf_first_annot(ctx, pdfpage); annot; annot = pdf_next_annot(ctx, annot)) {
-            if (pdf_annot_type(ctx, annot) != PDF_ANNOT_HIGHLIGHT) {
-                continue;
-            }
-            const char* author = pdf_annot_author(ctx, annot);
-            if (!author || !str::StartsWith(Str(author), FlashcardAuthorPrefix())) {
-                continue;
-            }
-            u32 token = FlashcardAuthorToken(Str(author));
-            if (token == 0) {
-                count++; // single-page card: one annot = one card
-                continue;
-            }
-            bool seen = false;
-            for (int k = 0; k < len(groupTokens); k++) {
-                if (groupTokens[k] == token) {
-                    seen = true;
-                    break;
+            for (pdf_annot* annot = pdf_first_annot(ctx, pdfpage); annot; annot = pdf_next_annot(ctx, annot)) {
+                if (pdf_annot_type(ctx, annot) != PDF_ANNOT_HIGHLIGHT) {
+                    continue;
+                }
+                const char* author = pdf_annot_author(ctx, annot);
+                if (!author || !str::StartsWith(Str(author), FlashcardAuthorPrefix())) {
+                    continue;
+                }
+                u32 token = FlashcardAuthorToken(Str(author));
+                if (token == 0) {
+                    count++; // single-page card: one annot = one card
+                    continue;
+                }
+                bool seen = false;
+                for (int k = 0; k < len(groupTokens); k++) {
+                    if (groupTokens[k] == token) {
+                        seen = true;
+                        break;
+                    }
+                }
+                if (!seen) {
+                    groupTokens.Append(token); // first annot of this cross-page cloze
+                    count++;
                 }
             }
-            if (!seen) {
-                groupTokens.Append(token); // first annot of this cross-page cloze
-                count++;
-            }
-        }
 
-        fz_drop_page(ctx, page);
+            fz_drop_page(ctx, page);
+        }
+        fz_catch(ctx) {
+            fz_report_error(ctx);
+            if (page) fz_drop_page(ctx, page);
+            continue;
+        }
     }
 
     logf("[fc] FlashcardCountInDocument - %d cards\n", count);
@@ -634,30 +652,85 @@ bool FlashcardSetCardStars(EngineMupdf* engine, Flashcard& card, int stars) {
     fz_context* ctx = epdf->Ctx();
     ScopedRecursiveMutex cs(&epdf->docLock);
 
-    // Helper to rewrite author on a single annotation on a given page
-    auto rewriteAuthorOnPage = [&](int pageNo, int annotId, u64 groupToken) -> bool {
+    // ---- Phase 1: Find all annotations and the group token ----
+    // We must preserve the existing group token from the primary page's annotation
+    // (not recompute from rects, which can drift after save/reopen).
+    // Annotations are matched by page + bounds (stable across save), NOT by annotId
+    // (unstable across save).
+
+    struct PageAnnotInfo {
+        int pageNo;
+        pdf_annot* annot = nullptr;
+        RectF bounds;
+        u32 token = 0; // parsed from author (0 = single-page card)
+    };
+    Vec<PageAnnotInfo> pageAnnots;
+
+    // Helper: find annotation on a page by bounds match, return annot + parsed token
+    auto findAnnotByBounds = [&](int pageNo, const RectF& bounds, u32& outToken) -> pdf_annot* {
+        // MuPDF's fz_catch pops the error stack as the CONDITION of a separate `if`
+        // (fz_do_caught): a `return` inside the fz_try skips that evaluation and leaves
+        // the stack pushed -> the assert at the context drop (mupdf/source/fitz/context.c:212).
+        // So the try block NEVER returns early: it sets `found` and breaks out of the loop.
+        pdf_annot* found = nullptr;
         fz_try(ctx) {
-            pdf_page* pdfpage = nullptr;
-            pdf_annot* annot = nullptr;
-            fz_var(pdfpage);
-            fz_var(annot);
-            pdfpage = pdf_load_page(ctx, epdf->pdfdoc, pageNo - 1); // 1-based to 0-based
-            if (!pdfpage) {
-                logf("[fc] SetCardStars - failed to load page %d\n", pageNo);
-                return false;
-            }
-            for (pdf_annot* a = pdf_first_annot(ctx, pdfpage); a; a = pdf_next_annot(ctx, a)) {
-                int thisAnnotId = pdf_to_num(ctx, pdf_annot_obj(ctx, a));
-                if (thisAnnotId == annotId) {
-                    annot = a;
-                    break;
+            pdf_page* pdfpage = pdf_load_page(ctx, epdf->pdfdoc, pageNo - 1);
+            if (pdfpage) {
+                for (pdf_annot* a = pdf_first_annot(ctx, pdfpage); a; a = pdf_next_annot(ctx, a)) {
+                    if (pdf_annot_type(ctx, a) != PDF_ANNOT_HIGHLIGHT) {
+                        continue;
+                    }
+                    fz_rect rect = pdf_bound_annot(ctx, a);
+                    RectF abounds = RectF(PointF(rect.x0, rect.y0), PointF(rect.x1, rect.y1));
+                    if (FlashcardCardPageBoundsMatch(card, pageNo, abounds)) {
+                        const char* author = pdf_annot_author(ctx, a);
+                        if (author && str::StartsWith(Str(author), FlashcardAuthorPrefix())) {
+                            outToken = FlashcardAuthorToken(Str(author));
+                            found = a;
+                            break;
+                        }
+                    }
                 }
-            }
-            if (!annot) {
-                logf("[fc] SetCardStars - annot not found (id=%d on page %d)\n", annotId, pageNo);
                 fz_drop_page(ctx, (fz_page*)pdfpage);
-                return false;
             }
+        }
+        fz_catch(ctx) {
+            fz_report_error(ctx);
+        }
+        return found;
+    };
+
+    // Find primary page annotation
+    u32 primaryToken = 0;
+    pdf_annot* primaryAnnot = findAnnotByBounds(card.pageNo, card.bounds, primaryToken);
+    if (!primaryAnnot) {
+        logf("[fc] SetCardStars - primary annot not found on page %d\n", card.pageNo);
+        return false;
+    }
+    pageAnnots.Append({card.pageNo, primaryAnnot, card.bounds, primaryToken});
+
+    // Find extra pages annotations
+    for (FlashcardPageGroup& g : card.extraPages) {
+        u32 extraToken = 0;
+        pdf_annot* extraAnnot = findAnnotByBounds(g.pageNo, g.bounds, extraToken);
+        if (!extraAnnot) {
+            logf("[fc] SetCardStars - extra annot not found on page %d\n", g.pageNo);
+            return false;
+        }
+        // Sanity: all pages of a cross-page card must share the same token
+        if (primaryToken != 0 && extraToken != primaryToken) {
+            logf("[fc] SetCardStars - token mismatch: primary=%u extra=%u on page %d\n", primaryToken, extraToken, g.pageNo);
+            return false;
+        }
+        pageAnnots.Append({g.pageNo, extraAnnot, g.bounds, extraToken});
+    }
+
+    // The group token is the primary token (0 for single-page cards)
+    u64 groupToken = primaryToken;
+
+    // ---- Phase 2: Rewrite all annotations atomically (all or nothing) ----
+    for (PageAnnotInfo& pi : pageAnnots) {
+        fz_try(ctx) {
             // Build author string: PREFIX + optional #token + optional separator + stars
             // Level 2 is default and omitted for backward compatibility
             TempStr author;
@@ -674,37 +747,14 @@ bool FlashcardSetCardStars(EngineMupdf* engine, Flashcard& card, int stars) {
                     author = FlashcardAuthorPrefix();
                 }
             }
-            pdf_set_annot_author(ctx, annot, CStrTemp(author));
+            pdf_set_annot_author(ctx, pi.annot, CStrTemp(author));
             // Content must stay empty (non-empty content becomes page tooltip/comment)
-            pdf_set_annot_contents(ctx, annot, "");
-            fz_drop_page(ctx, (fz_page*)pdfpage);
-            return true;
+            pdf_set_annot_contents(ctx, pi.annot, "");
         }
         fz_catch(ctx) {
             fz_report_error(ctx);
+            logf("[fc] SetCardStars - failed to write author on page %d\n", pi.pageNo);
             return false;
-        }
-        return false; // unreachable (fz_catch longjmps), silences C4715
-    };
-
-    // Rewrite author on primary page's annotation
-    if (card.annotId >= 0) {
-        u64 groupToken = 0;
-        if (len(card.extraPages) > 0) {
-            groupToken = FlashcardGroupToken(card.pageNo, card.rects);
-        }
-        if (!rewriteAuthorOnPage(card.pageNo, card.annotId, groupToken)) {
-            return false;
-        }
-    }
-
-    // Rewrite author on extra pages' annotations
-    for (FlashcardPageGroup& g : card.extraPages) {
-        if (g.annotId >= 0) {
-            u64 groupToken = FlashcardGroupToken(card.pageNo, card.rects);
-            if (!rewriteAuthorOnPage(g.pageNo, g.annotId, groupToken)) {
-                return false;
-            }
         }
     }
 

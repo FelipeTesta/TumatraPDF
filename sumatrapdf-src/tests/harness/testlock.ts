@@ -32,13 +32,21 @@ function isPidRunning(pid: number): boolean {
   try {
     const { spawnSync } = require("node:child_process");
     const result = spawnSync("tasklist", ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"], { encoding: "utf8" });
-    return result.stdout.trim().length > 0;
+    const out = (result.stdout || "").trim();
+    if (!out) {
+      return false;
+    }
+    // tasklist answers with a NON-EMPTY message when nothing matches
+    // ("INFO: No tasks are running which match the specified criteria.") - so a
+    // non-empty output does NOT mean the process is alive. A live process yields a
+    // CSV row whose 2nd field is the PID: "image.exe","1234","Console",...
+    return new RegExp(`^"[^"]*","${pid}",`, "m").test(out);
   } catch {
     return false;
   }
 }
 
-export async function acquireTestRunLock(timeoutMs = 10 * 60 * 1000): Promise<void> {
+export async function acquireTestRunLock(timeoutMs = 30 * 60 * 1000): Promise<void> {
   const start = Date.now();
   let loggedWaiting = false;
   while (Date.now() - start < timeoutMs) {

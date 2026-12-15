@@ -1651,88 +1651,97 @@ static void ImportAnnotComputeDryRun(ImportDialog* d) {
             continue;
         }
 
-        fz_page* page = fz_load_page(ctx, epdf->_doc, pageIdx);
-        if (!page) {
-            continue;
-        }
-        pdf_page* pdfpage = pdf_page_from_fz_page(ctx, page);
-        if (!pdfpage) {
+        fz_page* page = nullptr;
+        pdf_page* pdfpage = nullptr;
+        fz_try(ctx) {
+            page = fz_load_page(ctx, epdf->_doc, pageIdx);
+            if (!page) {
+                continue;
+            }
+            pdfpage = pdf_page_from_fz_page(ctx, page);
+            if (!pdfpage) {
+                fz_drop_page(ctx, page);
+                continue;
+            }
+
+            for (pdf_annot* annot = pdf_first_annot(ctx, pdfpage); annot; annot = pdf_next_annot(ctx, annot)) {
+                int annotType = pdf_annot_type(ctx, annot);
+
+                // Only the four types we support
+                bool isTargetType = false;
+                if (annotType == PDF_ANNOT_HIGHLIGHT && d->chkHighlight)
+                    isTargetType = true;
+                else if (annotType == PDF_ANNOT_UNDERLINE && d->chkUnderline)
+                    isTargetType = true;
+                else if (annotType == PDF_ANNOT_SQUIGGLY && d->chkSquiggly)
+                    isTargetType = true;
+                else if (annotType == PDF_ANNOT_STRIKE_OUT && d->chkStrikeOut)
+                    isTargetType = true;
+                if (!isTargetType) {
+                    continue;
+                }
+
+                // Skip widgets/form fields
+                if (annotType == PDF_ANNOT_WIDGET) {
+                    continue;
+                }
+
+                // Skip TumatraPDF-Flashcard* annotations (already flashcards)
+                const char* author = pdf_annot_author(ctx, annot);
+                if (author && str::StartsWith(Str(author), StrL("TumatraPDF-Flashcard"))) {
+                    continue;
+                }
+
+                // Get bounds from quad points (same as FlashcardLoadFromDocument)
+                RectF bounds;
+                Vec<RectF> rects;
+                bool ok = false;
+                fz_try(ctx) {
+                    fz_rect rect = pdf_bound_annot(ctx, annot);
+                    bounds = RectF(PointF(rect.x0, rect.y0), PointF(rect.x1, rect.y1));
+
+                    int nQuads = pdf_annot_quad_point_count(ctx, annot);
+                    for (int i = 0; i < nQuads; i++) {
+                        fz_quad q = pdf_annot_quad_point(ctx, annot, i);
+                        fz_rect qr = fz_rect_from_quad(q);
+                        rects.Append(RectF(PointF(qr.x0, qr.y0), PointF(qr.x1, qr.y1)));
+                    }
+                    if (len(rects) == 0) {
+                        rects.Append(bounds);
+                    }
+                    ok = true;
+                }
+                fz_catch(ctx) {
+                    fz_report_error(ctx);
+                }
+                if (!ok) {
+                    continue;
+                }
+
+                // Dedup against existing flashcards (page + bounds ±1pt)
+                bool dup = false;
+                for (int j = 0; j < len(tab->flashcard.cards); j++) {
+                    const Flashcard& ec = tab->flashcard.cards[j];
+                    if (FlashcardCardPageBoundsMatch(ec, pageNo, bounds)) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (dup) {
+                    skipped++;
+                    continue;
+                }
+
+                toConvert++;
+            }
+
             fz_drop_page(ctx, page);
+        }
+        fz_catch(ctx) {
+            fz_report_error(ctx);
+            if (page) fz_drop_page(ctx, page);
             continue;
         }
-
-        for (pdf_annot* annot = pdf_first_annot(ctx, pdfpage); annot; annot = pdf_next_annot(ctx, annot)) {
-            int annotType = pdf_annot_type(ctx, annot);
-
-            // Only the four types we support
-            bool isTargetType = false;
-            if (annotType == PDF_ANNOT_HIGHLIGHT && d->chkHighlight)
-                isTargetType = true;
-            else if (annotType == PDF_ANNOT_UNDERLINE && d->chkUnderline)
-                isTargetType = true;
-            else if (annotType == PDF_ANNOT_SQUIGGLY && d->chkSquiggly)
-                isTargetType = true;
-            else if (annotType == PDF_ANNOT_STRIKE_OUT && d->chkStrikeOut)
-                isTargetType = true;
-            if (!isTargetType) {
-                continue;
-            }
-
-            // Skip widgets/form fields
-            if (annotType == PDF_ANNOT_WIDGET) {
-                continue;
-            }
-
-            // Skip TumatraPDF-Flashcard* annotations (already flashcards)
-            const char* author = pdf_annot_author(ctx, annot);
-            if (author && str::StartsWith(Str(author), StrL("TumatraPDF-Flashcard"))) {
-                continue;
-            }
-
-            // Get bounds from quad points (same as FlashcardLoadFromDocument)
-            RectF bounds;
-            Vec<RectF> rects;
-            bool ok = false;
-            fz_try(ctx) {
-                fz_rect rect = pdf_bound_annot(ctx, annot);
-                bounds = RectF(PointF(rect.x0, rect.y0), PointF(rect.x1, rect.y1));
-
-                int nQuads = pdf_annot_quad_point_count(ctx, annot);
-                for (int i = 0; i < nQuads; i++) {
-                    fz_quad q = pdf_annot_quad_point(ctx, annot, i);
-                    fz_rect qr = fz_rect_from_quad(q);
-                    rects.Append(RectF(PointF(qr.x0, qr.y0), PointF(qr.x1, qr.y1)));
-                }
-                if (len(rects) == 0) {
-                    rects.Append(bounds);
-                }
-                ok = true;
-            }
-            fz_catch(ctx) {
-                fz_report_error(ctx);
-            }
-            if (!ok) {
-                continue;
-            }
-
-            // Dedup against existing flashcards (page + bounds ±1pt)
-            bool dup = false;
-            for (int j = 0; j < len(tab->flashcard.cards); j++) {
-                const Flashcard& ec = tab->flashcard.cards[j];
-                if (FlashcardCardPageBoundsMatch(ec, pageNo, bounds)) {
-                    dup = true;
-                    break;
-                }
-            }
-            if (dup) {
-                skipped++;
-                continue;
-            }
-
-            toConvert++;
-        }
-
-        fz_drop_page(ctx, page);
     }
 
     d->annotToConvert = toConvert;
@@ -1793,102 +1802,111 @@ static int ImportAnnotDoImport(ImportDialog* d) {
             continue;
         }
 
-        fz_page* page = fz_load_page(ctx, epdf->_doc, pageIdx);
-        if (!page) {
-            continue;
-        }
-        pdf_page* pdfpage = pdf_page_from_fz_page(ctx, page);
-        if (!pdfpage) {
+        fz_page* page = nullptr;
+        pdf_page* pdfpage = nullptr;
+        fz_try(ctx) {
+            page = fz_load_page(ctx, epdf->_doc, pageIdx);
+            if (!page) {
+                continue;
+            }
+            pdfpage = pdf_page_from_fz_page(ctx, page);
+            if (!pdfpage) {
+                fz_drop_page(ctx, page);
+                continue;
+            }
+
+            for (pdf_annot* annot = pdf_first_annot(ctx, pdfpage); annot; annot = pdf_next_annot(ctx, annot)) {
+                int annotType = pdf_annot_type(ctx, annot);
+
+                bool isTargetType = false;
+                if (annotType == PDF_ANNOT_HIGHLIGHT && d->chkHighlight)
+                    isTargetType = true;
+                else if (annotType == PDF_ANNOT_UNDERLINE && d->chkUnderline)
+                    isTargetType = true;
+                else if (annotType == PDF_ANNOT_SQUIGGLY && d->chkSquiggly)
+                    isTargetType = true;
+                else if (annotType == PDF_ANNOT_STRIKE_OUT && d->chkStrikeOut)
+                    isTargetType = true;
+                if (!isTargetType) {
+                    continue;
+                }
+
+                if (annotType == PDF_ANNOT_WIDGET) {
+                    continue;
+                }
+
+                const char* author = pdf_annot_author(ctx, annot);
+                if (author && str::StartsWith(Str(author), StrL("TumatraPDF-Flashcard"))) {
+                    continue;
+                }
+
+                RectF bounds;
+                Vec<RectF> rects;
+                bool ok = false;
+                fz_try(ctx) {
+                    fz_rect rect = pdf_bound_annot(ctx, annot);
+                    bounds = RectF(PointF(rect.x0, rect.y0), PointF(rect.x1, rect.y1));
+
+                    int nQuads = pdf_annot_quad_point_count(ctx, annot);
+                    for (int i = 0; i < nQuads; i++) {
+                        fz_quad q = pdf_annot_quad_point(ctx, annot, i);
+                        fz_rect qr = fz_rect_from_quad(q);
+                        rects.Append(RectF(PointF(qr.x0, qr.y0), PointF(qr.x1, qr.y1)));
+                    }
+                    if (len(rects) == 0) {
+                        rects.Append(bounds);
+                    }
+                    ok = true;
+                }
+                fz_catch(ctx) {
+                    fz_report_error(ctx);
+                }
+                if (!ok) {
+                    continue;
+                }
+
+                // Dedup against existing flashcards
+                bool dup = false;
+                for (int j = 0; j < len(tab->flashcard.cards); j++) {
+                    const Flashcard& ec = tab->flashcard.cards[j];
+                    if (FlashcardCardPageBoundsMatch(ec, pageNo, bounds)) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (dup) {
+                    continue;
+                }
+
+                // Intra-run dedup
+                for (const SeenBounds& sb : seenThisRun) {
+                    if (sb.pageNo == pageNo && sb.bounds.x == bounds.x && sb.bounds.y == bounds.y &&
+                        sb.bounds.dx == bounds.dx && sb.bounds.dy == bounds.dy) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (dup) {
+                    continue;
+                }
+
+                // Create the flashcard Highlight annotation with identical quad points
+                Annotation* newAnnot = FlashcardCreateHighlightAnnot(engine, pageNo, rects, 0, 2);
+                if (newAnnot) {
+                    created++;
+                    seenThisRun.Append({pageNo, bounds});
+                    // Mark as modified (same pattern as FlashcardCreateHighlightAnnot / CmdFlashcardAdd)
+                    MarkNotificationAsModified(epdf, newAnnot);
+                }
+            }
+
             fz_drop_page(ctx, page);
+        }
+        fz_catch(ctx) {
+            fz_report_error(ctx);
+            if (page) fz_drop_page(ctx, page);
             continue;
         }
-
-        for (pdf_annot* annot = pdf_first_annot(ctx, pdfpage); annot; annot = pdf_next_annot(ctx, annot)) {
-            int annotType = pdf_annot_type(ctx, annot);
-
-            bool isTargetType = false;
-            if (annotType == PDF_ANNOT_HIGHLIGHT && d->chkHighlight)
-                isTargetType = true;
-            else if (annotType == PDF_ANNOT_UNDERLINE && d->chkUnderline)
-                isTargetType = true;
-            else if (annotType == PDF_ANNOT_SQUIGGLY && d->chkSquiggly)
-                isTargetType = true;
-            else if (annotType == PDF_ANNOT_STRIKE_OUT && d->chkStrikeOut)
-                isTargetType = true;
-            if (!isTargetType) {
-                continue;
-            }
-
-            if (annotType == PDF_ANNOT_WIDGET) {
-                continue;
-            }
-
-            const char* author = pdf_annot_author(ctx, annot);
-            if (author && str::StartsWith(Str(author), StrL("TumatraPDF-Flashcard"))) {
-                continue;
-            }
-
-            RectF bounds;
-            Vec<RectF> rects;
-            bool ok = false;
-            fz_try(ctx) {
-                fz_rect rect = pdf_bound_annot(ctx, annot);
-                bounds = RectF(PointF(rect.x0, rect.y0), PointF(rect.x1, rect.y1));
-
-                int nQuads = pdf_annot_quad_point_count(ctx, annot);
-                for (int i = 0; i < nQuads; i++) {
-                    fz_quad q = pdf_annot_quad_point(ctx, annot, i);
-                    fz_rect qr = fz_rect_from_quad(q);
-                    rects.Append(RectF(PointF(qr.x0, qr.y0), PointF(qr.x1, qr.y1)));
-                }
-                if (len(rects) == 0) {
-                    rects.Append(bounds);
-                }
-                ok = true;
-            }
-            fz_catch(ctx) {
-                fz_report_error(ctx);
-            }
-            if (!ok) {
-                continue;
-            }
-
-            // Dedup against existing flashcards
-            bool dup = false;
-            for (int j = 0; j < len(tab->flashcard.cards); j++) {
-                const Flashcard& ec = tab->flashcard.cards[j];
-                if (FlashcardCardPageBoundsMatch(ec, pageNo, bounds)) {
-                    dup = true;
-                    break;
-                }
-            }
-            if (dup) {
-                continue;
-            }
-
-            // Intra-run dedup
-            for (const SeenBounds& sb : seenThisRun) {
-                if (sb.pageNo == pageNo && sb.bounds.x == bounds.x && sb.bounds.y == bounds.y &&
-                    sb.bounds.dx == bounds.dx && sb.bounds.dy == bounds.dy) {
-                    dup = true;
-                    break;
-                }
-            }
-            if (dup) {
-                continue;
-            }
-
-            // Create the flashcard Highlight annotation with identical quad points
-            Annotation* newAnnot = FlashcardCreateHighlightAnnot(engine, pageNo, rects, 0, 2);
-            if (newAnnot) {
-                created++;
-                seenThisRun.Append({pageNo, bounds});
-                // Mark as modified (same pattern as FlashcardCreateHighlightAnnot / CmdFlashcardAdd)
-                MarkNotificationAsModified(epdf, newAnnot);
-            }
-        }
-
-        fz_drop_page(ctx, page);
     }
 
     if (created > 0) {

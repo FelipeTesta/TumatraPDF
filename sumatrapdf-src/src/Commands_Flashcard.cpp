@@ -2102,7 +2102,13 @@ bool HandleCommandFlashcard(MainWindow* win, int cmd) {
                 EngineBase* engine = e.tab->GetEngine();
                 EngineMupdf* mupdfEngine = AsEngineMupdf(engine);
                 if (mupdfEngine) {
-                    FlashcardSetCardStars(mupdfEngine, card, 0);
+                    if (!FlashcardSetCardStars(mupdfEngine, card, 0)) {
+                        logf("[fc] CmdFlashcardStars0 - FAILED to set stars on card %d\n", e.cardIdx);
+                        // In-memory card.stars was NOT changed (setter only updates on full success)
+                        // Show error to user
+                        MessageBoxW(win->hwndCanvas, L"Failed to save star level. The document may be read-only or the annotation was lost.", L"TumatraPDF", MB_OK | MB_ICONWARNING);
+                        return true;
+                    }
                 }
                 FlashcardSidebarPopulate(win);
                 FlashcardToolbarUpdateState(win);
@@ -2122,7 +2128,11 @@ bool HandleCommandFlashcard(MainWindow* win, int cmd) {
                 EngineBase* engine = e.tab->GetEngine();
                 EngineMupdf* mupdfEngine = AsEngineMupdf(engine);
                 if (mupdfEngine) {
-                    FlashcardSetCardStars(mupdfEngine, card, 1);
+                    if (!FlashcardSetCardStars(mupdfEngine, card, 1)) {
+                        logf("[fc] CmdFlashcardStars1 - FAILED to set stars on card %d\n", e.cardIdx);
+                        MessageBoxW(win->hwndCanvas, L"Failed to save star level. The document may be read-only or the annotation was lost.", L"TumatraPDF", MB_OK | MB_ICONWARNING);
+                        return true;
+                    }
                 }
                 FlashcardSidebarPopulate(win);
                 FlashcardToolbarUpdateState(win);
@@ -2142,7 +2152,11 @@ bool HandleCommandFlashcard(MainWindow* win, int cmd) {
                 EngineBase* engine = e.tab->GetEngine();
                 EngineMupdf* mupdfEngine = AsEngineMupdf(engine);
                 if (mupdfEngine) {
-                    FlashcardSetCardStars(mupdfEngine, card, 2);
+                    if (!FlashcardSetCardStars(mupdfEngine, card, 2)) {
+                        logf("[fc] CmdFlashcardStars2 - FAILED to set stars on card %d\n", e.cardIdx);
+                        MessageBoxW(win->hwndCanvas, L"Failed to save star level. The document may be read-only or the annotation was lost.", L"TumatraPDF", MB_OK | MB_ICONWARNING);
+                        return true;
+                    }
                 }
                 FlashcardSidebarPopulate(win);
                 FlashcardToolbarUpdateState(win);
@@ -2162,7 +2176,11 @@ bool HandleCommandFlashcard(MainWindow* win, int cmd) {
                 EngineBase* engine = e.tab->GetEngine();
                 EngineMupdf* mupdfEngine = AsEngineMupdf(engine);
                 if (mupdfEngine) {
-                    FlashcardSetCardStars(mupdfEngine, card, 3);
+                    if (!FlashcardSetCardStars(mupdfEngine, card, 3)) {
+                        logf("[fc] CmdFlashcardStars3 - FAILED to set stars on card %d\n", e.cardIdx);
+                        MessageBoxW(win->hwndCanvas, L"Failed to save star level. The document may be read-only or the annotation was lost.", L"TumatraPDF", MB_OK | MB_ICONWARNING);
+                        return true;
+                    }
                 }
                 FlashcardSidebarPopulate(win);
                 FlashcardToolbarUpdateState(win);
