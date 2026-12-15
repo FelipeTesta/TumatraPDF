@@ -10,8 +10,10 @@
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { EXE, ROOT, cmdId, runStandalone, tmpPath } from "./util";
-import { getClassName, getFocusedHwnd, getWindowText, postMessage, sleep, waitForTopWindow } from "./winapi";
-import { FRAME_CLASS, sendCommand } from "./win-automation";
+import { getClassName, getFocusedHwnd, getWindowText, postMessage, sleep, waitForTopWindow, waitForChildWindow } from "./winapi";
+import { FRAME_CLASS, sendCommand, CANVAS_CLASS } from "./win-automation";
+import { ControlCommand } from "../cmd/control.ts";
+import { launchApp } from "./harness/app.ts";
 
 const WM_KEYDOWN = 0x0100;
 const WM_CHAR = 0x0102;
@@ -19,7 +21,6 @@ const VK_RETURN = 0x0d;
 const VK_UP = 0x26;
 const VK_RIGHT = 0x27;
 const VK_DOWN = 0x28;
-const CANVAS_CLASS = "SUMATRA_PDF_CANVAS";
 const nFiles = 6;
 
 function makeAppDir(name: string): string {
@@ -36,40 +37,65 @@ function makeAppDir(name: string): string {
     writeFileSync(
         join(dir, "TumatraPDF-settings.txt"),
         `UiLanguage = en\nCheckForUpdates = false\nRestoreSession = false\nRememberOpenedFiles = true\n` +
-            `HomePageViewMode = thumbnails\nFileStates [\n${states.join("\n")}\n]\n`,
+            `ShowStartPage = true\nHomePageViewMode = list\nFileStates [\n${states.join("\n")}\n]\n`,
     );
     return dir;
 }
 
-// send a key to whatever has focus, the way Windows delivers it
-async function key(frame: number, vk: number): Promise<void> {
-    postMessage(getFocusedHwnd(frame) || frame, WM_KEYDOWN, vk, 0);
+// send a key to the canvas (home page list), where keyboard navigation is handled
+async function key(canvas: number, vk: number): Promise<void> {
+    postMessage(canvas, WM_KEYDOWN, vk, 0);
     await sleep(500);
 }
 
-async function withHomePage(name: string, fn: (frame: number) => Promise<void>): Promise<void> {
-    const proc = Bun.spawn([EXE, "-appdata", makeAppDir(name)], { stdout: "ignore", stderr: "ignore" });
+// Wait for home page layout cache to be valid by forcing a paint via TestHomeGeometry
+// TestHomeGeometry returns exitCode=0 when cache is valid, exitCode=2 when invalid
+async function waitForHomeLayoutCache(client: any): Promise<void> {
+    for (let i = 0; i < 50; i++) {
+        const result = await client.request(ControlCommand.TestHomeGeometry);
+        // result is an array of decoded values: [exitCode: number, resultString: string]
+        const exitCode = result[0];
+        const msg = result[1] || "";
+        console.log(`TestHomeGeometry attempt ${i}: exitCode=${exitCode}, msg=${msg.substring(0, 200)}`);
+        if (exitCode === 0) {
+            return; // cache is valid
+        }
+        await sleep(200);
+    }
+    throw new Error("Home layout cache did not become valid in time");
+}
+
+async function withHomePage(name: string, fn: (frame: number, canvas: number, client: any) => Promise<void>): Promise<void> {
+    const appDataDir = makeAppDir(name);
+    const app = await launchApp({
+        args: ["-appdata", appDataDir],
+        isolate: false, // we manage appdata ourselves
+    });
     try {
-        const frame = await waitForTopWindow(proc.pid, FRAME_CLASS);
+        const frame = await waitForTopWindow(app.proc.pid, FRAME_CLASS);
         if (!frame) {
             throw new Error("no frame window");
         }
-        await sleep(2500); // home page layout + first paint
-        await fn(frame);
+        const canvas = await waitForChildWindow(frame, CANVAS_CLASS, 5000);
+        if (!canvas) {
+            throw new Error("canvas not found");
+        }
+        // Force paint and wait for layout cache to be valid
+        await waitForHomeLayoutCache(app.client);
+        await fn(frame, canvas, app.client);
     } finally {
-        proc.kill();
-        await proc.exited;
+        await app.close();
         await sleep(300);
     }
 }
 
 export async function testit(): Promise<void> {
     // arrows move the selection and Enter opens it. The first entry is selected
-    // at startup, so two Rights land on the third document
-    await withHomePage("enter", async (frame) => {
-        await key(frame, VK_RIGHT);
-        await key(frame, VK_RIGHT);
-        await key(frame, VK_RETURN);
+    // at startup, so two Downs land on the third document (list view)
+    await withHomePage("enter", async (frame, canvas, client) => {
+        await key(canvas, VK_DOWN);
+        await key(canvas, VK_DOWN);
+        await key(canvas, VK_RETURN);
         await sleep(2500);
         const title = getWindowText(frame);
         if (!title.includes("doc-02.pdf")) {
@@ -79,14 +105,17 @@ export async function testit(): Promise<void> {
 
     // Up from the first row goes to the search box, Down there comes back to the
     // list; then filtering re-selects the first (only) match, so Enter opens it
-    await withHomePage("search", async (frame) => {
-        await key(frame, VK_UP);
+    await withHomePage("search", async (frame, canvas, client) => {
+        await key(canvas, VK_UP);
         let focus = getFocusedHwnd(frame);
         let cls = focus ? getClassName(focus) : "?";
         if (cls !== "Edit") {
             throw new Error(`Up on the first row should focus the search box, focus is '${cls}'`);
         }
-        await key(frame, VK_DOWN);
+        // Down in the search box should move focus to the list (canvas).
+        // The search box's WndProcHomeSearch handles VK_DOWN by setting focus to canvas.
+        // Post to the search box (currently focused), not the canvas.
+        await key(focus, VK_DOWN);
         focus = getFocusedHwnd(frame);
         cls = focus ? getClassName(focus) : "?";
         if (cls !== CANVAS_CLASS) {
@@ -95,7 +124,7 @@ export async function testit(): Promise<void> {
 
         // move off the first entry, then filter down to a single different file:
         // the selection must reset to it
-        await key(frame, VK_RIGHT);
+        await key(canvas, VK_DOWN);
         sendCommand(frame, cmdId("CmdFindFirst")); // focuses the home search box
         await sleep(600);
         const edit = getFocusedHwnd(frame);
@@ -107,8 +136,9 @@ export async function testit(): Promise<void> {
             await sleep(120);
         }
         await sleep(900);
-        await key(frame, VK_DOWN); // search box -> the filtered list
-        await key(frame, VK_RETURN);
+        // Down in the search box (after filtering) should move focus to the list
+        await key(edit, VK_DOWN); // search box -> the filtered list
+        await key(canvas, VK_RETURN);
         await sleep(2500);
         const title = getWindowText(frame);
         if (!title.includes("doc-04.pdf")) {

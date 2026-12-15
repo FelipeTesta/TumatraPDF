@@ -46,6 +46,7 @@
 #include "UpdateCheck.h"
 #include "resource.h"
 #include "Commands.h"
+#include "Toolbar.h"
 #include "Flags.h"
 #include "ChmDump.h"
 #include "ExifDump.h"
@@ -2907,6 +2908,10 @@ ContinueOpenWindow:
         win = CreateAndShowMainWindow();
         if (!win) {
             goto Exit;
+        }
+        if (showStartPage) {
+            win->showHomeOverlay = true;
+            SetToolbarButtonCheckedState(win, CmdOpenHome, true);
         }
     }
     if (len(flags.fileNames) == 0) {

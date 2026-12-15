@@ -7578,6 +7578,10 @@ LRESULT CALLBACK WndProcCanvas(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
 
         case WM_KEYDOWN:
+            // home overlay: route keyboard navigation to WndProcCanvasAbout (issue #1136)
+            if (win->showHomeOverlay) {
+                return WndProcCanvasAbout(win, hwnd, msg, wp, lp);
+            }
             // ESC cancels an in-progress align drag, or discards an applied align
             // preview (resets the page to pristine) so the user can draw a new line.
             if (wp == VK_ESCAPE && gGlobalPrefs->archToolsEnabled && win->archTools.toolMode == 5 && win->AsFixed()) {
