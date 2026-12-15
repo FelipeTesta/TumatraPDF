@@ -94,6 +94,9 @@ export async function testit(): Promise<void> {
   const pdf = tmpPath("fc-focus.pdf");
   fs.copyFileSync(FIXTURE_SRC, pdf);
 
+  // Flake fix: under gate parallel load the app can take >10s to create the
+  // debug control pipe (ENOENT on connect). Increase connect timeout from the
+  // default 10s to 30s. This is a timing race, not a logic bug.
   await withControlledSumatra(
     EXE,
     async (client: ControlClient) => {
@@ -222,6 +225,7 @@ export async function testit(): Promise<void> {
       console.log("\n=== ALL TESTS PASSED ===");
     },
     [pdf],
+    { connectTimeoutMs: 30000 },
   );
 }
 

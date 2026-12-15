@@ -98,7 +98,11 @@ async function runState(name: string, activeGroup: string, groups: { name: strin
     if (!btn) {
       throw new Error(`${name}: tab group button id ${K_TAB_GROUP_BTN_ID} not found`);
     }
-    const btnRc = getWindowRect(btn);
+
+    // Flake fix: the toolbar button may not have laid out yet (zero height rect)
+    // under parallel gate load. Poll for a valid rect (height > 0) with a bounded
+    // retry instead of a fixed sleep. This is a timing race, not a logic bug.
+    const btnRc = await waitForValidButtonRect(frame, btn);
     const frameRc = getWindowRect(frame);
     console.log(`${name}: button hwnd=0x${btn.toString(16)} rect=${JSON.stringify(btnRc)}`);
 
@@ -138,6 +142,21 @@ async function runState(name: string, activeGroup: string, groups: { name: strin
     // Release the app-run lock
     releaseTestRunLock();
   }
+}
+
+// Wait for the tab group button to have a valid rect (height > 0).
+// Under parallel gate load the toolbar layout can lag behind frame creation.
+// Bounded poll: up to 20 attempts x 100ms = 2s total.
+async function waitForValidButtonRect(frame: number, btn: number, maxAttempts = 20): Promise<{ left: number; top: number; right: number; bottom: number }> {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const rc = getWindowRect(btn);
+    if (rc.bottom - rc.top > 0) {
+      return rc;
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  // Final attempt - return whatever we have (will fail the assertion if still invalid)
+  return getWindowRect(btn);
 }
 
 // Flash evidence: toggle synced<->unsynced via the control pipe and capture the
