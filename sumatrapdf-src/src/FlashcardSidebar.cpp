@@ -289,7 +289,7 @@ static void FcListDrawItem(MainWindow* win, const DRAWITEMSTRUCT* dis) {
         DrawTextW(dis->hDC, buf, (int)n, &rc, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
     }
 
-    TempStr starTxt = fmt("%d/3", row.stars);
+    TempStr starTxt = fmt("%d", row.stars);
     RECT rcStar{dis->rcItem.left + cols.xStarR - 50, dis->rcItem.top, dis->rcItem.left + cols.xStarR, dis->rcItem.bottom};
     WStr starW = ToWStrTemp(starTxt);
     DrawTextW(dis->hDC, starW.s, len(starW), &rcStar, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
@@ -339,7 +339,7 @@ static LRESULT CALLBACK WndProcListaHeader(HWND hwnd, UINT msg, WPARAM wp, LPARA
                 RECT rcCol{rc.left, rc.top, rc.right, rc.bottom};
                 UINT fmt = DT_SINGLELINE | DT_VCENTER;
                 if (rightAlign) {
-                    rcCol.left = xRightOrLeft - 70;
+                    rcCol.left = xRightOrLeft - 50;
                     rcCol.right = xRightOrLeft;
                     fmt |= DT_RIGHT;
                 } else {
