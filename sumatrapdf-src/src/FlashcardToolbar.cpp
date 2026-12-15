@@ -125,8 +125,17 @@ static LRESULT CALLBACK FlashcardReBarSubclassProc(HWND hWnd, UINT uMsg, WPARAM 
                     }
                     custDraw->clrText = col;
                     SetTextColor(custDraw->nmcd.hdc, col);
-                    // For the Ranking label, we want POSTPAINT but NO background wipe
-                    return (isTextBtn || isRankingLabel) ? CDRF_NEWFONT | CDRF_NOTIFYPOSTPAINT : CDRF_NEWFONT;
+                    if (isRankingLabel) {
+                        // The label is painted by our own POSTPAINT (left-aligned).
+                        // CDRF_SKIPDEFAULT stops comctl from painting the item's
+                        // DEFAULT text too - the default centers it, so without this
+                        // the word "Ranking" appeared TWICE (the owner reported it
+                        // three times). Keep the POSTPAINT notification so our
+                        // single, left-aligned painting still happens.
+                        return CDRF_SKIPDEFAULT | CDRF_NEWFONT | CDRF_NOTIFYPOSTPAINT;
+                    }
+                    // For the text buttons, we want POSTPAINT but NO background wipe
+                    return isTextBtn ? CDRF_NEWFONT | CDRF_NOTIFYPOSTPAINT : CDRF_NEWFONT;
                 }
                 case CDDS_ITEMPOSTPAINT: {
                     HWND hwndToolbar = custDraw->nmcd.hdr.hwndFrom;
