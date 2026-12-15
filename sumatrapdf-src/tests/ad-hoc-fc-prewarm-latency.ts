@@ -227,8 +227,7 @@ async function runMeasurement(
   pdfPath: string,
   docName: string,
   isReal: boolean,
-  existingCardCount: number,
-): Promise<{ rs: ReturnType<typeof stat>; ts: ReturnType<typeof stat>; ns: ReturnType<typeof stat>; hits: number; totalNav: number; rated: number; cardCount: number; pageCount: number } | null> {
+): Promise<{ rs: ReturnType<typeof stat>; ts: ReturnType<typeof stat>; ns: ReturnType<typeof stat>; hits: number; totalNav: number; rated: number; cardCount: number; annotCards: number; pageCount: number } | null> {
   // Acquire the app-run lock (serializes app runs across all test processes)
   await acquireTestRunLock();
 
@@ -251,6 +250,8 @@ async function runMeasurement(
   let client: ControlClient | undefined;
   let pageCount = 0;
   let cardsToRate = 0;
+  let annotCardCount = 0; // count-only annotation scan (TestFlashcardCount), real mode
+  let foundCards = 0; // cards in the built study order, real mode
   try {
     client = await ControlClient.connect(pipeName, 60000);
     pageCount = await pollPageCount(client);
@@ -276,14 +277,22 @@ async function runMeasurement(
       console.log(`[fc-prewarm-latency] created ${uniq.length} cards on pages ${uniq.join(",")}`);
       await sleep(1000);
     } else {
-      // Real mode: cards already exist in PDF annotations
+      // Real mode: cards already exist in PDF annotations. CmdFlashcardToggle
+      // above already lazy-loaded them (FlashcardEnsureTabCards); cross-check
+      // with the count-only annotation scan (FlashcardCountInDocument via
+      // TestFlashcardCount), which reads author tags without card objects.
       console.log(`[fc-prewarm-latency] [${docName}] loading existing flashcard annotations from PDF...`);
+      const countRes = await client.request(ControlCommand.TestFlashcardCount);
+      annotCardCount = countRes.length >= 2 && typeof countRes[1] === "number" ? (countRes[1] as number) : 0;
+      console.log(
+        `[fc-prewarm-latency] [${docName}] annotation scan (TestFlashcardCount): ${annotCardCount} cards`,
+      );
     }
 
-    // Start study session (this builds the study order from PDF annotations)
+    // Start study session (this builds the study order from PDF annotations;
+    // synchronous over the control pipe, so a short settle is enough)
     await client.request(ControlCommand.TestRunCommand, [cmdId("CmdFlashcardStudy")]);
-    // Real docs can be large (34 MB, 354 pages) - need more time for annotation scan
-    await sleep(isReal ? 15000 : 3000);
+    await sleep(3000);
 
     // Get the actual study order (card count) after study mode starts
     // Poll for study order to be populated (annotation scan can be slow on large docs)
@@ -291,16 +300,25 @@ async function runMeasurement(
     if (isReal) {
       for (let attempt = 0; attempt < 6; attempt++) {
         const orderResult = await client.request(ControlCommand.TestFlashcardFilterDumpOrder);
-        // orderResult: [ok, list of [filePath, cardIdx]...]
-        if (orderResult.length >= 2 && Array.isArray(orderResult[1])) {
-          totalCards = (orderResult[1] as any[]).length;
-        }
+        // TestFlashcardFilterDumpOrder returns ONLY a list (no ok int):
+        // decoded shape is [entries] — entries at index 0, NOT [ok, entries].
+        // (Reading index 1 here was the bug: always 0 -> silent N/A.)
+        const entries = Array.isArray(orderResult[0])
+          ? (orderResult[0] as any[])
+          : Array.isArray(orderResult[1])
+            ? (orderResult[1] as any[])
+            : [];
+        totalCards = entries.length;
         if (totalCards > 0) break;
         console.log(`[fc-prewarm-latency] [${docName}] waiting for flashcard annotations... attempt ${attempt + 1}/6`);
         await sleep(5000);
       }
+      foundCards = totalCards;
       if (totalCards === 0) {
-        console.log(`[fc-prewarm-latency] [${docName}] no flashcard annotations found after polling — SKIPPING`);
+        console.log(
+          `[fc-prewarm-latency] [${docName}] NOT MEASURED: study order empty after polling ` +
+            `(annotation scan found ${annotCardCount} cards; study order filters new/due only) — FAILING this document`,
+        );
         return null;
       }
       cardsToRate = Math.min(NCARDS, totalCards);
@@ -374,7 +392,17 @@ async function runMeasurement(
   const ts = stat(totalMs);
   const ns = stat(navMs);
 
-  return { rs, ts, ns, hits, totalNav: cachedVals.length, rated, cardCount: isReal ? existingCardCount : NCARDS, pageCount };
+  return {
+    rs,
+    ts,
+    ns,
+    hits,
+    totalNav: cachedVals.length,
+    rated,
+    cardCount: isReal ? foundCards : NCARDS,
+    annotCards: isReal ? annotCardCount : NCARDS,
+    pageCount,
+  };
 }
 
 export async function testit(): Promise<void> {
@@ -388,6 +416,7 @@ export async function testit(): Promise<void> {
       // fall through to synthetic
     } else {
       let anyMeasured = false;
+      const failures: string[] = [];
       for (const docPath of realDocs) {
         const docName = path.basename(docPath);
         const docSize = fs.statSync(docPath).size;
@@ -395,37 +424,52 @@ export async function testit(): Promise<void> {
         const tmpPdf = copyRealDocToTmp(docPath);
         console.log(`[fc-prewarm-latency] === REAL DOC: ${docName} (${(docSize / 1024 / 1024).toFixed(1)} MB) ===`);
         try {
-          const result = await runMeasurement(tmpPdf, docName, true, 0); // existingCardCount read inside
-          if (result) {
-            anyMeasured = true;
-            const { rs, ts, ns, hits, totalNav, rated, cardCount, pageCount } = result;
-            console.log(`[fc-prewarm-latency] [${docName}] --- log analysis ---`);
-            console.log(`[fc-prewarm-latency] [${docName}] doc: ${docName}, size: ${(docSize / 1024 / 1024).toFixed(1)} MB, pages: ${pageCount}, cards: ${cardCount}`);
-            console.log(`[fc-prewarm-latency] [${docName}] rerender p50=${rs.p50} p90=${rs.p90} max=${rs.max} (n=${rs.n}) — ASSERTED < ${RERENDER_P50_MS}ms`);
-            console.log(`[fc-prewarm-latency] [${docName}] rating  p50=${ts.p50} p90=${ts.p90} max=${ts.max} (n=${ts.n}) — REPORTED`);
-            console.log(`[fc-prewarm-latency] [${docName}] nav     p50=${ns.p50} p90=${ns.p90} max=${ns.max} (n=${ns.n}) — REPORTED`);
-            console.log(`[fc-prewarm-latency] [${docName}] warm hit ratio: ${hits}/${totalNav} = ${totalNav > 0 ? ((hits / totalNav) * 100).toFixed(1) : 0}% — REPORTED`);
-            console.log(`[fc-prewarm-latency] [${docName}] cards rated: ${rated}/${Math.min(NCARDS, cardCount)}`);
-            // Assert only rerender p50 for real docs too
-            if (rs.n > 0 && rs.p50 >= RERENDER_P50_MS) {
-              throw new Error(`[${docName}] rerender p50 ${rs.p50}ms >= ${RERENDER_P50_MS}ms (ASSERTED)`);
-            }
+          const result = await runMeasurement(tmpPdf, docName, true);
+          if (!result) {
+            failures.push(`${docName}: NOT MEASURED (empty study order; see annotation-scan line above)`);
+            continue;
+          }
+          anyMeasured = true;
+          const { rs, ts, ns, hits, totalNav, rated, cardCount, annotCards, pageCount } = result;
+          console.log(`[fc-prewarm-latency] [${docName}] --- log analysis ---`);
+          console.log(
+            `[fc-prewarm-latency] [${docName}] doc: ${docName}, size: ${(docSize / 1024 / 1024).toFixed(1)} MB, pages: ${pageCount}, cards: ${cardCount} (annotation scan: ${annotCards})`,
+          );
+          if (typeof rs === "string" || typeof ts === "string" || typeof ns === "string" || rs.n === 0) {
+            failures.push(`${docName}: NOT MEASURED (no [fc][perf] rate lines in log; rated=${rated})`);
+            console.log(`[fc-prewarm-latency] [${docName}] NOT MEASURED: no rate lines (rated=${rated})`);
+            continue;
+          }
+          console.log(`[fc-prewarm-latency] [${docName}] rerender p50=${rs.p50} p90=${rs.p90} max=${rs.max} (n=${rs.n}) — ASSERTED < ${RERENDER_P50_MS}ms`);
+          console.log(`[fc-prewarm-latency] [${docName}] rating  p50=${ts.p50} p90=${ts.p90} max=${ts.max} (n=${ts.n}) — REPORTED`);
+          console.log(`[fc-prewarm-latency] [${docName}] nav     p50=${ns.p50} p90=${ns.p90} max=${ns.max} (n=${ns.n}) — REPORTED`);
+          console.log(`[fc-prewarm-latency] [${docName}] warm hit ratio: ${hits}/${totalNav} = ${totalNav > 0 ? ((hits / totalNav) * 100).toFixed(1) : 0}% — REPORTED`);
+          console.log(`[fc-prewarm-latency] [${docName}] cards rated: ${rated}/${Math.min(NCARDS, cardCount)}`);
+          // Assert only rerender p50 for real docs too (collected, thrown after all docs)
+          if (rs.p50 >= RERENDER_P50_MS) {
+            failures.push(`[${docName}] rerender p50 ${rs.p50}ms >= ${RERENDER_P50_MS}ms (ASSERTED)`);
           }
         } catch (e) {
           console.error(`[fc-prewarm-latency] [${docName}] FAILED: ${(e as Error).message}`);
+          failures.push(`${docName}: FAILED ${(e as Error).message}`);
           // Continue with next document
         }
       }
       if (!anyMeasured) {
-        console.log("[fc-prewarm-latency] REAL MODE: no documents had measurable flashcards");
+        failures.push("no real document produced measurements");
       }
       console.log("[fc-prewarm-latency] REAL MODE complete");
+      // Fail loud: a real document that yields no metrics is a FAILED
+      // measurement, never a silent N/A pass (the old index-1 parse bug).
+      if (failures.length > 0) {
+        throw new Error(`real-mode measurement failed:\n  - ${failures.join("\n  - ")}`);
+      }
       return;
     }
   }
 
   // SYNTHETIC MODE (default): generate blank PDF, create cards, measure
-  await runMeasurement(fixturePdf(), "synthetic", false, 0);
+  await runMeasurement(fixturePdf(), "synthetic", false);
   console.log("[fc-prewarm-latency] SYNTHETIC MODE complete");
 }
 
