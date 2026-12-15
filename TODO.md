@@ -285,6 +285,16 @@ Toolbar replacing the redundant "Flashcards" title at the top of the List panel;
 
 **The rule:** the consolidation must NOT weaken any assertion - each group's probe must still FAIL on the old code for the bug it was written for (the fail-before survives the merge).
 
+## Test suite consolidation (fewer app launches)
+
+- [ ] **Consolidate the probes into fewer app launches** — for the next release (v1.0.26). Status: phase-1 audit + plan DONE (artifacts: `%TEMP%\opencode\artifacts\test-consolidation\phase1\research.md` + `plan.md`; Lemma `m60d7693d431d`).
+
+**The audit:** the suite launches the app **55 times** today (the 17-test gate suite + the 6-7 release probes + the 81-test regression suite). The hotspots: `ad-hoc-fc-chapter-label.ts` (4 launches), `ad-hoc-eta-vs-chapter-overlay.ts` (3), the bookmark/align group (2 each). The plan: **8 consolidation groups** (the first = the flashcard toolbar / study / chapter / filter — it saves 7 launches and is the lowest risk) + **9 tests that must stay alone** (they need a FRESH app: the first paint, the startup, the settings load, the session restore). The estimated saving: **~35 launches (64%, ~105-175 s)**.
+
+**The risks + the mitigations:** the state leakage between the checks in one instance (the explicit reset commands + a fresh fixture copy per check that mutates) and the failure attribution (the per-check named logging + a try/catch aggregation so one failure does not hide the others). The fail-before must survive the consolidation (the group probe still detects the bug it was written for).
+
+**The community's methods (the research):** Playwright's test FIXTURES + SCOPES (a worker-scoped fixture, a test-scoped context: reuse the browser, fresh context per test) · pytest's session/module-scoped fixtures · xUnit's `IClassFixture` + `ICollectionFixture` (and JUnit's `@BeforeAll` + `@TestInstance(PER_CLASS)`, NUnit's `[OneTimeSetUp]` + `FixtureLifeCycle`) · Selenium's "fresh browser per test, never share the state" · the Test Context / Screenplay / Page Object patterns (and their dangers) · Cucumber's Scenario vs Scenario Outline · the measurement rule: the same assertions, fewer launches.
+
 ## Stats
 
 - [ ] Future feature (user spec): per-book `book_stats` button on the right side of each book row in Home stats, opening a per-book info window:
