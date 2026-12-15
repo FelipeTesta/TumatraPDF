@@ -10,7 +10,7 @@ import { ControlClient, ControlCommand } from "../cmd/control.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-async function testit(): Promise<void> {
+export async function testit(): Promise<void> {
   // Build the app
   await buildApp({ silent: true });
 

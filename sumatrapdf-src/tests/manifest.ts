@@ -46,6 +46,7 @@ const OVERRIDES: Record<string, Partial<TestEntry>> = {
   "before-release": { kind: "tool", tags: ["tool", "runner"] },
   latex: { kind: "tool", tags: ["tool", "runner", "latex"] },
   "lint-command-ids": { kind: "tool", tags: ["tool", "lint"] },
+  "lint-fz-try": { kind: "tool", tags: ["tool", "lint"] },
   "lint-mingw-sources": { kind: "tool", tags: ["tool", "lint"] },
 
   // Make-fixture helpers
@@ -53,6 +54,7 @@ const OVERRIDES: Record<string, Partial<TestEntry>> = {
   "issue-3219-make": { kind: "tool", tags: ["tool", "fixture"] },
   "issue-5404-make": { kind: "tool", tags: ["tool", "fixture"] },
   "issue-chm-lzx-make": { kind: "tool", tags: ["tool", "fixture"] },
+  "gen-autoroller-grid": { kind: "tool", tags: ["tool", "fixture"] },
 
   // Non-prefixed test files (component by default)
   "combining-mark-first": { kind: "component", tags: ["component"] },
@@ -305,6 +307,7 @@ export const SUITES = {
   // Regression: all tests currently in all.ts (78 tests)
   regression: [
     "lint-command-ids.ts",
+    "lint-fz-try.ts",
     "lint-mingw-sources.ts",
     "combining-mark-first.ts",
     "issue-1106.ts",

@@ -7,6 +7,14 @@ English + caveman. Single source for test practices.
 | Layer | Name         | Scope                                   | Budget         |
 | ----- | ------------ | --------------------------------------- | -------------- |
 | L0    | Static       | lint, typecheck, generated code checks  | <30s           |
+
+### L0 Static Lints
+
+| Lint | File | Purpose |
+| ---- | ---- | ------- |
+| `lint-command-ids` | `tests/lint-command-ids.ts` | Forbids hardcoded command IDs in tests; must use `cmdId("CmdName")` |
+| `lint-mingw-sources` | `tests/lint-mingw-sources.ts` | Ensures mingw cross-compile source list matches premake |
+| `lint-fz-try` | `tests/lint-fz-try.ts` | Catches MuPDF `fz_try` blocks with early `return` that skips the error-stack pop (the `fz_do_caught` condition). The MuPDF contract: `fz_try` pushes the error stack; `fz_catch` pops it as the CONDITION of a separate `if (fz_do_caught(ctx))`. Any `return` inside the `fz_try` body BEFORE that `if` leaves the stack pushed → assert at context drop. Safe: `continue`/`break` (catch `if` still evaluated), `return` inside `fz_catch` block (pop already happened), `return` inside nested lambda (exits lambda, not function). Runs in regression suite. |
 | L1    | Unit         | C++ test_util.exe (1,309 assertions)    | <2min          |
 | L2    | Component    | Bun tests via control pipe, no UI       | <5min each     |
 | L3    | UI           | Bun tests with window automation        | <10min each    |
