@@ -4,7 +4,7 @@ Per-version changelog for TumatraPDF — new functions + bug fixes, newest first
 Feature details live in [README.md](README.md); full per-session development
 history in [LOG.md](LOG.md).
 
-## v1.0.25 (2026-12-12)
+## v1.0.25 (2026-12-15)
 
 - **Autoroller (new):** a second reading mode next to Auto-scroll. A horizontal line descends across the screen while the continuation of what you are reading is revealed above it — the page itself does not move, so there is no screen-scroll vertigo and it works better on e-readers. Right-click the Auto-scroll button to switch between Auto-scroll and Autoroller; the same F9/F7/F8/Ctrl keys and the same speed apply, the ETA follows the remaining content, and the gap between the line and the revealed content is set in the Trim Config dialog.
 - **The Filter shows the real card count** of every document of the session when you turn on Session study — the documents whose cards were never loaded are counted too (a cross-page cloze counts as one card).
