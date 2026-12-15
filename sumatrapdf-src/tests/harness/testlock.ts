@@ -46,7 +46,7 @@ function isPidRunning(pid: number): boolean {
   }
 }
 
-export async function acquireTestRunLock(timeoutMs = 10 * 60 * 1000): Promise<void> {
+export async function acquireTestRunLock(timeoutMs = 30 * 60 * 1000): Promise<void> {
   const start = Date.now();
   let loggedWaiting = false;
   while (Date.now() - start < timeoutMs) {
