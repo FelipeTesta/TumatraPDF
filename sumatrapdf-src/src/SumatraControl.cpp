@@ -2173,13 +2173,18 @@ static void ExecuteControlRequest(ControlRequest* req) {
 
         case ControlCmd::TestCreateFlashcard: {
             // Create a test flashcard at a specific page.
-            // Request: int32 pageNo
+            // Request: int32 pageNo, optional int32 stars (default 2), optional int64 groupToken (default 0 = single-page)
             // Response: int32 ok (1 = created, 0 = error), int64 key (the card key)
             i32 pageNo = 0;
             if (!IntArg(req, 0, pageNo)) {
                 AppendError(req, "TestCreateFlashcard expects int pageNo");
                 break;
             }
+            i32 stars = 2; // default
+            IntArg(req, 1, stars); // optional
+            i32 groupTokenInt = 0; // default = single-page card
+            IntArg(req, 2, groupTokenInt); // optional
+            u64 groupToken = (u64)groupTokenInt;
             if (len(gWindows) == 0) {
                 AppendError(req, "TestCreateFlashcard no-window");
                 break;
@@ -2219,8 +2224,7 @@ static void ExecuteControlRequest(ControlRequest* req) {
             sTestCardOffset++;
             Vec<RectF> rects;
             rects.Append(rect);
-            u64 groupToken = 0; // single-page card
-            Annotation* annot = FlashcardCreateHighlightAnnot(engine, pageNo, rects, groupToken, 2);
+            Annotation* annot = FlashcardCreateHighlightAnnot(engine, pageNo, rects, groupToken, stars);
             if (!annot) {
                 AppendError(req, "TestCreateFlashcard failed to create annotation");
                 break;
