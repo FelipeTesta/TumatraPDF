@@ -615,6 +615,246 @@ export async function testit(): Promise<void> {
       console.log("[TEST22] PASS: Ranking group of 3 star buttons is the LAST group at the far right");
 
       // ============================================================
+      // TEST 42: RANKING TITLE IS A PLAIN LABEL (not a toolbar button)
+      // painted exactly once, immediately left of Stars1, unclipped,
+      // and pixel-identical on hover (no hot/pressed button state).
+      // ============================================================
+      console.log("[TEST42] Ranking title is a plain label (once, adjacent, unclipped, no hover)");
+      {
+        const wa = await import("./winapi");
+        const tops: number[] = [];
+        wa.enumWindows((h: number) => {
+          tops.push(h);
+          return true;
+        });
+        let frame = 0;
+        for (const h of tops) {
+          if (wa.getClassName(h) === "SUMATRA_PDF_FRAME" && wa.getWindowTextFull(h).includes("fc-ranking-format.pdf")) {
+            frame = h;
+            break;
+          }
+        }
+        assert(frame !== 0, "TEST42: main frame not found");
+        // BFS over all descendants (the flashcard toolbar is a grandchild:
+        // frame -> rebar -> toolbar, so direct children are not enough)
+        const seen = new Set<number>([frame]);
+        const kids: number[] = [];
+        const queue: number[] = [frame];
+        while (queue.length > 0) {
+          const parent = queue.shift()!;
+          const direct: number[] = [];
+          wa.enumChildWindows(parent, (h: number) => {
+            direct.push(h);
+            return true;
+          });
+          for (const h of direct) {
+            if (!seen.has(h)) {
+              seen.add(h);
+              kids.push(h);
+              queue.push(h);
+            }
+          }
+        }
+        const classCensus = new Map<string, number>();
+        let tb = 0;
+        for (const h of kids) {
+          const c = wa.getClassName(h);
+          classCensus.set(c, (classCensus.get(c) ?? 0) + 1);
+          if (c === "ToolbarWindow32") {
+            const n = wa.toolbarButtonCount(h);
+            console.log(`[TEST42] toolbar descendant hwnd=${h} buttons=${n}`);
+            // Identify the flashcard toolbar by button count (17 per the
+            // TEST22 control list); toolbarButtonCmdId reads 0 cross-process.
+            if (n === 17 && tb === 0) {
+              tb = h;
+            }
+          }
+        }
+        console.log(`[TEST42] descendants=${kids.length} classes=${JSON.stringify(Object.fromEntries(classCensus))} tb=${tb}`);
+        assert(tb !== 0, "TEST42: flashcard toolbar not found");
+        const nBtn = wa.toolbarButtonCount(tb);
+        console.log(`[TEST42] tbClient=${JSON.stringify(wa.getClientRect(tb))} tbWindow=${JSON.stringify(wa.getWindowRect(tb))}`);
+        // winapi's TB_GETITEMRECT (0x44f) is not the documented message
+        // (WM_USER+29 = 0x41d) and its zero-check misses bigint 0, so read
+        // item rects with a probe-local SendMessageW FFI.
+        const ffi = await import("bun:ffi");
+        const u32 = ffi.dlopen("user32", {
+          SendMessageW: {
+            args: [ffi.FFIType.u64, ffi.FFIType.u32, ffi.FFIType.u64, ffi.FFIType.i64],
+            returns: ffi.FFIType.i64,
+          },
+        });
+        // TB_GETITEMRECT returns FALSE for every index on this toolbar
+        // (the s36-ax layout trap documented in FlashcardToolbarCreate),
+        // so position/once/clip are measured from captured pixels below.
+        console.log(`[TEST42] buttons=${nBtn} tb=${tb} (pixel measurement, TB_GETITEMRECT unavailable)`);
+
+        let cap = wa.captureWindowPixels(tb);
+        for (let attempt = 0; attempt < 8 && cap === null; attempt++) {
+          await sleep(250);
+          cap = wa.captureWindowPixels(tb);
+        }
+        assert(cap !== null, "TEST42: toolbar pixel capture failed");
+        const tw = cap!.w;
+        const data = cap!.data;
+        const pxAt = (d: Uint8Array, x: number, y: number): number[] => {
+          const o = (y * tw + x) * 4;
+          return [d[o], d[o + 1], d[o + 2]];
+        };
+        const th = cap!.h;
+        const bgPx = pxAt(data, 1, 1);
+        const isInk = (x: number, y: number): boolean => {
+          const [r, g, b] = pxAt(data, x, y);
+          return Math.abs(r - bgPx[0]) + Math.abs(g - bgPx[1]) + Math.abs(b - bgPx[2]) > 60;
+        };
+        // Segment ink into text bands (split on >=3 empty rows), then into
+        // button groups per band (split on >=4 empty columns = button
+        // padding). Reading order (band asc, x asc) = toolbar button order,
+        // so the last 4 groups are [Ranking, Stars1, Stars2, Stars3].
+        interface InkGroup {
+          band: number;
+          l: number;
+          r: number;
+          t: number;
+          b: number;
+        }
+        const rowHasInk: boolean[] = [];
+        for (let y = 0; y < th; y++) {
+          let has = false;
+          for (let x = 0; x < tw && !has; x++) has = isInk(x, y);
+          rowHasInk.push(has);
+        }
+        const bands: { t: number; b: number }[] = [];
+        {
+          let start = -1;
+          let empty = 0;
+          for (let y = 0; y < th; y++) {
+            if (rowHasInk[y]) {
+              if (start < 0) start = y;
+              empty = 0;
+            } else if (start >= 0) {
+              empty++;
+              if (empty >= 3) {
+                bands.push({ t: start, b: y - empty });
+                start = -1;
+                empty = 0;
+              }
+            }
+          }
+          if (start >= 0) bands.push({ t: start, b: th - 1 });
+        }
+        const groups: InkGroup[] = [];
+        bands.forEach((band, bi) => {
+          let gStart = -1;
+          let gEnd = -1;
+          let empty = 0;
+          const colHas = (x: number): boolean => {
+            for (let y = band.t; y <= band.b; y++) if (isInk(x, y)) return true;
+            return false;
+          };
+          for (let x = 0; x < tw; x++) {
+            if (colHas(x)) {
+              if (gStart < 0) gStart = x;
+              gEnd = x;
+              empty = 0;
+            } else if (gStart >= 0) {
+              empty++;
+              if (empty >= 4) {
+                groups.push({ band: bi, l: gStart, r: gEnd, t: band.t, b: band.b });
+                gStart = -1;
+                gEnd = -1;
+                empty = 0;
+              }
+            }
+          }
+          if (gStart >= 0) groups.push({ band: bi, l: gStart, r: gEnd, t: band.t, b: band.b });
+        });
+        // precise ink bbox inside each of the last 4 groups
+        const bboxOf = (g: InkGroup): { l: number; r: number; t: number; b: number; count: number } => {
+          let l = g.r;
+          let r = g.l;
+          let t = g.b;
+          let b = g.t;
+          let count = 0;
+          for (let y = g.t; y <= g.b; y++) {
+            for (let x = g.l; x <= g.r; x++) {
+              if (isInk(x, y)) {
+                count++;
+                if (x < l) l = x;
+                if (x > r) r = x;
+                if (y < t) t = y;
+                if (y > b) b = y;
+              }
+            }
+          }
+          return { l, r, t, b, count };
+        };
+        assert(groups.length >= 4, `TEST42: expected >=4 ink groups, got ${groups.length} (capture ${tw}x${th})`);
+        const last4 = groups.slice(-4).map(bboxOf);
+        const rankBox = last4[0];
+        const star1Box = last4[1];
+        const inkW = rankBox.r - rankBox.l + 1;
+        const sameBand = groups[groups.length - 4].band === groups[groups.length - 3].band;
+        const gapInk = sameBand ? star1Box.l - rankBox.r - 1 : -1;
+
+        // GDI text extent of "Ranking" in the toolbar font: a single
+        // painting has inkW <= textW; double painting (centered default +
+        // left custom) widens inkW by the centering offset; clipping
+        // shrinks it well below textW.
+        const gdi = ffi.dlopen("gdi32", {
+          GetTextExtentPoint32W: { args: [ffi.FFIType.u64, ffi.FFIType.u64, ffi.FFIType.i32, ffi.FFIType.u64], returns: ffi.FFIType.i32 },
+          SelectObject: { args: [ffi.FFIType.u64, ffi.FFIType.u64], returns: ffi.FFIType.u64 },
+        });
+        const usr = ffi.dlopen("user32", {
+          GetDC: { args: [ffi.FFIType.u64], returns: ffi.FFIType.u64 },
+          ReleaseDC: { args: [ffi.FFIType.u64, ffi.FFIType.u64], returns: ffi.FFIType.i32 },
+        });
+        const fontH = wa.sendMessage(tb, 0x31, 0, 0); // WM_GETFONT
+        const dc = usr.symbols.GetDC(BigInt(tb));
+        const oldF = gdi.symbols.SelectObject(dc, BigInt(fontH));
+        const sizeBuf = new Int32Array(2);
+        const wide = wa.wideZ("Ranking");
+        const okExt = gdi.symbols.GetTextExtentPoint32W(dc, BigInt(ffi.ptr(wide)), 7, BigInt(ffi.ptr(sizeBuf)));
+        if (oldF) gdi.symbols.SelectObject(dc, oldF);
+        usr.symbols.ReleaseDC(BigInt(tb), dc);
+        const textW = sizeBuf[0];
+        console.log(
+          `[TEST42] capture=${tw}x${th} bands=${bands.length} groups=${groups.length} last4=${JSON.stringify(last4)} sameBand=${sameBand} gapInk=${gapInk} inkW=${inkW} textW=${textW} okExt=${okExt} fontH=${fontH} inkCount=${rankBox.count}`,
+        );
+
+        // hover the title: pixels must not change (no hot/pressed state)
+        const cx = ((rankBox.l + rankBox.r) / 2) | 0;
+        const cy = ((rankBox.t + rankBox.b) / 2) | 0;
+        const wr = wa.getWindowRect(tb);
+        wa.setCursorPos(wr.left + cx, wr.top + cy);
+        wa.postMessage(tb, 0x0200, 0, wa.packCoords(cx, cy)); // WM_MOUSEMOVE
+        await sleep(500);
+        const cap2 = wa.captureWindowPixels(tb);
+        assert(cap2 !== null, "TEST42: toolbar hover capture failed");
+        let diff = 0;
+        const dx0 = Math.max(0, rankBox.l - 3);
+        const dx1 = Math.min(tw - 1, rankBox.r + 3);
+        const dy0 = Math.max(0, rankBox.t - 3);
+        const dy1 = Math.min(th - 1, rankBox.b + 3);
+        for (let y = dy0; y <= dy1; y++) {
+          for (let x = dx0; x <= dx1; x++) {
+            const o = (y * tw + x) * 4;
+            if (data[o] !== cap2!.data[o] || data[o + 1] !== cap2!.data[o + 1] || data[o + 2] !== cap2!.data[o + 2]) diff++;
+          }
+        }
+        wa.setCursorPos(wr.left + 2, wr.top + 2);
+        wa.postMessage(tb, 0x0200, 0, wa.packCoords(1, 1));
+        await sleep(200);
+        console.log(`[TEST42] hoverDiffPx=${diff} inkW=${inkW} textW=${textW} gapInk=${gapInk}`);
+        assert(diff === 0, `TEST42: Ranking title changes on hover (${diff}px differ) - it still behaves as a button`);
+        assert(rankBox.count > 0, "TEST42: no ink painted for the Ranking title (missing)");
+        assert(!sameBand || (gapInk >= 0 && gapInk <= 40), `TEST42: Ranking title not immediately left of Stars1 (gapInk=${gapInk})`);
+        assert(textW > 0 && inkW <= textW + 4, `TEST42: Ranking painted wider than one text extent (inkW=${inkW} textW=${textW}) - painted twice?`);
+        assert(textW > 0 && inkW >= textW - 14, `TEST42: Ranking clipped (inkW=${inkW} textW=${textW})`);
+        console.log("[TEST42] PASS: Ranking title is a plain label (once, adjacent, unclipped, no hover)");
+      }
+
+      // ============================================================
       // TEST 23 (P5): STUDY MODE - checked state follows active card level
       // ============================================================
       console.log("[TEST23] P5: Study mode - checked button matches active card level");

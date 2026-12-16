@@ -84,27 +84,32 @@ static LRESULT CALLBACK FlashcardReBarSubclassProc(HWND hWnd, UINT uMsg, WPARAM 
                         col = ThemeWindowTextDisabledColor();
                     }
                     HWND hwndToolbar = custDraw->nmcd.hdr.hwndFrom;
-                    // toolbar custom draw puts the COMMAND id in dwItemSpec
-                    // (toolbars are the documented exception — NOT the index),
-                    // so query BY COMMAND and never pass dwItemSpec as an index
-                    int btnCmd = (int)custDraw->nmcd.dwItemSpec;
+                    // dwItemSpec is the button INDEX in practice: query BYINDEX
+                    // first (unambiguous). The old by-command query resolved the
+                    // Ranking label (idCommand=0) to the FIRST idCommand=0 item
+                    // ("Cards: ..."), so the label never matched its custom draw
+                    // and comctl painted it as a plain button (hot bg, chrome).
+                    // Fall back to by-command when BYINDEX fails.
+                    int spec = (int)custDraw->nmcd.dwItemSpec;
                     bool isTextBtn = false;
                     bool isRankingLabel = false;
                     TBBUTTONINFOW bi1{};
                     bi1.cbSize = sizeof(bi1);
-                    bi1.dwMask = TBIF_COMMAND | TBIF_STYLE | TBIF_TEXT;
+                    bi1.dwMask = TBIF_BYINDEX | TBIF_COMMAND | TBIF_STYLE | TBIF_TEXT;
                     WCHAR tbuf1[256]{};
                     bi1.pszText = tbuf1;
                     bi1.cchText = dimof(tbuf1);
-                    // raw query: the TbGetButtonInfo wrapper asserts on res<0,
-                    // but comctl can answer -1 for separators/placeholder ids —
-                    // log it once and fall back to defaults
-                    int res1 = (int)SendMessageW(hwndToolbar, TB_GETBUTTONINFOW, btnCmd, (LPARAM)&bi1);
+                    int res1 = (int)SendMessageW(hwndToolbar, TB_GETBUTTONINFOW, spec, (LPARAM)&bi1);
+                    if (res1 < 0) {
+                        bi1.dwMask = TBIF_COMMAND | TBIF_STYLE | TBIF_TEXT;
+                        tbuf1[0] = L'\0';
+                        res1 = (int)SendMessageW(hwndToolbar, TB_GETBUTTONINFOW, spec, (LPARAM)&bi1);
+                    }
                     if (res1 < 0) {
                         static bool gLoggedFcBtnInfoFail = false;
                         if (!gLoggedFcBtnInfoFail) {
                             gLoggedFcBtnInfoFail = true;
-                            logf("[fc] customdraw: TB_GETBUTTONINFOW failed cmd=%d count=%d state=%d\n", btnCmd,
+                            logf("[fc] customdraw: TB_GETBUTTONINFOW failed spec=%d count=%d state=%d\n", spec,
                                  (int)SendMessageW(hwndToolbar, TB_BUTTONCOUNT, 0, 0), (int)custDraw->nmcd.uItemState);
                         }
                     } else {
@@ -114,12 +119,14 @@ static LRESULT CALLBACK FlashcardReBarSubclassProc(HWND hWnd, UINT uMsg, WPARAM 
                         // with the theme bg + bold label + underline
                         if ((bi1.fsStyle & BTNS_SHOWTEXT) && tbuf1[0]) {
                             isTextBtn = true;
-                            // Detect the "Ranking" label button (idCommand=0, text="Ranking")
-                            // to draw it as a plain label without button chrome
+                            // The "Ranking" title (idCommand=0, text="Ranking")
+                            // is a plain label, not a button: theme text color
+                            // (never disabled-gray), painted once by POSTPAINT.
                             WCHAR* txt = tbuf1;
                             while (*txt == L' ') txt++; // skip leading pad spaces
-                            if (btnCmd == 0 && wcscmp(txt, L"Ranking") == 0) {
+                            if (bi1.idCommand == 0 && wcscmp(txt, L"Ranking") == 0) {
                                 isRankingLabel = true;
+                                col = ThemeWindowTextColor();
                             }
                         }
                     }
@@ -139,40 +146,30 @@ static LRESULT CALLBACK FlashcardReBarSubclassProc(HWND hWnd, UINT uMsg, WPARAM 
                 }
                 case CDDS_ITEMPOSTPAINT: {
                     HWND hwndToolbar = custDraw->nmcd.hdr.hwndFrom;
-                    // dwItemSpec = command id (see ITEMPREPAINT) — resolve the
-                    // real index only for TB_GETITEMRECT, which is index-based
-                    int cmd = (int)custDraw->nmcd.dwItemSpec;
+                    // dwItemSpec = button index in practice (see ITEMPREPAINT):
+                    // BYINDEX first, by-command fallback; idx comes from the
+                    // same resolution (TB_GETITEMRECT is index-based).
+                    int spec = (int)custDraw->nmcd.dwItemSpec;
                     TBBUTTONINFOW bi2{};
                     bi2.cbSize = sizeof(bi2);
-                    bi2.dwMask = TBIF_STYLE | TBIF_TEXT | TBIF_COMMAND;
+                    bi2.dwMask = TBIF_BYINDEX | TBIF_STYLE | TBIF_TEXT | TBIF_COMMAND;
                     WCHAR txtBuf[256]{};
                     bi2.pszText = txtBuf;
                     bi2.cchText = dimof(txtBuf);
-                    int res2 = (int)SendMessageW(hwndToolbar, TB_GETBUTTONINFOW, cmd, (LPARAM)&bi2);
-                    if (res2 < 0 || !(bi2.fsStyle & BTNS_SHOWTEXT) || !txtBuf[0]) {
+                    int idx = spec;
+                    int res2 = (int)SendMessageW(hwndToolbar, TB_GETBUTTONINFOW, spec, (LPARAM)&bi2);
+                    if (res2 < 0) {
+                        bi2.dwMask = TBIF_STYLE | TBIF_TEXT | TBIF_COMMAND;
+                        txtBuf[0] = L'\0';
+                        res2 = (int)SendMessageW(hwndToolbar, TB_GETBUTTONINFOW, spec, (LPARAM)&bi2);
+                        idx = res2 >= 0 ? (int)SendMessageW(hwndToolbar, TB_COMMANDTOINDEX, spec, 0) : -1;
+                    }
+                    if (res2 < 0 || idx < 0 || !(bi2.fsStyle & BTNS_SHOWTEXT) || !txtBuf[0]) {
                         return CDRF_DODEFAULT;
                     }
-                    int idx = (int)SendMessageW(hwndToolbar, TB_COMMANDTOINDEX, cmd, 0);
                     RECT rcBtn{};
-                    if (idx < 0) {
-                        return CDRF_DODEFAULT; // cmd not in this toolbar
-                    }
-                    SendMessageW(hwndToolbar, TB_GETITEMRECT, idx, (LPARAM)&rcBtn);
-                    // text-only buttons get comctl's own label draw (LIST
-                    // style, ellipsized) UNDER this re-draw — wipe it first
-                    // (full rect: the padded label centers on the whole button),
-                    // else the user sees two overlapping labels
-                    {
-                        UINT st = custDraw->nmcd.uItemState;
-                        COLORREF bg = (st & CDIS_HOT) ? ThemeHotBackgroundColor() : ThemeControlBackgroundColor();
-                        HBRUSH bgBr = CreateSolidBrush(bg);
-                        FillRect(custDraw->nmcd.hdc, &rcBtn, bgBr);
-                        DeleteObject(bgBr);
-                        // comctl may reset the DC between draw stages — set the
-                        // label color explicitly (disabled-aware)
-                        SetTextColor(custDraw->nmcd.hdc, (st & (CDIS_DISABLED | CDIS_GRAYED))
-                                                             ? ThemeWindowTextDisabledColor()
-                                                             : ThemeWindowTextColor());
+                    if (!SendMessageW(hwndToolbar, TB_GETITEMRECT, idx, (LPARAM)&rcBtn)) {
+                        return CDRF_DODEFAULT;
                     }
                     WCHAR* txt = txtBuf;
                     // labels carry leading spaces that reserve width (pad for
@@ -180,9 +177,26 @@ static LRESULT CALLBACK FlashcardReBarSubclassProc(HWND hWnd, UINT uMsg, WPARAM 
                     while (*txt == L' ') {
                         txt++;
                     }
-                    // Detect the "Ranking" label button (idCommand=0, text="Ranking")
-                    // to draw it as a plain label without button chrome
-                    bool isRankingLabel = (cmd == 0 && wcscmp(txt, L"Ranking") == 0);
+                    // The "Ranking" title (idCommand=0, text="Ranking") is a
+                    // plain label: always the toolbar background (never the
+                    // hot/hover color) and the normal theme text color.
+                    bool isRankingLabel = (bi2.idCommand == 0 && wcscmp(txt, L"Ranking") == 0);
+                    // text-only buttons get comctl's own label draw (LIST
+                    // style, ellipsized) UNDER this re-draw — wipe it first
+                    // (full rect: the padded label centers on the whole button),
+                    // else the user sees two overlapping labels
+                    {
+                        UINT st = custDraw->nmcd.uItemState;
+                        COLORREF bg = (!isRankingLabel && (st & CDIS_HOT)) ? ThemeHotBackgroundColor()
+                                                                           : ThemeControlBackgroundColor();
+                        HBRUSH bgBr = CreateSolidBrush(bg);
+                        FillRect(custDraw->nmcd.hdc, &rcBtn, bgBr);
+                        DeleteObject(bgBr);
+                        // comctl may reset the DC between draw stages — set the
+                        // label color explicitly (disabled-aware, label exempt)
+                        bool dim = !isRankingLabel && (st & (CDIS_DISABLED | CDIS_GRAYED));
+                        SetTextColor(custDraw->nmcd.hdc, dim ? ThemeWindowTextDisabledColor() : ThemeWindowTextColor());
+                    }
                     // checked buttons draw their label BOLD (the classic
                     // checked face was wiped above — bg + underline carry the
                     // state now)
@@ -193,7 +207,8 @@ static LRESULT CALLBACK FlashcardReBarSubclassProc(HWND hWnd, UINT uMsg, WPARAM 
                     HGDIOBJ oldF = SelectObject(custDraw->nmcd.hdc, fnt);
                     SetBkMode(custDraw->nmcd.hdc, TRANSPARENT);
                     // Ranking label: left-aligned with small padding; normal buttons: centered
-                    UINT fmt = isRankingLabel ? (DT_LEFT | DT_VCENTER | DT_SINGLELINE) : (DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    UINT fmt = isRankingLabel ? (DT_LEFT | DT_VCENTER | DT_SINGLELINE)
+                                              : (DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                     if (isRankingLabel) {
                         // Add small left padding for the label
                         rcBtn.left += DpiScale(hwndToolbar, 6);
@@ -393,7 +408,8 @@ void FlashcardToolbarCreate(MainWindow* win) {
         {CmdFlashcardImport, _TRN("Import")},
         {CmdFlashcardSession, _TRN("Session")},
         {CmdFlashcardConfig, _TRN("Settings")},
-        {0, StrL("Ranking")},         // label for the Ranking group (idCommand=0 = no action, drawn as plain text in custom draw)
+        {0,
+         StrL("Ranking")}, // label for the Ranking group (idCommand=0 = no action, drawn as plain text in custom draw)
         {CmdFlashcardStars1, _TRN("★")},   // 1 star
         {CmdFlashcardStars2, _TRN("★★")},  // 2 stars
         {CmdFlashcardStars3, _TRN("★★★")}, // 3 stars
@@ -411,7 +427,11 @@ void FlashcardToolbarCreate(MainWindow* win) {
         // active, but TB_ADDBUTTONS starts failing once SetWindowTheme(L"")
         // strips it (s36-ax).
         b.iBitmap = (int)TbIcon::Text;
-        b.fsState = TBSTATE_ENABLED;
+        // The "Ranking" title is a plain label, not a button: created disabled
+        // (no hot/pressed/focus state, no hand cursor); its text is painted
+        // once by the custom draw in the normal theme text color.
+        bool isRankingTitle = bi.cmdId == 0 && str::Eq(bi.toolTip, StrL("Ranking"));
+        b.fsState = isRankingTitle ? 0 : TBSTATE_ENABLED;
         b.fsStyle = BTNS_BUTTON | BTNS_SHOWTEXT | BTNS_AUTOSIZE;
         Str s = trans::GetTranslation(bi.toolTip);
         b.iString = (INT_PTR)CWStrTemp(s);
@@ -618,8 +638,7 @@ void FlashcardToolbarUpdateState(MainWindow* win) {
             activeCardLevel = e.tab->flashcard.cards[e.cardIdx].stars;
             hasActiveCard = true;
         }
-    } else if (win->flashcard.activeListCardTab &&
-               win->flashcard.activeListCardIdx >= 0 &&
+    } else if (win->flashcard.activeListCardTab && win->flashcard.activeListCardIdx >= 0 &&
                win->flashcard.activeListCardTab == win->CurrentTab() &&
                win->flashcard.activeListCardIdx < len(win->flashcard.activeListCardTab->flashcard.cards)) {
         activeCardLevel = win->flashcard.activeListCardTab->flashcard.cards[win->flashcard.activeListCardIdx].stars;
@@ -3235,7 +3254,7 @@ static void FilterOptionsLayout(FilterOptionsDialog* d) {
     y += capDy + DpiScale(d->hwnd, 4);
     // 4 checkboxes horizontally: [ ] 0 | [ ] 1 | [ ] 2 | [ ] 3
     int checkGap = DpiScale(d->hwnd, 16);
-    int labelW = DpiScale(d->hwnd, 28); // width for "0", "1", "2", "3" labels
+    int labelW = DpiScale(d->hwnd, 28);                  // width for "0", "1", "2", "3" labels
     int itemW = boxSide + DpiScale(d->hwnd, 6) + labelW; // checkbox + gap + label
     int totalW = 4 * itemW + 3 * checkGap;
     int x0 = (w - totalW) / 2;
