@@ -403,8 +403,16 @@ struct MainWindow {
         float autorollerLineSpeed = 0.0f; // px per second (shared with autoscroll speed)
         u64 autorollerLastTick = 0;       // time base for line animation
         int autorollerCycleCount = 0;     // completed cycles; each advances the reading position one viewport
+        float autorollerWheelAccum =
+            0.0f; // followup 134 item 3: fractional wheel-notch accumulator (|accum| < WHEEL_DELTA by construction)
+        int autorollerDirection = 1; // +1 forward (line descends) / -1 reverse (line ascends); wheel-up/down sets it,
+                                     // reset at start (item 1b)
+        int autorollerLastVpDy = 0;  // previous tick's viewport height (resize fraction preserve)
         bool autorollerHadModeSwitch = false; // the preview switched the display mode to continuous
         int autorollerSavedMode = 0; // the saved DisplayMode (int — MainWindow.h has no DisplayMode), restored on stop
+        // item 4: the blue lag line is being dragged (canvas DOWN sets it, UP clears it;
+        // the MOVE branch reads it — tick/paint never do, O is read fresh from prefs)
+        bool autorollerLagDragging = false;
         // --- end autoroller feature ---
     } autoScroll;
     // Reading-stats webview path: per-window wall-clock reference so two

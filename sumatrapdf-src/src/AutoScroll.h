@@ -48,7 +48,9 @@ void ShowTimerDoneOverlay(MainWindow* win);
 
 // --- Autoroller feature ---
 // Toggle Autoroller mode on/off (branches on win->autoScroll.autorollerMode)
-void AutorollerToggle(MainWindow* win);
+// flipMode = true: switch the mode (the right-click menu). false: start/stop the
+// current mode in place (the button click).
+void AutorollerToggle(MainWindow* win, bool flipMode = true);
 
 // Timer tick handler for Autoroller (called from Canvas.cpp WM_TIMER)
 void AutorollerContinuousTick(MainWindow* win, HWND hwnd);
@@ -62,6 +64,10 @@ void RecalcAutorollerEta(MainWindow* win);
 // Report the Autoroller geometry (canvas-client space): lineY, posY (viewPort.y = the continuous
 // reading position), vpDy, and the continuation's draw rect (contTop/contBottom; equal when empty).
 void AutorollerGetGeometry(MainWindow* win, int& lineY, int& posY, int& vpDy, int& contTop, int& contBottom);
+int AutorollerCycleStep(MainWindow* win);
+// Band hit-test offset (followup-25 item 5): +cycle step forward / -vp.dy reverse for rows
+// inside the preview band; 0 outside it or when no band is painted. Comment: AutoScroll.cpp.
+int AutorollerBandOffsetY(MainWindow* win, int y);
 
 // Wheel / arrow-key input during the Autoroller drives the CUT by direction (a speed/direction
 // control, NOT a pause): scroll down (negative wheel delta) accelerates the cut, scroll up

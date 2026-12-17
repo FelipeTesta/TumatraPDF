@@ -15,14 +15,20 @@ void HandleCmdStartAutoScroll(MainWindow* win) {
     StartAutoScrollAtCursor(win);
 }
 
-// Toggle continuous auto-scroll on/off (branches on autorollerMode)
-// The button is a MODE SWITCHER between AutoScroll and Autoroller:
-//   - From AutoScroll mode (autorollerMode=false): activates Autoroller mode
-//   - From Autoroller mode (autorollerMode=true): deactivates Autoroller, returns to AutoScroll mode
-// This is exactly what AutorollerToggle() does, so call it unconditionally.
+// Toggle the continuous reading on/off, IN THE CURRENT MODE.
+//   - AutoScroll mode: starts/stops the auto-scroll (the classic behavior).
+//   - Autoroller mode: starts/stops the Autoroller IN PLACE (the mode is NOT changed
+//     here - only the right-click menu switches the mode).
+// The click is NOT a mode switcher: making it one broke the auto-scroll (the click
+// flipped the mode to the Autoroller instead of starting the auto-scroll).
 void HandleCmdAutoScrollToggle(MainWindow* win) {
-    if (win) {
-        AutorollerToggle(win);
+    if (!win) {
+        return;
+    }
+    if (win->autoScroll.autorollerMode) {
+        AutorollerToggle(win, false); // start/stop the Autoroller where it stands
+    } else {
+        AutoScrollToggle(win); // start/stop the auto-scroll
     }
 }
 

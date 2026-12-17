@@ -194,10 +194,12 @@ AutoScrollTimerEnabled = false
 ; saved here)
 AutoScrollSpeedMultiplier = 0.008
 
-; offset in device pixels between the descending line and the continuation
-; content bottom (avoids biting last text line); applied in canvas-client space
-; after CvtToScreen so 10px is always 10px on screen (introduced in version 1.0)
-AutorollerContinuationOffset = 10
+; Autoroller lag/overlap in canvas-client device pixels: the blue line sits at
+; row (viewportHeight - O) and each cycle advances the reading position by
+; (viewportHeight - O), so the bottom O pixels of the viewport re-appear at the
+; top next cycle; drag the blue line to change it live (0 = no overlap)
+; (introduced in version 1.0)
+AutorollerContinuationOffset = 0
 
 ; if true, draw a focus ring around the document when it has keyboard focus (Tab
 ; to the page area) (introduced in version 3.7)

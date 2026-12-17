@@ -29,6 +29,7 @@
 #include "Commands.h"
 #include "SelectTextKeyboard.h"
 #include "Toolbar.h"
+#include "AutoScroll.h"
 #include "Translations.h"
 #include "uia/Provider.h"
 
@@ -578,9 +579,16 @@ void UpdateTextSelection(MainWindow* win, bool select) {
     // logf("UpdateTextSelection: select: %d\n", (int)select);
     DisplayModel* dm = win->AsFixed();
     if (select) {
-        int pageNo = dm->GetPageNoByPoint(win->selection.selectionRect.BR());
+        // followup-25 item 5: the drag-extent point gets the SAME anchor-frozen band offset as
+        // the anchor — selectionRect.x/y stays the anchor for the whole drag, so a drag that
+        // crossed the line extends in preview space and never mixes two viewports. 0 when no
+        // band is painted (autoroller off / row below the line): behavior unchanged.
+        const Point brRaw = win->selection.selectionRect.BR();
+        const int bandOffsetY = AutorollerBandOffsetY(win, win->selection.selectionRect.y);
+        const Point br{brRaw.x, brRaw.y + bandOffsetY};
+        int pageNo = dm->GetPageNoByPoint(br);
         if (win->ctrl->ValidPageNo(pageNo)) {
-            PointF pt = dm->CvtFromScreen(win->selection.selectionRect.BR(), pageNo);
+            PointF pt = dm->CvtFromScreen(br, pageNo);
             // textSelection is engine-bound: pass the PHYSICAL pageNo
             int physPageNo = dm->VirtualToPhysical(pageNo);
             if (win->selection.selectingByWord) {
@@ -912,9 +920,14 @@ void OnSelectionStart(MainWindow* win, int x, int y, WPARAM key) {
     // Ctrl+drag (or Ctrl+Alt+drag) forces a rectangular selection
     if (!isCtrl || isShift) {
         DisplayModel* dm = win->AsFixed();
-        int pageNo = dm->GetPageNoByPoint(Point(x, y));
+        // followup-25 item 5: a press in the preview band hit-tests the PREVIEW content (the
+        // band paints the viewport shifted one cycle step); the offset comes from the ANCHOR
+        // row and is reused for every point of the drag (anchor-frozen space — see
+        // UpdateTextSelection below). 0 when no band is painted: behavior unchanged.
+        const int bandOffsetY = AutorollerBandOffsetY(win, y);
+        int pageNo = dm->GetPageNoByPoint(Point(x, y + bandOffsetY));
         if (dm->ValidPageNo(pageNo)) {
-            PointF pt = dm->CvtFromScreen(Point(x, y), pageNo);
+            PointF pt = dm->CvtFromScreen(Point(x, y + bandOffsetY), pageNo);
             // textSelection is engine-bound: pass the PHYSICAL pageNo
             dm->textSelection->StartAt(dm->VirtualToPhysical(pageNo), pt.x, pt.y);
             win->mouseAction = MouseAction::SelectingText;

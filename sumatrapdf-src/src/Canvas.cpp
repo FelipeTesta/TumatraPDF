@@ -2008,6 +2008,28 @@ static void OnMouseMove(MainWindow* win, int x, int y, WPARAM key) {
         return;
     }
 
+    // item 4 (blue lag line): live O update while dragging. Drag UP (smaller row) = LARGER
+    // O: O = vpDy - y, clamped [0, vpDy-1]. Raw write — every reader clamps through
+    // AutorollerCycleStep (same pattern as the TrimConfigDialog edit). Mutually exclusive
+    // with the trim drag (the DOWN gates never set both); the tick keeps running and reads
+    // O fresh, so the redraw is live.
+    if (win->autoScroll.autorollerLagDragging) {
+        auto* dmLag = win->AsFixed();
+        if (dmLag) {
+            int vpDy = dmLag->GetViewPort().dy;
+            int lag = vpDy - y;
+            if (lag < 0) {
+                lag = 0;
+            }
+            if (lag > vpDy - 1) {
+                lag = vpDy - 1;
+            }
+            gGlobalPrefs->autorollerContinuationOffset = lag;
+            ScheduleRepaint(win, 0);
+        }
+        return;
+    }
+
     // Arch Tools: handle scale/measure mouse move (drag preview). A
     // right-button drag pans the page instead (see OnMouseRightButtonDown) -
     // those moves must reach the drag-scroll handler, not be swallowed here.
@@ -2543,9 +2565,33 @@ static bool IsFullPageImage(DisplayModel* dm, IPageElement* el, int pageNo) {
     RectF imgRc = el->GetRect();
     float imgArea = imgRc.dx * imgRc.dy;
     bool areaRule = pageArea > 0 && imgArea >= 0.8f * pageArea;
-    bool res = !hasText || areaRule;
-    logf("[drag] IsFullPageImage(page %d): hasText=%d imgArea=%.0f pageArea=%.0f areaRule=%d -> %d\n", pageNo,
-         hasText ? 1 : 0, imgArea, pageArea, areaRule ? 1 : 0, res ? 1 : 0);
+    // Tiled scans (user 2026-12-16, "Introduccion a La Psiquiatria ... _ocr.pdf"
+    // pages 302-309): OCR'd scans are often sliced into strips — 12 bands x 7.5%
+    // + a footer = ~92% coverage — so no single band reaches the 0.8 ratio and
+    // the area rule alone fails, arming an image drag-out on page background.
+    // Sum the page's IMAGE element rects: if they cover the page, the click is
+    // on background. TryGetElements is non-blocking (fails while a render thread
+    // holds the page lock -> the area rule alone decides this click, as before);
+    // elements stay owned by the engine. Overlapping tiles double-count a little,
+    // which only biases toward "background" — the safe direction for scans.
+    float sumImgArea = 0.f;
+    if (physPage >= 1) {
+        Vec<IPageElement*> els;
+        if (engine->TryGetElements(physPage, &els)) {
+            for (IPageElement* e : els) {
+                if (e->Is(kindPageElementImage)) {
+                    RectF r = e->GetRect();
+                    sumImgArea += r.dx * r.dy;
+                }
+            }
+        }
+    }
+    bool tiledRule = pageArea > 0 && sumImgArea >= 0.8f * pageArea;
+    bool res = !hasText || areaRule || tiledRule;
+    logf(
+        "[drag] IsFullPageImage(page %d): hasText=%d imgArea=%.0f pageArea=%.0f areaRule=%d sumImgArea=%.0f "
+        "tiledRule=%d -> %d\n",
+        pageNo, hasText ? 1 : 0, imgArea, pageArea, areaRule ? 1 : 0, sumImgArea, tiledRule ? 1 : 0, res ? 1 : 0);
     return res;
 }
 
@@ -2599,6 +2645,29 @@ static void OnMouseLeftButtonDown(MainWindow* win, int x, int y, WPARAM key) {
                 SetCapture(win->hwndCanvas);
                 win->mouseAction = MouseAction::Dragging;
                 win->trimDragging = true;
+                win->dragPrevPos = Point(x, y);
+                return;
+            }
+        }
+    }
+
+    // item 4 (blue lag line): drag the lag line to change the overlap O live. followup 134:
+    // the blue line is the TRIM-TIME handle for O — draggable ONLY while the Trim Config
+    // dialog is open (mirror of the paint gate). The dialog PAUSES the autoroller, so the
+    // active test mirrors the paint gate's (active || autoPausedByTrimConfig) — a bare
+    // `trimConfigMode != 0` flip would never fire while paused. The trim branch above still
+    // runs first (red lines win clicks within tolerance). Row = vpDy - O (client), tolerance
+    // DPI-scaled (trim precedent). The hit CONSUMES the click.
+    if (!alignMode && !cropMode && win->trimConfigMode != 0 && win->autoScroll.autorollerMode &&
+        (win->autoScroll.active || win->autoScroll.autoPausedByTrimConfig)) {
+        auto* dmLag = win->AsFixed();
+        if (dmLag) {
+            int lagRow = AutorollerCycleStep(win);
+            int tol = DpiScale(win->hwndFrame, 8);
+            if (abs(y - lagRow) <= tol) {
+                SetCapture(win->hwndCanvas);
+                win->mouseAction = MouseAction::Dragging;
+                win->autoScroll.autorollerLagDragging = true;
                 win->dragPrevPos = Point(x, y);
                 return;
             }
@@ -3407,6 +3476,15 @@ static void OnMouseLeftButtonUp(MainWindow* win, int x, int y, WPARAM key) {
         EditToolsImageDragEnd(win);
         win->mouseAction = MouseAction::None;
         HwndInvalidate(win->hwndCanvas);
+        return;
+    }
+
+    // item 4 (blue lag line): drag end — release the capture + the flag (the pref keeps the
+    // last O; every reader clamps it)
+    if (win->autoScroll.autorollerLagDragging) {
+        if (GetCapture() == win->hwndCanvas) ReleaseCapture();
+        win->autoScroll.autorollerLagDragging = false;
+        win->mouseAction = MouseAction::None;
         return;
     }
 
@@ -5072,21 +5150,29 @@ static void OnPaintDocument(MainWindow* win) {
         // DrawDocument into the same buffer — every normal layer is duplicated (frames, trim,
         // TC2, selection, annotations, dark mode, placeholders). The band region was invalidated
         // by the tick, so paintRc covers it and the flush at :5439 brings it to the screen.
-        if (win->autoScroll.autorollerMode && win->autoScroll.active) {
+        // item 3 G2: keep the band preview visible while the trim-config dialog pauses the
+        // autoroller (active OR paused-by-trim) — line + band stay in place, frozen
+        if (win->autoScroll.autorollerMode && (win->autoScroll.active || win->autoScroll.autoPausedByTrimConfig)) {
             auto* dm = win->AsFixed();
             if (dm) {
                 Rect vp = dm->GetViewPort(); // unshifted
                 int lineY = (int)win->autoScroll.autorollerLineY;
-                int offset = gGlobalPrefs->autorollerContinuationOffset;
-                if (lineY - offset > 0) {
+                if (lineY > 0) {
                     HDC bufHdc = win->buffer->GetDC();
                     int saved = SaveDC(bufHdc);
-                    // same clip as the hook's clipRect: top = vp.y + offset (the gap A above the
-                    // revealed content), bottom = vp.y + lineY = the line's own y (one origin)
-                    RECT band{vp.x, vp.y + offset, vp.x + vp.dx, vp.y + lineY};
+                    // same clip as the hook's clipRect, in CLIENT space (buffer device coords):
+                    // top = 0 (A2 overlap: the next-viewport content covers the current top strip
+                    // from row 0 — no gap, no text cut at the seam), bottom = lineY
+                    // = the line's own client row (one origin — posY must not enter here)
+                    RECT band{0, 0, vp.dx, lineY};
                     IntersectClipRect(bufHdc, band.left, band.top, band.right, band.bottom);
-                    dm->paintViewPortOffsetY = vp.dy; // the viewport one viewport ahead
-                    dm->RecalcVisibleParts();         // page rects + visibility follow the shifted viewport
+                    // phase2-anchor: the preview anchor is ALWAYS the FORWARD neighbor (posY +
+                    // cycle step) in BOTH directions — direction changes only the line motion +
+                    // boundary actions, never the anchor. item 4: the shift is the cycle step
+                    // (vpDy - O == the blue lag row): the band shows exactly the content the
+                    // next advance lands on.
+                    dm->paintViewPortOffsetY = AutorollerCycleStep(win);
+                    dm->RecalcVisibleParts(); // page rects + visibility follow the shifted viewport
                     DrawDocument(win, bufHdc, paintRc);
                     dm->paintViewPortOffsetY = 0; // scoped to the preview paint only (mouse hits the real view)
                     dm->RecalcVisibleParts();     // restore the real page rects
@@ -5470,7 +5556,8 @@ static void OnPaintDocument(MainWindow* win) {
     }
 
     // Autoroller: paint continuation page content above the descending line
-    if (win->autoScroll.autorollerMode && win->autoScroll.active) {
+    // (item 3 G2: also while the trim-config dialog pauses the autoroller — the line stays visible)
+    if (win->autoScroll.autorollerMode && (win->autoScroll.active || win->autoScroll.autoPausedByTrimConfig)) {
         AutorollerPaintContinuation(win, hdc);
     }
 

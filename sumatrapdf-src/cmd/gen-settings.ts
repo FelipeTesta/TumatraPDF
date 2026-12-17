@@ -1098,8 +1098,8 @@ const globalPrefs: Field[] = [
   field(
     "AutorollerContinuationOffset",
     Int,
-    10,
-    "offset in device pixels between the descending line and the continuation content bottom (avoids biting last text line); applied in canvas-client space after CvtToScreen so 10px is always 10px on screen",
+    0,
+    "Autoroller lag/overlap in canvas-client device pixels: the blue line sits at row (viewportHeight - O) and each cycle advances the reading position by (viewportHeight - O), so the bottom O pixels of the viewport re-appear at the top next cycle; drag the blue line to change it live (0 = no overlap)",
   ).ver("1.0"),
   field(
     "ShowDocumentFocusIndicator",

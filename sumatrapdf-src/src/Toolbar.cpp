@@ -1524,11 +1524,15 @@ static void EnforceToolbarTextButtonWidths(MainWindow* win, HWND hwndToolbar) {
                     }
                     TBBUTTONINFOW biTxt{};
                     biTxt.cbSize = sizeof(biTxt);
-                    biTxt.dwMask = TBIF_TEXT;
-                    biTxt.idCommand = bi.idCommand;
+                    // BYINDEX + loop index: the Flashcard toolbar carries TWO
+                    // id-0 buttons (Cards at index 0, Ranking at index 13), so a
+                    // by-command write issued on the Ranking iteration resolves
+                    // (comctl first-match) to the Cards button and paints the
+                    // pad + "Ranking" over the count label. Address by index.
+                    biTxt.dwMask = TBIF_TEXT | TBIF_BYINDEX;
                     biTxt.pszText = padded;
                     biTxt.cchText = nPadded;
-                    TbSetButtonInfo(hwndToolbar, bi.idCommand, &biTxt);
+                    TbSetButtonInfo(hwndToolbar, i, &biTxt);
                 }
             }
         }
@@ -1543,8 +1547,9 @@ static void EnforceToolbarTextButtonWidths(MainWindow* win, HWND hwndToolbar) {
         if (!labelPadded && (int)bi.cx < needed) {
             TBBUTTONINFOW biSet{};
             biSet.cbSize = sizeof(biSet);
-            biSet.dwMask = TBIF_SIZE;
-            biSet.idCommand = bi.idCommand;
+            // BYINDEX + loop index — same duplicate-idCommand trap as the text
+            // write above (latent here: skipped today via labelPadded).
+            biSet.dwMask = TBIF_SIZE | TBIF_BYINDEX;
             biSet.cx = needed;
             // BTNS_AUTOSIZE makes comctl IGNORE TBIF_SIZE (the width never
             // stuck) — clear the style so the explicit width actually applies.
@@ -1555,7 +1560,7 @@ static void EnforceToolbarTextButtonWidths(MainWindow* win, HWND hwndToolbar) {
             // TB_SETBUTTONINFOW; a raw SendMessage with TB_SETBUTTONINFO sends
             // the ANSI message number and comctl silently ignores the
             // TBBUTTONINFOW struct (the width never stuck)
-            TbSetButtonInfo(hwndToolbar, bi.idCommand, &biSet);
+            TbSetButtonInfo(hwndToolbar, i, &biSet);
         }
     }
 }
@@ -1996,16 +2001,21 @@ static LRESULT CALLBACK WndProcToolbar(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
                         // Add radio items (wide strings for AppendMenuW)
                         // MF_RADIOCHECK = 0x00000200L
                         constexpr UINT MF_RADIOCHECK = 0x00000200;
-                        TempWStr autoscrollW = ToWStrTemp(_TRN("Autoscroll"));
-                        TempWStr autorollerW = ToWStrTemp(_TRN("Autoroller"));
-                        AppendMenuW(
-                            hMenu,
-                            MF_STRING | (win->autoScroll.autorollerMode ? MF_CHECKED : MF_UNCHECKED) | MF_RADIOCHECK,
-                            kAutorollerMenuAutoscroll, autoscrollW.s);
-                        AppendMenuW(
-                            hMenu,
-                            MF_STRING | (!win->autoScroll.autorollerMode ? MF_CHECKED : MF_UNCHECKED) | MF_RADIOCHECK,
-                            kAutorollerMenuAutoroller, autorollerW.s);
+                        // Same pattern as the session/tab-group dropdown
+                        // (SumatraPDF.cpp: the active item gets the check mark + a
+                        // filled-circle prefix in its label - the prefix is UTF-8, so
+                        // build the label with fmt() and convert it like that menu does).
+                        const bool autorollerOn = win->autoScroll.autorollerMode;
+                        TempStr autoscrollLabel =
+                            fmt("%s%s", autorollerOn ? StrL("") : StrL("\xe2\x96\x8f "), Str(_TRA("Autoscroll")));
+                        TempStr autorollerLabel =
+                            fmt("%s%s", autorollerOn ? StrL("\xe2\x96\x8f ") : StrL(""), Str(_TRA("Autoroller")));
+                        TempWStr autoscrollW = ToWStrTemp(autoscrollLabel);
+                        TempWStr autorollerW = ToWStrTemp(autorollerLabel);
+                        AppendMenuW(hMenu, MF_STRING | (!autorollerOn ? MF_CHECKED : MF_UNCHECKED) | MF_RADIOCHECK,
+                                    kAutorollerMenuAutoscroll, autoscrollW.s);
+                        AppendMenuW(hMenu, MF_STRING | (autorollerOn ? MF_CHECKED : MF_UNCHECKED) | MF_RADIOCHECK,
+                                    kAutorollerMenuAutoroller, autorollerW.s);
                         // TrackPopupMenuEx with TPM_RECURSE for nested menu support
                         POINT screenPt = {pt.x, pt.y};
                         ClientToScreen(hwnd, &screenPt);

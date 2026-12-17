@@ -168,7 +168,7 @@ void TrimConfigWnd::OnReset() {
     win->trimConfigTop = 0;
     win->trimConfigBottom = 0;
     gGlobalPrefs->viewportCrop.colGap = 0;
-    gGlobalPrefs->autorollerContinuationOffset = 10; // default
+    gGlobalPrefs->autorollerContinuationOffset = 0; // default (item 4: O=0 = no overlap)
     SyncEditsFromLine();
     auto* dm = win->AsFixed();
     if (dm && dm->IsViewportCropV2Active()) {
@@ -183,6 +183,14 @@ void TrimConfigWnd::OnSave() {
     // their own trim; the current document gets its own copy below
     gGlobalPrefs->trim.top = win->trimConfigTop;
     gGlobalPrefs->trim.bottom = win->trimConfigBottom;
+    // followup 134 item 4: cancel a live blue-lag drag when the dialog closes — the drag
+    // gate now requires trim open; leaving the flag set would let the MOVE branch keep
+    // writing O invisibly (mirror the UP-handler cleanup, Canvas.cpp:3481-3483).
+    if (win->autoScroll.autorollerLagDragging) {
+        if (GetCapture() == win->hwndCanvas) ReleaseCapture();
+        win->autoScroll.autorollerLagDragging = false;
+        win->mouseAction = MouseAction::None;
+    }
     win->trimConfigMode = 0;
     // page heights depend on the trim values, so re-layout (keeping the view)
     // before repainting
@@ -222,6 +230,14 @@ void TrimConfigWnd::OnCancel() {
     gGlobalPrefs->trim.bottom = savedBottom;
     gGlobalPrefs->viewportCrop.colGap = savedColGap;
     gGlobalPrefs->autorollerContinuationOffset = savedAutorollerOffset;
+    // followup 134 item 4: cancel a live blue-lag drag (same cleanup as OnSave; OnCancel
+    // restores O above anyway). WM_CLOSE routes here (OnClose -> OnCancel), so this and
+    // OnSave cover every dialog-close path.
+    if (win->autoScroll.autorollerLagDragging) {
+        if (GetCapture() == win->hwndCanvas) ReleaseCapture();
+        win->autoScroll.autorollerLagDragging = false;
+        win->mouseAction = MouseAction::None;
+    }
     win->trimConfigMode = 0;
     auto* trimDm = win->AsFixed();
     // restore the trim that was temporarily disabled at dialog open (s29)
@@ -424,7 +440,7 @@ bool TrimConfigWnd::Create(MainWindow* mainWin) {
         Static::CreateArgs sargs;
         sargs.parent = hwnd;
         sargs.font = font;
-        sargs.text = _TRN("Autoroller Offset:");
+        sargs.text = _TRN("Autoroller overlap (px):");
         sargs.isRtl = isRtl;
         auto* lbl = new Static();
         lbl->Create(sargs);
@@ -439,7 +455,8 @@ bool TrimConfigWnd::Create(MainWindow* mainWin) {
         eargs.isRtl = isRtl;
         editAutorollerOffset = new Edit();
         editAutorollerOffset->Create(eargs);
-        editAutorollerOffset->onTextChanged = MkMethod0<TrimConfigWnd, &TrimConfigWnd::OnEditAutorollerOffsetChanged>(this);
+        editAutorollerOffset->onTextChanged =
+            MkMethod0<TrimConfigWnd, &TrimConfigWnd::OnEditAutorollerOffsetChanged>(this);
         hbox->AddChild(new Padding(editAutorollerOffset, pad));
         vbox->AddChild(hbox);
     }
@@ -544,6 +561,9 @@ void ShowTrimConfigDialog(MainWindow* win) {
     wnd->font = GetAppFont(win->hwndFrame);
     bool ok = wnd->Create(win);
     if (!ok) {
+        // Create paused the autoroller (AutoScrollPauseForTrimConfig) before failing: resume
+        // it here, or the autoroller stays paused forever with no dialog left to resume it (G1)
+        AutoScrollResumeFromTrimConfig(win);
         delete wnd;
         return;
     }

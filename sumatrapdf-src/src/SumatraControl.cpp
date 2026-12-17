@@ -41,6 +41,7 @@ extern "C" {
 #include "Toolbar.h"
 #include "AutoScroll.h"
 #include "Canvas.h"
+#include "Selection.h"
 #include "ReadingStats.h"
 #include "DisplayMode.h"
 #include "LinkFollow.h"
@@ -365,6 +366,87 @@ static TempStr TabGroupDialogOpenResultTemp(Str name, int* exitCodeOut) {
     return finish(StrL("OK posted"), 0);
 }
 
+static int RunOnUIThread(MainWindow* win, int (*fn)(void* ctx), void* ctx);
+
+// followup-25 item 5 verification hook (test-only): anchor a text selection at (x1,y1) and
+// drag it to (x2,y2) on the canvas, then report the selected text. The anchor runs
+// OnSelectionStart directly on the UI thread (the IsOverText press gate is layout-dependent —
+// see inside); the drag continues with real canvas messages (WM_MOUSEMOVE updates
+// selectionRect, WM_LBUTTONUP -> OnSelectionStop -> UpdateTextSelection finalizes
+// selectionOnPage) and the read-back mirrors TestRectSelectionDrag /
+// ClickClearsSelectionResultTemp (SumatraTest.cpp). Posted cross-process mouse messages never
+// yield a selection in this environment, so the band-select probe cannot run without this
+// hook. No production selection code involved.
+static TempStr BandDragSelectResultTemp(i32 x1, i32 y1, i32 x2, i32 y2, int* exitCodeOut) {
+    str::Builder out;
+    auto fail = [&](Str msg, int code) -> TempStr {
+        out.Append(msg);
+        out.AppendChar('\n');
+        if (exitCodeOut) {
+            *exitCodeOut = code;
+        }
+        return ToStrTemp(out);
+    };
+    if (len(gWindows) == 0) {
+        return fail(StrL("NOTREADY no-window"), 2);
+    }
+    MainWindow* win = gWindows[0];
+    DisplayModel* dm = win ? win->AsFixed() : nullptr;
+    if (!dm) {
+        return fail(StrL("NOTREADY no-doc"), 2);
+    }
+    WindowTab* tab = win->CurrentTab();
+    // text extraction is LAZY: a mouse-move primer over the page triggers RequestTextExtraction
+    // in production, and IsOverText -> HasTextForPage stays false until it finishes
+    // (DisplayModel.cpp:2041) — a synthetic drag never moves the mouse, so without a warm-up
+    // every press PANs and no selection ever forms. Extract synchronously for all pages (the
+    // extraction thread's own path; EngineBase.cpp:410 "first call on a page extracts and
+    // caches it").
+    EngineBase* engine = dm->GetEngine();
+    for (int p = 1; p <= engine->PageCount(); p++) {
+        engine->GetTextForPage(p);
+    }
+    // The press gate (IsOverText -> OnSelectionStart vs PAN, Canvas.cpp
+    // OnMouseLeftButtonDown) is layout-dependent: the stopped comparison view may have NO
+    // text at the anchor row, where a real press would PAN instead of selecting. Item 5
+    // verifies the hit-test OFFSET inside OnSelectionStart (anchor) + UpdateTextSelection
+    // (BR) — not the gate — so anchor the selection by calling OnSelectionStart directly on
+    // the UI thread (the control pipe runs on a background thread; RunOnUIThread marshals
+    // it). OnSelectionStart does DeleteOldSelectionInfo(win, true) itself. The MOVE/UP
+    // messages below are the real canvas path (WM_LBUTTONUP -> OnSelectionStop ->
+    // UpdateTextSelection finalizes selectionOnPage).
+    const bool overText0 = dm->IsOverText(Point(x1, y1)); // diagnostic only
+    const Point anchor{x1, y1};
+    struct BandStartCtx {
+        MainWindow* w = nullptr;
+        int x = 0;
+        int y = 0;
+    } startCtx{win, x1, y1};
+    RunOnUIThread(
+        win,
+        +[](void* p) -> int {
+            auto* c = (BandStartCtx*)p;
+            OnSelectionStart(c->w, c->x, c->y, 0);
+            return 0;
+        },
+        &startCtx);
+    for (int i = 1; i <= 6; i++) {
+        const int x = anchor.x + (x2 - anchor.x) * i / 6;
+        const int y = anchor.y + (y2 - anchor.y) * i / 6;
+        SendMessageW(win->hwndCanvas, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(x, y));
+    }
+    SendMessageW(win->hwndCanvas, WM_LBUTTONUP, 0, MAKELPARAM(x2, y2));
+    bool isTextOnly = false;
+    TempStr sel = GetSelectedTextTemp(tab, "\n", isTextOnly);
+    const Rect cr = win->canvasRc;
+    out.Append(fmt("OK mouseAction=%d overText0=%d anchor=%d,%d canvas=%dx%d selLen=%d sel=%s\n", (int)win->mouseAction,
+                   (int)overText0, anchor.x, anchor.y, cr.dx, cr.dy, len(sel), sel));
+    if (exitCodeOut) {
+        *exitCodeOut = len(sel) > 0 ? 0 : 1;
+    }
+    return ToStrTemp(out);
+}
+
 enum class ControlCmd : u16 {
     Ping = 1,
     Quit = 2,
@@ -574,7 +656,9 @@ enum class ControlCmd : u16 {
     // Report the Autoroller state for testing.
     // Request: none
     // Response: int32 ok, int32 autorollerMode, int32 active, int32 lineY, int32 lineSpeed, int32 cycleCount, int32
-    // continuationPage
+    // continuationPage, int32 etaMinutes, geometry ints (posY/vpDy/contTop/contBottom), toolbar rects, label, mode
+    // diagnostics, parts, dropdown items, and int32 direction (+1 fwd / -1 reverse) appended LAST (item 1b; item 4
+    // appends its lag after direction — do not reorder)
     TestAutorollerState = 121,
     // Get the total flashcard count in the current document (all pages, not just visible)
     // Request: none
@@ -589,8 +673,9 @@ enum class ControlCmd : u16 {
     // Response: int32 ok (1=has unsaved annotations, 0=clean), string "dirty\n" or "clean\n"
     TestUnsavedAnnotations = 124,
     // Test the SM-2 algorithm with specific parameters (for P3 probe).
-    // Request: int32 rating (1=Again, 2=Hard, 3=Good, 4=Easy), int32 stars (0..3), int32 storedEaseFactor (x100, e.g. 200=2.0), int32 storedInterval (days)
-    // Response: int32 ok (1=success), int32 newInterval, int32 newEaseFactor (x100), int32 effectiveEaseFactor (x100)
+    // Request: int32 rating (1=Again, 2=Hard, 3=Good, 4=Easy), int32 stars (0..3), int32 storedEaseFactor (x100, e.g.
+    // 200=2.0), int32 storedInterval (days) Response: int32 ok (1=success), int32 newInterval, int32 newEaseFactor
+    // (x100), int32 effectiveEaseFactor (x100)
     TestFlashcardSm2 = 125,
     // Report the merged study/auto-scroll timer state for testing.
     // Request: none
@@ -601,6 +686,14 @@ enum class ControlCmd : u16 {
     // no leading spaces (which would indicate reserved timer trio space).
     // Request: none. Response: int32 ok, string labelText
     TestFlashcardStudyButtonLabel = 127,
+    // followup-25 item 5 (verification-only): in-process left-drag on the canvas at arbitrary
+    // client coords, then report the selected text. Posted cross-process mouse messages never
+    // yield a selection in this environment (phase-2 changes.md); this mirrors the proven
+    // SendMessageW pattern of TestRectSelectionDrag (SumatraTest.cpp). Test-only.
+    // Request: int32 x1, int32 y1, int32 x2, int32 y2 (canvas-client coords)
+    // Response: int32 exitCode (0=selection non-empty, 1=drag ran but empty, 2=no window/doc),
+    //           string "OK mouseAction=%d selLen=%d sel=%s\n"
+    TestBandDragSelect = 128,
 };
 
 enum class ControlArgType : u16 {
@@ -1164,6 +1257,18 @@ static void ExecuteControlRequest(ControlRequest* req) {
             }
             int exitCode = 0;
             Str res = RectSelectionDragResultTemp(word, &exitCode);
+            AppendTestResult(req, exitCode, res);
+            break;
+        }
+
+        case ControlCmd::TestBandDragSelect: {
+            i32 x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+            IntArg(req, 0, x1);
+            IntArg(req, 1, y1);
+            IntArg(req, 2, x2);
+            IntArg(req, 3, y2);
+            int exitCode = 0;
+            Str res = BandDragSelectResultTemp(x1, y1, x2, y2, &exitCode);
             AppendTestResult(req, exitCode, res);
             break;
         }
@@ -2173,16 +2278,16 @@ static void ExecuteControlRequest(ControlRequest* req) {
 
         case ControlCmd::TestCreateFlashcard: {
             // Create a test flashcard at a specific page.
-            // Request: int32 pageNo, optional int32 stars (default 2), optional int64 groupToken (default 0 = single-page)
-            // Response: int32 ok (1 = created, 0 = error), int64 key (the card key)
+            // Request: int32 pageNo, optional int32 stars (default 2), optional int64 groupToken (default 0 =
+            // single-page) Response: int32 ok (1 = created, 0 = error), int64 key (the card key)
             i32 pageNo = 0;
             if (!IntArg(req, 0, pageNo)) {
                 AppendError(req, "TestCreateFlashcard expects int pageNo");
                 break;
             }
-            i32 stars = 2; // default
-            IntArg(req, 1, stars); // optional
-            i32 groupTokenInt = 0; // default = single-page card
+            i32 stars = 2;                 // default
+            IntArg(req, 1, stars);         // optional
+            i32 groupTokenInt = 0;         // default = single-page card
             IntArg(req, 2, groupTokenInt); // optional
             u64 groupToken = (u64)groupTokenInt;
             if (len(gWindows) == 0) {
@@ -3410,7 +3515,8 @@ static void ExecuteControlRequest(ControlRequest* req) {
             // Report/control the Autoroller state for testing (test-only hook).
             // Request: optional int32 action (absent or 0 = read state, 1 = switch to Autoroller mode and start, 2 =
             // stop) Response: int32 ok, int32 autorollerMode, int32 active, int32 lineY, int32 lineSpeed, int32
-            // cycleCount, int32 continuationPage, int32 etaMinutes
+            // cycleCount, int32 continuationPage, int32 etaMinutes, ... geometry/rects/label/parts/dropdown ...,
+            // int32 direction appended LAST (item 1b; item 4 appends its lag after direction)
             if (len(gWindows) == 0) {
                 AppendError(req, "TestAutorollerState no-window");
                 break;
@@ -3419,10 +3525,13 @@ static void ExecuteControlRequest(ControlRequest* req) {
             i32 action = 0;
             if (IntArg(req, 0, action)) {
                 if (action == 1) {
-                    // test-only: enter Autoroller mode and start it (same path as the toolbar toggle)
+                    // test-only: enter Autoroller mode and start it. The 1-arg call used to mean
+                    // "switch + start"; the menu pick is now stop-only, so compose the two:
+                    // mode switch (menu parity), then the in-place toggle (the click's path).
                     if (!win->autoScroll.autorollerMode) {
-                        AutorollerToggle(win);
+                        AutorollerToggle(win, true);          // enters the Autoroller mode (stopped)
                         SetAutoScrollButtonLabelForMode(win); // the button label follows the mode
+                        AutorollerToggle(win, false);         // and starts it in place
                     } else if (!win->autoScroll.active) {
                         win->autoScroll.active = true;
                         SetTimer(win->hwndCanvas, kContinuousAutoScrollTimerID, USER_TIMER_MINIMUM, nullptr);
@@ -3434,11 +3543,23 @@ static void ExecuteControlRequest(ControlRequest* req) {
                     KillTimer(win->hwndCanvas, kContinuousAutoScrollTimerID);
                     UpdateToolbarEtaText(win, -1);
                     SetToolbarButtonCheckedState(win, CmdAutoScrollToggle, false);
+                    // A5 (release-audit): the hook stop must also restore the display-mode
+                    // switch + preview flag (stop-path mechanism) and erase the line + preview.
+                    if (win->autoScroll.autorollerHadModeSwitch && win->ctrl) {
+                        win->ctrl->SetDisplayMode((DisplayMode)win->autoScroll.autorollerSavedMode);
+                        win->autoScroll.autorollerHadModeSwitch = false;
+                    }
+                    if (auto dmStop = win->AsFixed()) {
+                        dmStop->autorollerPreviewActive = false;
+                    }
+                    InvalidateRect(win->hwndCanvas, nullptr, FALSE);
                     ReadingStatsFlush(true);
                     SetAutoScrollButtonLabelForMode(win);
                 } else if (action == 3 && win->autoScroll.autorollerMode) {
-                    // test-only: switch back to Autoscroll mode (label follows)
-                    win->autoScroll.autorollerMode = false;
+                    // test-only: switch back to Autoscroll mode - menu parity (SumatraPDF.cpp
+                    // kAutorollerMenuAutoscroll): stop + leave the Autoroller (cleanup runs),
+                    // label follows; NEVER starts (the click then starts the Auto-scroll)
+                    AutorollerToggle(win, true);
                     SetAutoScrollButtonLabelForMode(win);
                 }
             }
@@ -3453,8 +3574,8 @@ static void ExecuteControlRequest(ControlRequest* req) {
             AutorollerGetGeometry(win, gLineY, gPosY, gVpDy, gContTop, gContBottom);
             AppendArgInt(req->results, gPosY);       // reading position (viewPort.y, canvas-client)
             AppendArgInt(req->results, gVpDy);       // viewport height
-            AppendArgInt(req->results, gContTop);    // continuation draw rect top (canvas-client)
-            AppendArgInt(req->results, gContBottom); // continuation draw rect bottom (== top when empty)
+            AppendArgInt(req->results, gContTop);    // continuation draw rect top (client; == offset)
+            AppendArgInt(req->results, gContBottom); // continuation draw rect bottom (client; == lineY)
             // toolbar rects (toolbar-client coords): timer slot, Autoscroll button, timer check, timer edit
             int slotR[4], asR[4], chkR[4], edR[4];
             auto tbRectOf = [&](int cmdId, int* o) {
@@ -3532,6 +3653,19 @@ static void ExecuteControlRequest(ControlRequest* req) {
             AppendArgInt(req->results, win->autoScroll.autorollerMode ? 0 : 1); // checked when autoscroll mode
             AppendArgString(req->results, "Autoroller");
             AppendArgInt(req->results, win->autoScroll.autorollerMode ? 1 : 0); // checked when autoroller mode
+            // item-1b direction: +1 forward (line descends) / -1 reverse (line ascends).
+            // Appended at the END of the response (not right after gContBottom) on purpose:
+            // the rects/label/parts/dropdown fields keep their positional indices, so every
+            // existing probe parser (ad-hoc-autoroller.ts, mode-semantics, geometry) is
+            // unchanged. Direction index = 32 + min(nParts,6)*9 + 4.
+            AppendArgInt(req->results, win->autoScroll.autorollerDirection);
+            // item 4: the lag/overlap O (clamped via the shared cycle-step helper): lag =
+            // vpDy - step. Appended LAST (after direction) — positional parsers index
+            // direction as the final pre-item-4 field; a mid-list insert breaks all of them.
+            {
+                auto dmLag = win->AsFixed();
+                AppendArgInt(req->results, dmLag ? gVpDy - AutorollerCycleStep(win) : 0);
+            }
             AppendArgEnd(req->results);
             break;
         }
@@ -3630,17 +3764,22 @@ static void ExecuteControlRequest(ControlRequest* req) {
 
         case ControlCmd::TestFlashcardSm2: {
             // Test the SM-2 algorithm with specific parameters (for P3 probe).
-            // Request: int32 rating (1=Again, 2=Hard, 3=Good, 4=Easy), int32 stars (0..3), int32 storedEaseFactor (x100, e.g. 200=2.0), int32 storedInterval (days)
-            // Response: int32 ok (1=success), int32 newInterval, int32 newEaseFactor (x100), int32 effectiveEaseFactor (x100)
+            // Request: int32 rating (1=Again, 2=Hard, 3=Good, 4=Easy), int32 stars (0..3), int32 storedEaseFactor
+            // (x100, e.g. 200=2.0), int32 storedInterval (days) Response: int32 ok (1=success), int32 newInterval,
+            // int32 newEaseFactor (x100), int32 effectiveEaseFactor (x100)
             i32 rating = 0;
             i32 stars = 0;
             i32 storedEaseFactor = 0;
             i32 storedInterval = 0;
-            if (!IntArg(req, 0, rating) || !IntArg(req, 1, stars) || !IntArg(req, 2, storedEaseFactor) || !IntArg(req, 3, storedInterval)) {
-                AppendError(req, "TestFlashcardSm2 expects int rating, int stars, int storedEaseFactor(x100), int storedInterval");
+            if (!IntArg(req, 0, rating) || !IntArg(req, 1, stars) || !IntArg(req, 2, storedEaseFactor) ||
+                !IntArg(req, 3, storedInterval)) {
+                AppendError(
+                    req,
+                    "TestFlashcardSm2 expects int rating, int stars, int storedEaseFactor(x100), int storedInterval");
                 break;
             }
-            if (rating < 1 || rating > 4 || stars < 0 || stars > 3 || storedEaseFactor < 130 || storedEaseFactor > 250 || storedInterval < 0) {
+            if (rating < 1 || rating > 4 || stars < 0 || stars > 3 || storedEaseFactor < 130 ||
+                storedEaseFactor > 250 || storedInterval < 0) {
                 AppendError(req, "TestFlashcardSm2 invalid parameters");
                 break;
             }
@@ -3693,7 +3832,10 @@ static void ExecuteControlRequest(ControlRequest* req) {
             }
             AppendArgInt(req->results, currentMode);
             // Progress bar is visible only in study mode with timer enabled
-            int progressBarVisible = (win->flashcard.studyMode && win->autoScroll.timerMinutes > 0 && FlashcardStudyProgressVisible(win)) ? 1 : 0;
+            int progressBarVisible =
+                (win->flashcard.studyMode && win->autoScroll.timerMinutes > 0 && FlashcardStudyProgressVisible(win))
+                    ? 1
+                    : 0;
             AppendArgInt(req->results, progressBarVisible);
             AppendArgEnd(req->results);
             break;

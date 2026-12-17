@@ -1108,11 +1108,24 @@ bool DisplayModel::PageVisibleNearby(int pageNo) const {
     }
     // the Autoroller preview (active) paints the next viewport: its pages must render too.
     // pageOnScreen is viewport-relative; make it canvas-absolute with the CURRENT viewport and
-    // test against the next viewport's band [vp.y+dy, vp.y+2*dy).
+    // test against the segment the band PAINTS. phase2-anchor: the anchor is ALWAYS the FORWARD
+    // neighbor (posY + cycle step) in BOTH directions — protect [vp.y+step, vp.y+step+dy) so the
+    // band's pages stay rendered in both directions (the old [vp.y+dy, vp.y+2*dy) missed the
+    // overlap strip when the lag O>0; a reverse mirror would protect pages that are never
+    // painted anymore). step mirrors the AutorollerCycleStep seam (AutoScroll.cpp):
+    // vpDy - clamp(O, 0, vpDy-1), inlined because this runs on RENDER WORKER threads where the
+    // gWindows lookup for the window pointer is not safe (no MainWindow here).
     if (autorollerPreviewActive) {
         Rect vp = GetViewPort();
+        int lag = gGlobalPrefs->autorollerContinuationOffset;
+        if (lag < 0) {
+            lag = 0;
+        }
+        if (lag > vp.dy - 1) {
+            lag = vp.dy - 1;
+        }
         Rect nextVp = vp;
-        nextVp.y += vp.dy;
+        nextVp.y += vp.dy - lag;
         nextVp.dy = vp.dy;
         PageInfo* pi = GetPageInfo(pageNo);
         if (pi && !pi->pageOnScreen.IsEmpty()) {

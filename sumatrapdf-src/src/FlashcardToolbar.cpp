@@ -560,7 +560,9 @@ void FlashcardToolbarUpdateCount(MainWindow* win) {
     TempStr text = fmt("Cards: %d/%d/%d | ", total, newCount, dueCount);
     TBBUTTONINFOW bi{};
     bi.cbSize = sizeof(TBBUTTONINFOW);
-    bi.dwMask = TBIF_TEXT;
+    // BYINDEX: address item 0 by index — the toolbar has a second id-0 button
+    // (Ranking), so a by-command write could land on either (comctl first-match).
+    bi.dwMask = TBIF_TEXT | TBIF_BYINDEX;
     bi.pszText = (WCHAR*)CWStrTemp(ToWStrTemp(Str(text)));
     SendMessageW(win->flashcard.hwndToolbarFlashcard, TB_SETBUTTONINFOW, 0, (LPARAM)&bi);
 }

@@ -842,10 +842,11 @@ struct GlobalPrefs {
     // default autoscroll speed multiplier for new documents (last used
     // speed is saved here)
     float autoScrollSpeedMultiplier;
-    // offset in device pixels between the descending line and the
-    // continuation content bottom (avoids biting last text line); applied
-    // in canvas-client space after CvtToScreen so 10px is always 10px on
-    // screen
+    // Autoroller lag/overlap in canvas-client device pixels: the blue line
+    // sits at row (viewportHeight - O) and each cycle advances the reading
+    // position by (viewportHeight - O), so the bottom O pixels of the
+    // viewport re-appear at the top next cycle; drag the blue line to
+    // change it live (0 = no overlap)
     int autorollerContinuationOffset;
     // if true, draw a focus ring around the document when it has keyboard
     // focus (Tab to the page area)
@@ -1899,7 +1900,7 @@ static const FieldInfo gGlobalPrefsFields[] = {
     {offsetof(GlobalPrefs, autoScrollTimerMinutes), SettingType::Int, 30},
     {offsetof(GlobalPrefs, autoScrollTimerEnabled), SettingType::Bool, false},
     {offsetof(GlobalPrefs, autoScrollSpeedMultiplier), SettingType::Float, (intptr_t)"0.008"},
-    {offsetof(GlobalPrefs, autorollerContinuationOffset), SettingType::Int, 10},
+    {offsetof(GlobalPrefs, autorollerContinuationOffset), SettingType::Int, 0},
     {offsetof(GlobalPrefs, showDocumentFocusIndicator), SettingType::Bool, false},
     {offsetof(GlobalPrefs, showAnnotationNotification), SettingType::Bool, true},
     {offsetof(GlobalPrefs, showTocPageNumbers), SettingType::Bool, true},
@@ -2076,9 +2077,10 @@ static const StructInfo gGlobalPrefsInfo = {
     "default), they are sorted by page number\0if true, show the table of contents (Bookmarks) sidebar when the "
     "document has one\0if true, draw a blue border around links in the document\0Show ETA label during "
     "auto-scroll\0Autoscroll timer duration in minutes (1-600, 0 = no timer)\0Enable autoscroll auto-stop "
-    "timer\0default autoscroll speed multiplier for new documents (last used speed is saved here)\0offset in device "
-    "pixels between the descending line and the continuation content bottom (avoids biting last text line); applied in "
-    "canvas-client space after CvtToScreen so 10px is always 10px on screen\0if true, draw a focus ring around the "
+    "timer\0default autoscroll speed multiplier for new documents (last used speed is saved here)\0Autoroller "
+    "lag/overlap in canvas-client device pixels: the blue line sits at row (viewportHeight - O) and each cycle "
+    "advances the reading position by (viewportHeight - O), so the bottom O pixels of the viewport re-appear at the "
+    "top next cycle; drag the blue line to change it live (0 = no overlap)\0if true, draw a focus ring around the "
     "document when it has keyboard focus (Tab to the page area)\0if true, show a tip when hovering an annotation (e.g. "
     "\"Highlight annotation. Ctrl+click to edit.\")\0if true, show page numbers (labels) right-aligned on bookmark / "
     "table-of-contents entries\0if true, show a list of frequently read documents when no document is loaded\0width of "

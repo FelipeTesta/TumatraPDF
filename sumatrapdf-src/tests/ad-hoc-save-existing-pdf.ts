@@ -57,11 +57,28 @@ async function openDoc(pdfPath: string, env?: Record<string, string>) {
   throw new Error("document did not load in time");
 }
 
-// Create a text annotation at (100,100) via the real command (TC2 path).
+// Create a text annotation via the real command (TC2 path). The point is DERIVED
+// from the live canvas geometry (TestGetCanvasInfo): a hardcoded (100,100) is only
+// valid for the DEFAULT layout - portable settings (out/dbg64/TumatraPDF-settings.txt)
+// shift the canvas and put (100,100) off the page. Center of the FIRST shown page.
 async function createAnnotation(client: ControlClient) {
+  let point: [number, number] | null = null;
+  for (let i = 0; i < 20 && !point; i++) {
+    // Response: [ok, canvasX, canvasY, canvasW, canvasH, pageCount, x,y,w,h,pageNo ...]
+    const info = (await client.request(ControlCommand.TestGetCanvasInfo)) as number[];
+    if (info[0] === 1 && info[5] > 0 && info[8] > 0 && info[9] > 0) {
+      point = [info[6] + Math.floor(info[8] / 2), info[7] + Math.floor(info[9] / 2)];
+    } else {
+      await sleep(500); // layout not settled yet (or error) - retry, bounded
+    }
+  }
+  if (!point) {
+    throw new Error("TestGetCanvasInfo never reported a shown page - cannot derive annotation point");
+  }
+  console.log(`Annotation point (page center): ${point[0]},${point[1]}`);
   const annotResult = await client.request(ControlCommand.TestCreateAnnotationAtPoint, [
-    100,
-    100,
+    point[0],
+    point[1],
     cmdId("CmdCreateAnnotText"),
   ]);
   console.log("Create annotation result:", annotResult);

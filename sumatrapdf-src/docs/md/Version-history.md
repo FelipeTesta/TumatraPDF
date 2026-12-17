@@ -16,13 +16,15 @@ A new reading mode, Autoroller, joins Auto-scroll: a horizontal line descends ac
 
 The study filter now lists the real card count of every document of the session, including the ones whose cards were not loaded yet (the count is taken from the document's annotations, so a cross-page cloze counts as one card).
 
+The Autoroller gains a blue drag line near the bottom of the viewport: it marks how much of the viewport bottom re-appears at the top on the next cycle (the lag/overlap, in pixels). Drag it up or down to tune the overlap live, and the reading position advances by exactly the distance from the viewport bottom to the line — with the default (no overlap) the geometry is unchanged. The knob is the existing `AutorollerContinuationOffset` setting, edited in the Trim Config dialog as "Autoroller overlap (px)" (default 0).
+
 **New commands:**
 
 (none — the Autoroller reuses the existing Auto-scroll commands)
 
 **New settings:**
 
-- `AutorollerContinuationOffset` : the gap between the descending line and the revealed content, in device pixels (default 10 — edited in the Trim Config dialog)
+- `AutorollerContinuationOffset` : the Autoroller lag/overlap in device pixels — the blue line sits at (viewport height − O) and each cycle advances by the same amount, so the bottom O pixels re-appear at the top next cycle; drag the blue line to change it live (default 0 — edited in the Trim Config dialog)
 
 **New command-line arguments:**
 

@@ -70,8 +70,8 @@ export enum ControlCommand {
   TestTocToolbarButton = 70,
   TestBookmarkDelete = 71,
   TestRunCommand = 72,
-  TestPageHold = 74,
-  TestGetZoom = 75,
+  TestPageHold = 73,
+  TestGetZoom = 74,
   // Manual multi-window test instrumentation (intentional, kept).
   // Drives/focuses/reads stats per window via the control pipe.
   // No automated test uses these hooks yet.
@@ -235,6 +235,11 @@ export enum ControlCommand {
   // no leading spaces (which would indicate reserved timer trio space).
   // Request: none. Response: int32 ok, string labelText
   TestFlashcardStudyButtonLabel = 127,
+  // followup-25 item 5 (verification-only): in-process left-drag on the canvas + selected text.
+  // Request: int32 x1, int32 y1, int32 x2, int32 y2 (canvas-client coords).
+  // Response: int32 exitCode (0=selection non-empty, 1=drag ran but empty, 2=no window/doc),
+  // string "OK mouseAction=%d selLen=%d sel=%s\n".
+  TestBandDragSelect = 128,
 }
 
 export type ControlArg = number | string | Uint8Array | ControlArg[];

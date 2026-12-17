@@ -171,6 +171,21 @@ Traps burned 4 rounds (s36-ch..s36-cl):
 
 Owner-draw button dark pattern: BS_OWNERDRAW class erases COLOR_BTNFACE before WM_DRAWITEM → subclass button (`SetWindowSubclass`) WM_ERASEBKGND fill `ThemeWindowControlBackgroundColor()` + return 1, PLUS frame `WM_CTLCOLORBTN` returning theme brush (both cheap). Reference: SumatraPDF.cpp `TabGroupBtnSubclassProc` (tab-group button, s36-cm/cn). Cross-ref LOG s36-cl/cm/cn/co.
 
+**"Which one is active?" in a mode dropdown (canonical pattern).** Whenever a popup lets the user pick ONE of several mutually exclusive modes (the reading mode, the session, the tab group), the ACTIVE item must be marked in TWO ways, exactly like the session/tab-group dropdown (`SumatraPDF.cpp`, the tab-group popup):
+
+- the check mark: `MF_CHECKED` on the active item (`MF_UNCHECKED` on the others);
+- a filled-circle prefix in the LABEL: `"\xe2\x96\x8f "` (U+25CF) before the active item's text.
+
+Reference implementation: the tab-group dropdown (`SumatraPDF.cpp`: `bool isActive = ...; TempStr label = fmt("%s%s (%d file(s))", isActive ? StrL("\xe2\x96\x8f ") : StrL(""), ...); UINT itemFlags = MF_STRING | (isActive ? MF_CHECKED : 0);`).
+
+Traps:
+
+- The prefix is UTF-8 -> build the label with `fmt("%s%s", prefix, Str(_TRA("...")))` and convert with `ToWStrTemp(label)` (a `TempWStr` has no `Append`; do not mix the wide and the ANSI translation macros).
+- For a two-item exclusive choice use `MF_CHECKED | MF_RADIOCHECK` (the radio dot) + the prefix.
+- **The check mark follows the MODE, not the running state.** Keep the two apart: the mode = WHICH mode is selected; `active` = whether the reading runs. A popup that marks the running state instead of the mode shows the wrong item - and, worse, a click handler that flips the mode (instead of starting/stopping the current mode) makes the popup lie AND breaks the other mode's button. The click toggles the current mode; only the popup switches the mode.
+- After switching the mode, the button's label must be re-applied (`SetAutoScrollButtonLabelForMode` for the reading-mode button) - the popup's check and the button's text come from the same state.
+- The rule exists because a mode-switching click once made the Auto-scroll button flip to the Autoroller instead of starting the Auto-scroll: the user could not start the Auto-scroll at all, and the popup's check mark followed the wrong mode.
+
 ### 6.2 Visual system for fork-authored UI (added 2026-10-16, design-canon audit)
 
 Scope: OWN UI (autoscroll toolbar/overlay, contrast overlay, flashcard dialogs +

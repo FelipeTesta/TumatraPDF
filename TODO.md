@@ -23,6 +23,16 @@ Items ONLY the user can verify live (real book / real build). Flat list; details
 - [ ] Storage unification Set Folder picker end-to-end (s64-R9o): Set Folder (FOS_PICKFOLDERS) → profileDataDir set → next-launch migration via ProfEnsureProfileDirAndMigrate; Sync dialog visuals (dialog visuals = user live check; 2 click attempts missed Home Sync target); reading-sidecar migration on first autoscroll tick (not exercised by probe).
 - [ ] Flashcard Ctrl+Tab attribution (s64-R9n): study tick + rate credit the card's OWNING WindowTab (studyOrder[curIdx].tab), not the focused tab; verify with Ctrl+Tab mid-study on a real book. [verified code state: study tick/rate credit the OWNING tab: src/Commands_Flashcard.cpp:2144 passes e.tab, src/FlashcardStats.cpp:301 + :309 use the owning tab's window group and file path.]
 - [ ] RandomOrder default feel (s64-R9q, fresh settings): verify default random-order behavior on a fresh settings/profile.
+- [ ] Signalled from T2 census 2026-12-16 (T2 fixed correctly already; T1 fix for a future T1 agent): Repair Document File has NO pipe-drivable control command, so repair+replace is asserted only as (engine errors >= 1) + (command exists) — the actual re-serialize/swap/reload is NOT tested anywhere (`tests/ad-hoc-repair-replace.ts:3-8` self-declares this "honest gap"). Correct behavior is documented in that file (EngineMupdfSaveUpdated garbage=2/clean=1/non-incremental -> `.repair-tmp` -> MoveFileExW -> ReloadDocument). Fix: add a `TestRepair` `-dbg-control` command that drives HandleCmdRepairDocumentFile headlessly so repair+replace gets an E2E assertion.
+- [ ] Signalled from T2 census 2026-12-16: `ad-hoc-jpeg-decode.ts` repro JPEGs live under `C:\Users\kjk\OneDrive\!sumatra\bugs` (private) and the test SKIPs anywhere else (`tests/ad-hoc-jpeg-decode.ts:17-19`). Fix: commit a small photographic JPEG fixture under `tests/fixtures/` so the decode test runs on any machine.
+- [ ] Signalled from T2 census 2026-12-16 (area tabs/home/toolbar): `ad-hoc-update.ts` is not hermetic — it launches the release exe, downloads over the network, self-replaces the exe, and relaunches. Fix: split into a deterministic headless test (mocked transport) + an opt-in live e2e gated behind a `--live` flag.
+- [ ] Signalled from T2 census 2026-12-16: `ad-hoc-tab-menu.ts` does not verify that the app's `-appdata` isolation actually isolates from the real profile. Fix: add a test asserting the real `tumatraPDF-data_1.json` is unchanged after a launch in a temp profile.
+- [ ] Signalled from T2 census 2026-12-16: `ad-hoc-profile-live-writes.ts` documents its own honest-coverage gap but never fails on the missing doc row (the assert is deliberately a log). Fix: hard-assert the row is present OR register the file as a waived honest-coverage probe in the suite.
+- [ ] Signalled from T2 census 2026-12-16: `ad-hoc-comprehensive.ts` / `ad-hoc-button-test.ts` / `ad-hoc-visibility-test.ts` / `ad-hoc-main-toolbar.ts` are exploratory probes that print to console and never fail — they are NOT regression tests. Fix: convert them to real assertions or move them to a dedicated `tests/exploratory/` directory with a header stating they are diagnostic, not gate-passing tests.
+- [ ] Signalled from T2 census 2026-12-16 (fc/sessions area): `ad-hoc-fc-filter-crash.ts:3-5` treats a 10 s timeout (exit 143) as SUCCESS — any hang (deadlock, unrelated modal, blocked pipe) also exits 143 and passes, so the probe cannot distinguish "blocked at the expected modal" from "wedged". Fix: require the filter dialog window to exist (FindWindow by title/class) and/or the count-only scan log line before counting a timeout as success.
+- [ ] Signalled from T2 census 2026-12-16: `ad-hoc-profile-backups-open.ts:4` sends `CMD_PROFILE_BACKUPS = 527`, but the runtime id is 532 (`src/Commands.h:343`). The test drives the wrong command (or is dead). Fix: align the test id to 532.
+- [ ] Signalled from T2 census 2026-12-16: `ad-hoc-bookmark-reorder.ts:3-6` documents that the in-session GetToc tree is cached and does NOT reflect a move until reload, so reorder is verified only after a fresh reopen — masking a live-state bug. Fix: a bookmark move should mutate/invalidate the in-session outline tree so the live view reflects it immediately.
+- [ ] Signalled from T2 census 2026-12-16: `ad-hoc-home-verify.ts:119-121` asserts `borderMismatches > 0` at month boundaries — codifying a heatmap rendering imperfection as success (fixing the rendering would fail the test). Fix: assert 0 after a rendering fix, or report the count only.
 - [ ] Highlight boost (s64-R9k).
 - [ ] HOME shipped s63: deep-scroll depth visual on real history (`-for-testing` has 0 files → `maxScrollY ≈ 0`; deep scroll UNTESTED); per-size check, empty vs populated.
 - [ ] FC-X1 cross-page clozes (s36-m): user test on a real book (2-page passage).
@@ -79,56 +89,29 @@ pdf
 |3.pagina2|
 |4.pagina2|
 |5.pagina2|
+===========
+|1.pagina3|
+|2.pagina3|
+|3.pagina3|
+|4.pagina3|
+|5.pagina3|
 
-autoroller=on:
-step1:
-___________
-|1.pagina1|
+viewport_step1 (visão do usuario - dependendo do ZOOM)
 |2.pagina1|
 |3.pagina1|
 |4.pagina1|
-|5.pagina1|
 
-step2:
-|1.pagina2|
------------
-|2.pagina1|
-|3.pagina1|
-|4.pagina1|
-|5.pagina1|
+autoroller=on ↓:
+___________→|5.pagina1|→|5.pagina1|→|5.pagina1|→__________ →|3.pagina2|→|3.pagina2|→|3.pagina2|
+|2.pagina1|→___________→|=========|→|=========|→|=========|→___________→|4.pagina2|→|4.pagina2|
+|3.pagina1|→|3.pagina1|→___________→|1.pagina2|→|1.pagina2|→|1.pagina2|→___________→|5.pagina2|
+|4.pagina1|→|4.pagina1|→|4.pagina1|→___________→|2.pagina2|→|2.pagina2|→|2.pagina2|→___________
 
-step3:
-|1.pagina2|
-|2.pagina2|
------------
-|3.pagina1|
-|4.pagina1|
-|5.pagina1|
-
-step4:
-|1.pagina2|
-|2.pagina2|
-|3.pagina2|
------------
-|4.pagina1|
-|5.pagina1|
-
-step5:
-|1.pagina2|
-|2.pagina2|
-|3.pagina2|
-|4.pagina2|
------------
-|5.pagina1|
-
-step6:
-___________
-|1.pagina2|
-|2.pagina2|
-|3.pagina2|
-|4.pagina2|
-|5.pagina2|
-
+user scrolou pra cima ↑:
+→|3.pagina2|→|3.pagina2|→|3.pagina2|→__________ →|5.pagina1|→|5.pagina1|→|5.pagina1|→___________→|5.pagina1| (linha para no topo do documento)
+→|4.pagina2|→|4.pagina2|→___________→|=========|→|=========|→|=========|→___________→|2.pagina1|→|2.pagina1|
+→|5.pagina2|→___________→|1.pagina2|→|1.pagina2|→|1.pagina2|→___________→|3.pagina1|→|3.pagina1|→|3.pagina1|
+→___________→|2.pagina2|→|2.pagina2|→|2.pagina2|→___________→|4.pagina1|→|4.pagina1|→|4.pagina1|→|4.pagina1|
 ___
 representação visual de continuidade de páginas e recorte da viewport;
 imagine que estamos vendo as páginas em continuidade por uma vista lateral, rotacionando a 90º. como se fossem páginas em sequencia em cima de uma mesa onde estamos vendo de forma lateral.
@@ -162,6 +145,74 @@ Autoroller:on:
 `AR` → autoroller: desenrolando user view2 (render progressivo) top→bottom na tela
 
 Pages: sensivel a outras ferramentas: `Trim`, `Two Columns`, `Selection`, Flashcard making.
+
+        _______________________________________
+       /                                      /
+      /                                      /
+     /                                      /
+    /                                      /
+   /                                      / ← viewport normal
+  /                                      /
+ /                                      /
+/pag5                                  /
+______________________________________/
+
+autoroller:on
+        ___/-----------------------------------/
+       /  /↓tela2 sobrepondo progressivamente /
+      /  /___________________________________/ ←linha descendente
+     /                                      /
+    /                                      /
+   /                                      /
+  /                                      /
+ /                                      /
+/pag5                                  /
+______________________________________/
+
+        ___/-----------------------------------/
+       /  /↓tela2 sobrepondo progressivamente /
+      /  /                                   /
+     /  /pag6                               /
+    /  /___________________________________/←linha descendente
+   /                                      /
+  /                                      /
+ /                                      /
+/pag5                                  /
+______________________________________/
+
+mouse scroll pra cima ↑↑↑↑↑:
+        ___/-----------------------------------/
+       /  /pag6      ↑tela2                   /
+      /  /___________________________________/ ←linha ascendente
+     /                                      /
+    /                                      /
+   /                                      /
+  /                                      /
+ /                                      /
+/pag5                                  /
+______________________________________/
+
+        ______/---------------------------------/ (linha chegou no topo, a pag 5 que era tela1
+       /     /                                 /   passa a ser uma tela2 de altura total)
+      /     /                                 /
+     /     /                                 /
+    /     /                                 /
+   /     /                                 /
+  /     /                                 /
+ /     /                                 /
+/pag4 /pag5                             /
+_____/_________________________________/
+
+        ______/---------------------------------/
+       /     /                                 /
+      /     /                                 /
+     /     /                                 /
+    /     /                                 /
+   /     / pag5 ↑ ↑ ↑                      /
+  /     /_________________________________/ (pag 5 como tela2, diminui de baixo pra cima, exibindo a tela1 - pag4, por baixo)
+ /                                       /
+/pag4                                   /
+_______________________________________/
 
 **Status (2026-12-14)**: IMPLEMENTED - landed on `main`. The continuation is a VIRTUAL SUB-WINDOW: the normal render is repeated with the viewport shifted one viewport ahead, clipped to the band above the descending line (no bitmap overlay). The line sits EXACTLY on the render's cut edge (one origin) and is drawn in peru (#CD853F) in both themes; the offset `A` lives above the revealed content (the last sentence is never cut). The cycle advances ONE viewport height per cycle (a page boundary is crossed by itself in the continuous layout). Proven by `tests/ad-hoc-autoroller.ts`: the pixel proof with the grid fixture (the cells' colors decode to the exact position - the zoom case reads the cells one viewport below, the two-columns case the warm column on the left, the 8-page case an advance of exactly one viewport) + the pre-jump/post-jump pixel-for-pixel equivalence.
 
@@ -207,7 +258,7 @@ Goal: make reading long file names easier. Clicking a tab in the list focuses th
 - [ ] **BUG-4** Contrast × Trim Config ONE-SHOT vanish (first trim-config open after launch). Fix v2 (`EnsureContrastOverlayState` invariant + self-healing) deployed 2026-09-22 — awaiting user confirmation of the exact flow; `[contrast]` breadcrumbs in debug build. NOTE (s36-az): 2026-10-25 "contrast stopped working" = save-reload state wipe (FIXED — ReloadDocument preserves extras; LOG s36-az); if it still reproduces, it is a separate flow. [code state: self-healing invariant implemented (src/ContrastOverlay.cpp:132-150 EnsureContrastOverlayState) and called from trim-config save AND cancel paths (src/TrimConfigDialog.cpp:194, :223), plus doc load / reload / home paths.]
 - [ ] **Ctrl+click flashcard highlight opens List** — implemented s34-b (Canvas ctrl+click detects `TumatraPDF-Flashcard` author → FlashcardSidebarShow; turns flashcard mode on if off). USER live-test pending — see queue.
 - [ ] **s34-g user validation pending**: Arch Measure Radius + Ref Line UX, resize-enlarge on a real book, flicker-free drag confirm (shipped + E2E 2026-10-11) — see queue.
-- [ ] **Background-image drag blocks the page pan (user request, 2026-12-12)**: in a scanned-book PDF (the page content is a background IMAGE) a click-and-drag on the background starts an image drag-out ("the click grabs the image as if it were being dropped somewhere") instead of panning the page. WANTED: a click on the background always pans the page, whether the background is an image or the page itself; the figure drag-out must stay only for a REAL figure inside a text page. CURRENT RULE: `IsFullPageImage` (src/Canvas.cpp) classifies a page as a scan when it has NO extractable text (then every image on it is a page background -> pan); a text PDF keeps the figure drag-out (s31; the same rule was shipped as fixed in s36-az item 5). THAT RULE MISSES THE USER'S CASE: a scanned book WITH an OCR text layer HAS text -> it is not classified as a scan -> the background image is still draggable; and the text extraction is LAZY (`HasTextForPage` only reads the engine's text cache, while `RequestTextExtraction` runs async from the Canvas WM_MOUSEMOVE), so a click without a prior hover (a touch tap, a synthetic probe) sees NotExtracted and falls back to the area rule for that click only. STATE THE OPEN QUESTION: which signal decides "this image IS the page background" (the 0.8 area ratio alone misses scans with margins/tiles; the OCR layer breaks the no-text rule) - candidates: (a) the image covers the page's content area (the area rule) REGARDLESS of the text layer, (b) the no-text rule plus an explicit user setting "always pan on the background", (c) the image is the page's only/first content and its bounds match the media box. ACCEPTANCE: on a scanned-book PDF (with AND without an OCR text layer) a click-drag on the background pans the page; a click-drag on a figure inside a text page still drag-outs that image; a probe covers both (the synthetic PDF needs /Encoding /WinAnsiEncoding or MuPDF extracts nothing silently, and the probe must post WM_MOUSEMOVE first to prime the lazy text cache).
+- [x] **Background-image drag blocks the page pan (user request, 2026-12-12) — FIXED 2026-12-16 (tiled-rule in IsFullPageImage: sum image rects >= 0.8*pageArea via non-blocking TryGetElements; tiled scans = 3-12 strips summing ~92%; LOG s103)**: in a scanned-book PDF (the page content is a background IMAGE) a click-and-drag on the background starts an image drag-out ("the click grabs the image as if it were being dropped somewhere") instead of panning the page. WANTED: a click on the background always pans the page, whether the background is an image or the page itself; the figure drag-out must stay only for a REAL figure inside a text page. CURRENT RULE: `IsFullPageImage` (src/Canvas.cpp) classifies a page as a scan when it has NO extractable text (then every image on it is a page background -> pan); a text PDF keeps the figure drag-out (s31; the same rule was shipped as fixed in s36-az item 5). THAT RULE MISSES THE USER'S CASE: a scanned book WITH an OCR text layer HAS text -> it is not classified as a scan -> the background image is still draggable; and the text extraction is LAZY (`HasTextForPage` only reads the engine's text cache, while `RequestTextExtraction` runs async from the Canvas WM_MOUSEMOVE), so a click without a prior hover (a touch tap, a synthetic probe) sees NotExtracted and falls back to the area rule for that click only. STATE THE OPEN QUESTION: which signal decides "this image IS the page background" (the 0.8 area ratio alone misses scans with margins/tiles; the OCR layer breaks the no-text rule) - candidates: (a) the image covers the page's content area (the area rule) REGARDLESS of the text layer, (b) the no-text rule plus an explicit user setting "always pan on the background", (c) the image is the page's only/first content and its bounds match the media box. ACCEPTANCE: on a scanned-book PDF (with AND without an OCR text layer) a click-drag on the background pans the page; a click-drag on a figure inside a text page still drag-outs that image; a probe covers both (the synthetic PDF needs /Encoding /WinAnsiEncoding or MuPDF extracts nothing silently, and the probe must post WM_MOUSEMOVE first to prime the lazy text cache).
 - [ ] **Flashcard chapter label can stay hidden with study=on (user report, 2026-12-12)**: the floating chapter label (the pill with the previous chapter line + the current chapter line) did not appear while the flashcard study mode was on; it came back after a fullscreen (F11) round-trip back to windowed - i.e. any canvas WM_SIZE "unstuck" it. SUSPECTED MECHANISM: `UpdateChapterOverlayText` (src/FlashcardChapterPath.cpp:390) recomputes ONLY when the PHYSICAL page changed (`if (physPage == gLastPhysPage) return;` :422) and it HIDES the overlay when the TOC path is empty (:432-443) while caching that page. If the TOC tree is not ready yet when the flashcard mode turns on (the sidebar's tree is built asynchronously, and the fallback `tab->ctrl->GetToc()` can still be null), the overlay hides and NOTHING re-evaluates it until the page changes - so the label stays hidden for the whole study session. The F11 round-trip helps because the canvas WM_SIZE (Canvas.cpp:7539-7541) repositions the overlay and re-invalidates the canvas. NOTE: only ONE commit since v1.0.24 touched this file (`8044f27`, the Filter card counts) and the regression is not yet attributed - the repro needs the user's steps (the document + the exact sequence: study=on -> the label missing -> F11 -> it appears). STATE THE OPEN QUESTION: which events must invalidate the label's cache (the TOC arriving / the TOC being rebuilt / the flashcard mode toggling / the tab switching / the window mode changing) instead of keying it ONLY on the physical page. ACCEPTANCE: with study=on the label appears as soon as the TOC is available (no page change needed); it keeps following the study navigation (the per-card pages); a fullscreen round-trip does not change what the label shows; a probe covers the "the TOC arrives late" case (the label must appear without a page change).
 - [ ] Revisar outros elementos com divergência .md vs PDF (padrão: PDF) — auditoria ampla ainda não feita; fixes pontuais desta sessão: home overlay + F (fullscreen).
 
@@ -364,6 +415,17 @@ Source: external agent's perf map (archived TEMP/performance-code-arch.dot), cla
 
 - Reference: memory analysis tables -> TEMP/performance-notes.md (moved 2026-11-15)
 
+## Autoroller performance optimizations — BACKLOG (architect analysis 2026-12-17)
+
+The Autoroller re-renders the preview band every tick (`AutoScroll.cpp:1170-1182` invalidates `[0, max(prevLineY,lineNow,step)+4]`, then `Canvas.cpp:5174-5177` re-runs the shifted `DrawDocument` over it), but the band content is STATIC between cycle advances — so most of that per-frame recomposition is redundant. Tiles are cached (RenderCache), so it is recomposition (blit + duplicated overlay layers + `RecalcVisibleParts` under the shifted viewport, `DisplayModel.cpp:1791`), NOT full rasterization. Cost grows with the band (near the cycle bottom ~= a full second render). Ranked:
+
+- [ ] **ARP-1 (complex, biggest win)** cache the continuation band as an offscreen bitmap + render only the newly revealed strip per tick. Hybrid of the REJECTED bitmap-blit path (`AutoScroll.cpp:1376` `if(false&&...)`, rejected for bypassing functional layers) — KEEP rendering the overlays (frames/annotations/selection/trim), cache only the base content. ~5-20x less per-frame recomposition as the band grows. Must not regress the cut==line proof.
+- [ ] **ARP-2 (medium)** fine-grained speculative prewarm: request only the tiles intersecting the strip about to be revealed (today `TilePosition(res,0,0)` = the WHOLE page when tileRes=0 at low zoom, `AutoScroll.cpp:872/:1156`).
+- [ ] **ARP-3 (reference, T2/e-ink)** display-adaptive render scheduler: separate "when the content changes" (logical advance) from "how often to repaint" (display refresh). e-ink wants the panel's rate (1-4Hz) + periodic full-refresh (anti-ghosting) + no partial-update flicker — the opposite of today's 64-100Hz. Design now, implement in Tumatra2 (owner: e-reader efficiency is a T2 reference, not a T1 priority now).
+- [ ] **ARP-4 (UX)** reverse-motion vertigo: the ASCENDING (reverse) motion can discomfort some readers (owner clarified 2026-12-17: "menos vertiginoso" = the ascending motion). The SIMPLE fix below (skip-repaint) already removes jank -> smoother. Candidate: an optional slower reverse speed / easing.
+
+SIMPLE ones — done in the optimization batch (NOT backlog): skip-repaint when lineY advanced <1px (tick is 64-100Hz but the line moves <1px/tick at low speed, so most ticks recompose the band for zero visible change); cache the shifted page rects (recalc only on layout/zoom/scroll, not per frame).
+
 ## Findings status — audited 2026-11-04 (closed findings archived to LOG)
 
 ### Open (live)
@@ -439,3 +501,26 @@ Items involving .exe file names, internal window classes, registry/CLSID, instal
 ## Open-source references
 
 1. https://github.com/nomacs/nomacs
+
+## Headless / offscreen paint testing — PROPOSED (user decision 2026-12-16: document now, do NOT schedule)
+
+- Current state: T1 pixel probes need a real window — Win32/GDI paint surface is the HWND. Tests already run unfocused/occluded (control pipe + `PrintWindow` captures work backgrounded), but pixel asserts consume the window paint path. Engine-only headless paths exist and are precedent: `-extract-text` harness runs before `LoadSettings` (`src/EngineCreate.cpp:295-296`), headless `RunAIChatSync` (`src/AIChatPanel.cpp:626`), fresh-engine `TestGeomSave` (`src/EngineMupdf.cpp:6833`), and the windowless `test_util` unit exe.
+- Why T2 looks headless: its pixel capture comes from the stack (egui + softbuffer render into an offscreen buffer — T2's offscreen screenshot harness), not from the Rust language. T1's GDI model ties paint to an HWND, so true windowless pixel capture needs a new hook.
+- Proposed batch (only if ever scheduled): test-only offscreen paint hook — render the current viewport into an offscreen DIB reusing the EXISTING buffer path (the Autoroller preview already paints document content into a memory DC via `win->buffer` / `DrawDocument`, `src/Canvas.cpp:5069-5093`) + hide the window (the `visible` flag / `ShowWindow` path exists, `src/wingui/Wnd.cpp:131`) → pixel probes become windowless; then rewire the pixel probes (autoroller band/cut, themes) onto the hook + gate. Estimated: 1 hook + probe rewiring + gate; no product behavior change (hook is test-only, gated by `-for-testing`).
+- Source: architect↔user exchange 2026-12-16 ("o t1 não aceita testes headless? isso é exclusivo do rust?" → "não precisa, mas deixe documentado para as próximas implementações"); Lemma context fragment records the same.
+
+## Build system improvements — BACKLOG (architect analysis 2026-12-16, user-approved; batch 1-4 fires after the current queue closes)
+
+Current pipeline (verified): ONE real path — `msbuild vs2022\TumatraPDF.sln /t:TumatraPDF /p:Configuration=…;Platform=x64 /m` from `sumatrapdf-src\cmd\build*.ts` (3 near-identical scripts) + premake5-generated committed `vs2022\*.vcxproj` (1870 lines, 247 ClCompile, PCH `base/Base.h`, `/MP`) + `scripts/verify-batch.ts` gate (6 steps) + 8 GitHub workflows (release/tests/verify/codeql/static-analysis/fuzz/readme-sync/flow-sync). Builds: incremental ~55-100s, release link ~222s.
+
+- [ ] **BI-1 (P1)** Unify `cmd/build.ts` + `build-test.ts` + `build-installer.ts` into one parameterized core (config/platform/output names); copy-to-Compiled failure must exit NON-ZERO (today: warn-only + exit 0 — produced a stale-exe scare during the release-audit batch).
+- [ ] **BI-2 (P1)** Gate "clean build" wipe actually wipes: `verify-batch.ts` `rm -rf out` via `execFileSync` no-ops silently (`rm` not on PATH — disclosed in release-audit changes.md). Use `fs.rmSync` recursive + assert `out/` empty after wipe; fail loudly otherwise. Re-run FULL gate GREEN after the fix.
+- [ ] **BI-3 (P1)** cwd-independence: resolve sln/out paths from `import.meta.dir` in `cmd/build*.ts` (today cwd-relative `vs2022\…` — caused MSB1009 regression + repeated agent workdir failures).
+- [ ] **BI-4 (P1)** Auto-restore WebView2 nuget when `packages\Microsoft.Web.WebView2.1.0.4022.49` is missing (fresh worktree build fails C1083 today; CI `release.yml:33` pins the same install line — reuse it in the build scripts' preflight).
+- [ ] **BI-5 (P2)** LTCG A/B: `UseLinkTimeCodeGeneration` is ON in ALL configs incl. Debug (link dominates iteration time). Measure with `cmd/build-times.ts`; candidate: LTCG only in Release.
+- [ ] **BI-6 (P2)** Wire `verify-batch --fast` (encoding/generated/flow steps, no app tests) into `.github/workflows/verify.yml` on PRs — today the gate is local-only (grep: verify.yml never references verify-batch).
+- [ ] **BI-7 (P2)** Scope `build.ts` auto-clang-format to the batch's files (today: every `git diff HEAD` file — formats other batches' hunks in a shared dirty tree; reverted churn twice during the autoroller queue).
+- [ ] **BI-8 (P3)** Auto-delete stale PCHs (`out/<cfg>/obj/**/*.pch`) when premake regen is newer than the .pch files (C1853 trap is manual today, BUILD.md).
+- [ ] **BI-9 (P3, measure first)** MSVC compile cache (sccache/clcache) evaluation — PCH interaction may nullify gains; only with before/after timings.
+- [ ] **BI-10 (P3, measure first)** Unity build per subsystem (base/wingui) — `/MP` already parallelizes; static-symbol collision risk in this codebase; only with `build-times.ts` evidence.
+- Order: BI-1→BI-4 (robustness, low risk) → BI-5 (measure) → BI-6 → BI-7 → BI-8. Gate each landing with build + `--fast` probes + (BI-2) a FULL gate run proving the wipe works.

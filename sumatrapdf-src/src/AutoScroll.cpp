@@ -756,7 +756,16 @@ void AutoScrollMiddleClickTick(MainWindow* win, HWND hwnd) {
 static void AutorollerFreePreviewBmps();
 
 // Toggle Autoroller mode on/off
-void AutorollerToggle(MainWindow* win) {
+// The Autoroller's mode + run state.
+//   flipMode = true  -> the right-click menu: STOP any running reading + switch the MODE
+//                      + relabel the button ONLY - the menu never starts the new mode;
+//                      the user left-clicks the button afterwards to start it.
+//   flipMode = false -> the BUTTON click: start/stop the Autoroller IN PLACE (the mode
+//                      never changes here - the click is NOT a mode switcher).
+// The mode and the run state are two separate things: the mode says WHICH reading mode
+// is selected, `active` says whether the reading runs. Mixing them is what broke the
+// Auto-scroll (the click flipped the mode instead of starting the Auto-scroll).
+void AutorollerToggle(MainWindow* win, bool flipMode) {
     if (!win) {
         return;
     }
@@ -770,26 +779,37 @@ void AutorollerToggle(MainWindow* win) {
         LogInfo("[autoroller] refused: markdown not supported");
         return;
     }
+    // What will run after this call:
+    //   - the menu (flipMode) NEVER starts: it stops the running reading, switches the
+    //     mode and relabels; the user left-clicks to start the new mode in place;
+    //   - the click toggles the current mode in place -> it runs iff it was stopped.
+    const bool toAutoroller = flipMode ? !win->autoScroll.autorollerMode : win->autoScroll.autorollerMode;
+    const bool willRun = flipMode ? false : !win->autoScroll.active;
+    if (flipMode) {
+        win->autoScroll.autorollerMode = toAutoroller;
+    }
     // The preview needs the pages below laid out: switch to continuous (announced, restored
-    // on stop). Never switched when the mode is refused (markdown above, Page Hold below).
-    if (win->ctrl && !IsContinuous(win->ctrl->GetDisplayMode())) {
-        win->autoScroll.autorollerSavedMode = (int)win->ctrl->GetDisplayMode();
-        win->autoScroll.autorollerHadModeSwitch = true;
-        win->ctrl->SetDisplayMode(DisplayMode::Continuous);
-        LogInfo("[autoroller] display mode -> continuous (the preview needs the pages below)");
-    } else {
-        win->autoScroll.autorollerHadModeSwitch = false;
+    // on stop). Only when the Autoroller is going to RUN - never when it is stopping
+    // (that would switch the display mode and then restore it for nothing).
+    if (willRun && toAutoroller) {
+        if (win->ctrl && !IsContinuous(win->ctrl->GetDisplayMode())) {
+            win->autoScroll.autorollerSavedMode = (int)win->ctrl->GetDisplayMode();
+            win->autoScroll.autorollerHadModeSwitch = true;
+            win->ctrl->SetDisplayMode(DisplayMode::Continuous);
+            LogInfo("[autoroller] display mode -> continuous (the preview needs the pages below)");
+        } else {
+            win->autoScroll.autorollerHadModeSwitch = false;
+        }
+        if (dm) {
+            dm->autorollerPreviewActive = true; // the render worker must keep the next viewport's tiles
+        }
+        // Mutually exclusive with autoscroll
+        if (win->autoScroll.active && !win->autoScroll.autorollerMode) {
+            // Autoscroll is running in autoscroll mode; stop it first
+            AutoScrollToggle(win);
+        }
     }
-    if (dm) {
-        dm->autorollerPreviewActive = true; // the render worker must keep the next viewport's tiles
-    }
-    // Mutually exclusive with autoscroll
-    if (win->autoScroll.active && !win->autoScroll.autorollerMode) {
-        // Autoscroll is running in autoscroll mode; stop it first
-        AutoScrollToggle(win);
-    }
-    win->autoScroll.autorollerMode = !win->autoScroll.autorollerMode;
-    win->autoScroll.active = win->autoScroll.autorollerMode;
+    win->autoScroll.active = willRun;
     // A manual toggle overrides the focus-pause state
     win->autoScroll.autoPausedByFocus = false;
     win->autoScroll.autoPausedByTrimConfig = false;
@@ -798,6 +818,16 @@ void AutorollerToggle(MainWindow* win) {
         if (win->autoScroll.autoPausedByHold) {
             win->autoScroll.active = false;
             win->autoScroll.autorollerMode = false;
+            // F3 (autoroller-f2f3): a refused start must leave NO pre-effects (AutoScrollToggle
+            // parity): undo the display-mode switch and the preview flag applied above, same
+            // mechanism as the stop path (saved-mode bookkeeping).
+            if (win->autoScroll.autorollerHadModeSwitch && win->ctrl) {
+                win->ctrl->SetDisplayMode((DisplayMode)win->autoScroll.autorollerSavedMode);
+                win->autoScroll.autorollerHadModeSwitch = false;
+            }
+            if (dm) {
+                dm->autorollerPreviewActive = false;
+            }
             LogInfo("[autoroller] start refused: Page Hold is active");
         } else {
             win->autoScroll.accum = 0;
@@ -812,20 +842,33 @@ void AutorollerToggle(MainWindow* win) {
             win->autoScroll.autorollerLineSpeed = AutoScrollPxPerSec(win);
             win->autoScroll.autorollerLastTick = win->autoScroll.startTick;
             win->autoScroll.autorollerCycleCount = 0;
+            win->autoScroll.autorollerWheelAccum =
+                0.0f;                                // followup 134 item 3: no stale sub-notch residual across sessions
+            win->autoScroll.autorollerDirection = 1; // item 1b: every session starts FORWARD (wheel-up/down flips it)
+            win->autoScroll.autorollerLastVpDy = dm->GetViewPort().dy;
             // Continuation = the document content ONE VIEWPORT AHEAD of the current reading
             // position (continuous layout, same as autoscroll). Its draw rect is computed from
             // the position in AutorollerContinuationGeom — never CvtToScreen on a non-displayed page.
             // Pre-warm the tiles of the page one viewport ahead.
             {
                 Rect viewPort = dm->GetViewPort(); // CANVAS-CLIENT space; viewPort.y = reading position
-                int aheadY = viewPort.y + viewPort.dy;
+                // F2 (autoroller-f2f3): pageOnScreen is CLIENT (origin = viewport top,
+                // RecalcVisibleParts); the next-viewport segment [vp.y+dy, vp.y+2*dy) (canvas) is
+                // the CLIENT band [dy, 2*dy) — the SAME window AutorollerContinuationGeom uses.
+                // MEASURED fail-before: the canvas-mixed comparison (vp.y + dy) warmed the pages
+                // BELOW the segment instead (a deep page's client Bottom() exceeds the canvas
+                // coord), saturating the cap-2 speculative queue while the segment stayed cold.
+                Rect segment{0, viewPort.dy, viewPort.dx, viewPort.dy};
                 int vPageCount = dm->VirtualPageCount();
                 for (int p = 1; p <= vPageCount; p++) {
                     PageInfo* pi = dm->GetPageInfo(p);
-                    if (pi && pi->isShown && pi->pageOnScreen.Bottom() > aheadY) {
+                    if (pi && pi->isShown && !pi->pageOnScreen.Intersect(segment).IsEmpty()) {
                         USHORT tileRes = gRenderCache->GetTileRes(dm, p);
                         // speculative + valid renderFinishedCb (RenderCache.cpp:750) so the worker does NOT drop
                         // this off-screen page (RenderCache.cpp:1168); top tile only — cap is 2, tick re-asks
+                        // F2 probe observable (autoroller-f2f3 §8): rcLogf is compiled off
+                        // (gLogRenderCache=false, RenderCache.cpp:75) -> log the speculative request here.
+                        LogInfo("[autoroller] prewarm page=%d posY=%d", p, viewPort.y);
                         gRenderCache->RequestRenderingSpeculative(dm, p, TilePosition(tileRes, 0, 0), false, nullptr);
                     }
                 }
@@ -856,6 +899,57 @@ void AutorollerToggle(MainWindow* win) {
     }
     SetToolbarButtonCheckedState(win, CmdAutoScrollToggle, win->autoScroll.active);
     UpdateToolbarSpeedLabel(win);
+}
+
+// The cycle-step expression (ITEM-4 seam): how far the reading position moves at a cycle
+// boundary, and the client row of the blue lag line. Item 4 (blue lag line): the step is
+// (vpDy - O) where O = gGlobalPrefs->autorollerContinuationOffset, the lag/overlap in
+// canvas-client device pixels — the bottom O pixels of the viewport re-appear at the top
+// next cycle. O is clamped to [0, vpDy-1] on EVERY read (stored values may exceed the
+// current viewport after a shrink; the TrimConfigDialog writes raw too). Every cycle-step
+// use (forward boundary, reverse boundary, wheel revert, preview anchor, prewarm band,
+// blue-line row) routes through here; do not inline viewPort.dy at those sites.
+int AutorollerCycleStep(MainWindow* win) {
+    auto dm = win->AsFixed();
+    if (!dm) {
+        return 0;
+    }
+    int vpDy = dm->GetViewPort().dy;
+    int lag = gGlobalPrefs->autorollerContinuationOffset;
+    if (lag < 0) {
+        lag = 0;
+    }
+    if (lag > vpDy - 1) {
+        lag = vpDy - 1;
+    }
+    return vpDy - lag;
+}
+
+// followup-25 item 5: the client-row offset a selection hit-test applies so a point in the
+// preview band resolves to the content the band PAINTS there, not the real viewport at that
+// row. The band (rows [0, lineY)) paints the viewport shifted by +AutorollerCycleStep in
+// BOTH directions (phase2-anchor: the anchor is always the FORWARD neighbor) — the SAME shift
+// as the preview paint (Canvas.cpp OnPaintDocument). A point at band row y shows canvas
+// content vp.y + offset + y, which in
+// the real (unshifted) layout sits at client row y + offset: offsetting the hit-test by
+// +offset records exactly the preview content, in the page-coord space everything downstream
+// (copy, paint, flashcard) already speaks. Returns 0 when no band is painted (not autoroller
+// mode, not active/paused-by-trim, lineY <= 0) or the row is at/below the line (real-viewport
+// space). ANCHOR-FROZEN by construction: callers pass the drag's ANCHOR row for every point of
+// a drag (Selection.cpp), so a drag crossing the line extends consistently in preview space —
+// no stored flag, nothing to clear on the selection-stop branches.
+int AutorollerBandOffsetY(MainWindow* win, int y) {
+    if (!win || !win->autoScroll.autorollerMode) {
+        return 0;
+    }
+    if (!win->autoScroll.active && !win->autoScroll.autoPausedByTrimConfig) {
+        return 0; // the band is only painted while active or paused-by-trim (paint-gate parity)
+    }
+    int lineY = (int)win->autoScroll.autorollerLineY;
+    if (lineY <= 0 || y >= lineY) {
+        return 0; // no band above the line, or the row is in the real-viewport space
+    }
+    return AutorollerCycleStep(win); // phase2-anchor: always the FORWARD neighbor (both directions)
 }
 
 // Timer tick handler for Autoroller
@@ -904,6 +998,15 @@ void AutorollerContinuousTick(MainWindow* win, HWND hwnd) {
         InvalidateRect(win->hwndCanvas, nullptr, FALSE); // stop: erase the line + continuation
         UpdateToolbarEtaText(win, -1);
         SetToolbarButtonCheckedState(win, CmdAutoScrollToggle, false);
+        // A5/A7 (release-audit): the end-stop must restore what the start applied — the
+        // display-mode switch (saved-mode bookkeeping, stop-path mechanism) + the preview flag,
+        // and the button label must follow the mode (the end-stop flips it to autoscroll).
+        if (win->autoScroll.autorollerHadModeSwitch && win->ctrl) {
+            win->ctrl->SetDisplayMode((DisplayMode)win->autoScroll.autorollerSavedMode);
+            win->autoScroll.autorollerHadModeSwitch = false;
+        }
+        dm->autorollerPreviewActive = false;
+        SetAutoScrollButtonLabelForMode(win);
         ReadingStatsFlush(true);
         LogInfo("[autoroller] reached end of document, stopping");
         return;
@@ -922,6 +1025,13 @@ void AutorollerContinuousTick(MainWindow* win, HWND hwnd) {
             InvalidateRect(win->hwndCanvas, nullptr, FALSE); // stop: erase the line + continuation
             UpdateToolbarEtaText(win, -1);
             SetToolbarButtonCheckedState(win, CmdAutoScrollToggle, false);
+            // A5/A7 (release-audit): end-stop restore (see the pre-check end-stop above).
+            if (win->autoScroll.autorollerHadModeSwitch && win->ctrl) {
+                win->ctrl->SetDisplayMode((DisplayMode)win->autoScroll.autorollerSavedMode);
+                win->autoScroll.autorollerHadModeSwitch = false;
+            }
+            dm->autorollerPreviewActive = false;
+            SetAutoScrollButtonLabelForMode(win);
             MessageBeep(MB_OK);
             ShowTimerDoneOverlay(win);
             ReadingStatsFlush(true);
@@ -939,12 +1049,30 @@ void AutorollerContinuousTick(MainWindow* win, HWND hwnd) {
     float pxPerSec = AutoScrollPxPerSec(win);
     win->autoScroll.autorollerLineSpeed = pxPerSec;       // keep the reported speed live (F7/F8 change it)
     int prevLineY = (int)win->autoScroll.autorollerLineY; // previous line position, for the repaint region
-    win->autoScroll.autorollerLineY += pxPerSec * elapsedSec;
+    // item 1b: direction multiplies the advance — +1 the line descends (forward), -1 it
+    // ascends (reverse). One expression, both directions.
+    win->autoScroll.autorollerLineY += win->autoScroll.autorollerDirection * pxPerSec * elapsedSec;
     int viewPortDy = dm->GetViewPort().dy;
+    if (viewPortDy <= 0) {
+        win->autoScroll.autorollerLastTick = GetTickCount64();
+        return;
+    }
+    int& lastVpDy = win->autoScroll.autorollerLastVpDy;
+    if (lastVpDy <= 0) {
+        lastVpDy = viewPortDy; // adopt (hook restart / focus resume never inited it)
+    } else if (viewPortDy != lastVpDy) {
+        // Resize changed the viewport height: preserve the line's fraction instead of
+        // letting a shrink masquerade as a cycle bottom (F1). Runs before the cycle
+        // check; at stable dy this branch never fires.
+        win->autoScroll.autorollerLineY *= (float)viewPortDy / (float)lastVpDy;
+        lastVpDy = viewPortDy;
+    }
     // Line reached the bottom: the cycle ends and the reading POSITION advances by exactly ONE
     // VIEWPORT HEIGHT (the same jump the autoscroll would have scrolled smoothly over that time),
     // so the content that was revealed above the line becomes the viewport content (the illusion).
-    if (win->autoScroll.autorollerLineY >= (float)viewPortDy) {
+    // item 1b: the forward boundary only fires in FORWARD mode — a reverse state sitting at
+    // lineY==vpDy (right after a reverse wrap) must NOT re-cycle forward.
+    if (win->autoScroll.autorollerDirection > 0 && win->autoScroll.autorollerLineY >= (float)viewPortDy) {
         win->autoScroll.autorollerLineY = 0.0f;
         win->autoScroll.autorollerCycleCount++;
         if (dm->IsAtDocumentEnd()) {
@@ -955,12 +1083,48 @@ void AutorollerContinuousTick(MainWindow* win, HWND hwnd) {
             InvalidateRect(win->hwndCanvas, nullptr, FALSE); // stop: erase the line + continuation
             UpdateToolbarEtaText(win, -1);
             SetToolbarButtonCheckedState(win, CmdAutoScrollToggle, false);
+            // A5/A7 (release-audit): end-stop restore (see the pre-check end-stop above).
+            if (win->autoScroll.autorollerHadModeSwitch && win->ctrl) {
+                win->ctrl->SetDisplayMode((DisplayMode)win->autoScroll.autorollerSavedMode);
+                win->autoScroll.autorollerHadModeSwitch = false;
+            }
+            dm->autorollerPreviewActive = false;
+            SetAutoScrollButtonLabelForMode(win);
             ReadingStatsFlush(true);
             LogInfo("[autoroller] reached end of document, stopping");
             return;
         }
-        win->MoveDocBy(0, viewPortDy); // continuous layout: page turn or in-page scroll, one viewport
+        win->MoveDocBy(
+            0,
+            AutorollerCycleStep(
+                win)); // continuous layout: page turn or in-page scroll, one step (seam: item 4 shrinks by the lag O)
         LogInfo("[autoroller] cycle=%d posY=%d", win->autoScroll.autorollerCycleCount, dm->GetViewPort().y);
+    }
+    // Reverse boundary (item 1b): the line ASCENDED to the cycle start while reversing. If a
+    // cycle advance is on the books AND the view can move back (the before/after MoveDocBy
+    // compare — the same proven guard the wheel revert uses), the sequence MIRRORS the forward
+    // cycle: the position goes back one step, the line wraps to the bottom and keeps ascending
+    // (stable reverse). Otherwise (doc top: MoveDocBy clamps) PARK: lineY stays 0, silent —
+    // a stop would kill the session on a momentary upward scroll and block wheel-down resume;
+    // park is self-healing (any wheel-down resumes forward descent). Park falls through to the
+    // normal ETA + band invalidate below (no log; the invalidate erases any stale preview sliver).
+    if (win->autoScroll.autorollerDirection < 0 && win->autoScroll.autorollerLineY <= 0.0f) {
+        win->autoScroll.autorollerLineY = 0.0f;
+        if (win->autoScroll.autorollerCycleCount > 0) {
+            int yBefore = dm->GetViewPort().y;
+            win->MoveDocBy(0, -AutorollerCycleStep(win));
+            if (dm->GetViewPort().y != yBefore) {
+                win->autoScroll.autorollerCycleCount--;
+                win->autoScroll.autorollerLineY = (float)viewPortDy;
+                LogInfo("[autoroller] reverse cycle=%d posY=%d lineY=%d", win->autoScroll.autorollerCycleCount,
+                        dm->GetViewPort().y, (int)win->autoScroll.autorollerLineY);
+                // the wrap moved the view a full step + jumped the line to the bottom: full
+                // repaint (mirror the wheel revert), then done for this tick
+                InvalidateRect(win->hwndCanvas, nullptr, FALSE);
+                RecalcAutorollerEta(win);
+                return;
+            }
+        }
     }
     // Recompute ETA
     RecalcAutorollerEta(win);
@@ -974,14 +1138,21 @@ void AutorollerContinuousTick(MainWindow* win, HWND hwnd) {
     }
     // Pre-warm the tiles of every page in the next-viewport segment (the preview blits them)
     {
-        int aheadY2 = dm->GetViewPort().y + dm->GetViewPort().dy;
+        Rect viewPortP = dm->GetViewPort(); // CLIENT band, same window as AutorollerContinuationGeom (F2)
+        // phase2-anchor: pre-warm ALWAYS the FORWARD segment (the preview anchor is the forward
+        // neighbor in BOTH directions). item 4: the segment starts at the blue lag row (vpDy - O
+        // == the cycle step), so the overlap strip [vpDy-O, vpDy) is pre-warmed too; the segment
+        // LENGTH stays a full viewport.
+        Rect segmentP{0, AutorollerCycleStep(win), viewPortP.dx, viewPortP.dy};
         int vPageCount2 = dm->VirtualPageCount();
         for (int p = 1; p <= vPageCount2; p++) {
             PageInfo* pi = dm->GetPageInfo(p);
-            if (pi && !pi->pageOnScreen.IsEmpty() && pi->pageOnScreen.Bottom() > aheadY2) {
+            if (pi && !pi->pageOnScreen.IsEmpty() && !pi->pageOnScreen.Intersect(segmentP).IsEmpty()) {
                 USHORT tileRes = gRenderCache->GetTileRes(dm, p);
                 // speculative + valid renderFinishedCb (RenderCache.cpp:750) so the worker does NOT drop
                 // this off-screen page (RenderCache.cpp:1168); top tile only — cap is 2, tick re-asks
+                // F2 probe observable (autoroller-f2f3 §8): kept on purpose (see the toggle prewarm).
+                LogInfo("[autoroller] prewarm page=%d posY=%d", p, dm->GetViewPort().y);
                 gRenderCache->RequestRenderingSpeculative(dm, p, TilePosition(tileRes, 0, 0), false, nullptr);
             }
         }
@@ -997,27 +1168,37 @@ void AutorollerContinuousTick(MainWindow* win, HWND hwnd) {
         // band every tick and the buffer flush uses the paint rect - a strip-only invalidation
         // leaves the upper band showing the stale placeholder forever
         int top = 0;
-        int bottom = std::max(prevLineY, lineNow) + 4; // 2px pen + offset gap
-        RECT rc{viewPort.x, viewPort.y + top, viewPort.x + viewPort.dx, viewPort.y + bottom};
+        // item 4: the invalidation band must also cover the blue lag line's row (vpDy - O),
+        // else the line stays stale until the peru line descends past it
+        int bottom = std::max(std::max(prevLineY, lineNow), AutorollerCycleStep(win)) + 4; // 2px pen + offset gap
+        // followup-25 (d): with a lag O>0 the cycle step < vpDy, so the strip [step+4, vpDy) —
+        // the overlap strip the next cycle re-shows at the band top — stayed outside the
+        // invalidate and could go stale; extend the bottom to the viewport bottom whenever O>0
+        // (step < vpDy is exactly "O>0" through the seam — no raw pref read here).
+        if (AutorollerCycleStep(win) < viewPort.dy) {
+            bottom = std::max(bottom, viewPort.dy);
+        }
+        RECT rc{0, top, viewPort.dx, bottom};
         InvalidateRect(win->hwndCanvas, &rc, FALSE);
     }
 }
 
-// Compute the continuation geometry for the Autoroller, in canvas-client space (the same space
-// pageOnScreen uses: the visible viewport is the viewPort rect, its top = viewPort.y).
+// Compute the continuation geometry for the Autoroller, in CLIENT space (the space
+// pageOnScreen uses: client row 0 is the viewport's top; viewPort.y is canvas posY).
 // The continuation = the continuous-stream content ONE VIEWPORT AHEAD of the current reading
 // position (viewPort.y + viewPort.dy) — the rest of the current page if it is taller than the
-// viewport, otherwise the next page/column. It is drawn ANCHORED AT THE VIEWPORT'S TOP
-// (viewPort.y) and clipped to the area ABOVE the descending line, minus the offset gap.
+// viewport, otherwise the next page/column. It is drawn ANCHORED AT CLIENT ROW 0
+// and clipped to the area ABOVE the descending line (A2: overlap from row 0 — no gap).
 // We never call CvtToScreen on a non-displayed page: the continuation page is found by scanning
 // the displayed pages' valid pageOnScreen rects for the first one reaching past aheadY.
 // SPEC (user 2026-12-12, corrected): the continuation = the content of the NEXT VIEWPORT
 // POSITION — the stream segment [viewPort.y + viewPort.dy, viewPort.y + 2*viewPort.dy) — rendered
 // as if the viewport had jumped forward exactly one viewport height (the same jump the cycle
-// advance does via MoveDocBy). The segment's FIRST pixel lands at the viewport's TOP (viewPort.y);
-// the band is clipped to the area ABOVE the line minus the offset gap. The segment can SPAN
+// advance does via MoveDocBy). The segment's FIRST pixel lands at client row 0;
+// the band is clipped to the area ABOVE the line (A2: overlap from row 0). The segment can SPAN
 // SEVERAL PAGES, so every page whose pageOnScreen intersects the segment contributes a part,
-// anchored at anchoredY = pageRect.y - aheadY + viewPort.y. In continuous mode every page is laid
+// anchored at anchoredY = pageRect.y - aheadY + viewPort.y (= pageRect.y - viewPort.dy, client
+// space). In continuous mode every page is laid
 // out (isShown), so pageOnScreen is valid for all pages — never CvtToScreen on a non-displayed page.
 // Fills clipRect (area above the line, canvas-client) and parts (one per segment page).
 bool AutorollerContinuationGeom(MainWindow* win, Rect& clipRect, Vec<AutorollerContPart>& parts) {
@@ -1027,19 +1208,27 @@ bool AutorollerContinuationGeom(MainWindow* win, Rect& clipRect, Vec<AutorollerC
     }
     Rect viewPort = dm->GetViewPort(); // CANVAS-CLIENT space; viewPort.y = current reading position
     int lineY = (int)win->autoScroll.autorollerLineY;
-    int offset = gGlobalPrefs->autorollerContinuationOffset;
-    int avail = lineY - offset;
+    // A2 (release-audit): overlap-by-A — the band covers rows [0, lineY): the next-viewport
+    // content is drawn from client row 0, OVERLAPPING the current viewport's top strip (no gap,
+    // no text cut at the seam). item 4: the offset setting is LIVE again — it is the lag O that
+    // shifts the segment start (aheadY below); the band itself stays [0, lineY).
+    int avail = lineY;
     if (avail <= 0) {
         return false; // line at the top: nothing above it
     }
-    int aheadY = viewPort.y + viewPort.dy; // segment start: one viewport ahead
-    int segEnd = aheadY + viewPort.dy;
+    // phase2-anchor (seam): the segment is ALWAYS the FORWARD one (the preview anchor is the
+    // forward neighbor in BOTH directions). The anchoredY formula + window test below are
+    // direction-agnostic — they just consume aheadY.
+    // item 4: the start is the cycle step (vpDy - O): the preview shows exactly the content
+    // the next advance lands on (the overlap strip [vpDy-O, vpDy) included).
+    int aheadY = viewPort.y + AutorollerCycleStep(win);
     // NOTE: no canvasSize end-check here — in single-page mode the canvas is only one page
     // tall, so aheadY is always past it; the parts loop below yields 0 parts at the document
     // end (no page intersects the segment), which is the correct "no preview" signal.
-    // The offset A lives ABOVE the revealed content (gap between the band's top and the revealed
-    // content); the clip's BOTTOM is exactly viewPort.y + lineY = the line's own y (one origin).
-    clipRect = {viewPort.x, viewPort.y + offset, viewPort.dx, avail};
+    // The clip is in CLIENT space (the space pageOnScreen/anchored use): its TOP is row 0
+    // (A2 overlap — the band covers from the viewport top) and its BOTTOM is exactly lineY
+    // = the line's own client row (one origin — posY must not enter here).
+    clipRect = {0, 0, viewPort.dx, avail};
     int curPage = dm->CurrentPageNo();
     bool tc2 = dm->IsViewportCropV2Active();
     float curColX = 0.0f;
@@ -1058,6 +1247,10 @@ bool AutorollerContinuationGeom(MainWindow* win, Rect& clipRect, Vec<AutorollerC
     Rect curRect = curPi->pageOnScreen; // CANVAS-CLIENT, valid
     float curZoom = dm->GetZoomReal(curPage);
     int flowY = curRect.Bottom() + (int)dm->pageSpacing.dy; // screen-space flow position of the next page
+    // phase2-anchor: the segment is always the FORWARD one, so the walk below (curPage..end,
+    // laid-out rects + flow-geometry derivation for non-laid-out pages) covers it in BOTH
+    // directions — the old reverse back-segment scan (displayed pages above the viewport,
+    // client [-vp.dy, 0)) existed only for the mirrored anchor and is deleted with it.
     for (int p = curPage; p <= vPageCount; p++) {
         Rect r;
         PageInfo* pi = dm->GetPageInfo(p);
@@ -1069,11 +1262,13 @@ bool AutorollerContinuationGeom(MainWindow* win, Rect& clipRect, Vec<AutorollerC
             r = {curRect.x, flowY, curRect.dx, h};
         }
         flowY = r.Bottom() + (int)dm->pageSpacing.dy;
-        if (r.Bottom() <= aheadY || r.y >= segEnd) {
-            continue; // page outside the next-viewport segment
-        }
-        // anchor: the part of the page at aheadY lands exactly at the viewport's top
+        // anchor (CLIENT space): r is pageOnScreen (client); the part of the page at aheadY
+        // (canvas) lands at client row 0, so anchoredY = r.y - aheadY + viewPort.y (the
+        // viewPort.y terms cancel: anchoredY == r.y - viewPort.dy).
         int anchoredY = r.y - aheadY + viewPort.y;
+        if (anchoredY + r.dy <= 0 || anchoredY >= viewPort.dy) {
+            continue; // page outside the next-viewport segment (anchored window [0, viewPort.dy])
+        }
         float colX = 0.0f;
         if (tc2) {
             float contColX = 0.0f;
@@ -1110,8 +1305,8 @@ void AutorollerGetGeometry(MainWindow* win, int& lineY, int& posY, int& vpDy, in
     Rect clipRect;
     Vec<AutorollerContPart> parts;
     if (AutorollerContinuationGeom(win, clipRect, parts)) {
-        contTop = clipRect.y;           // == posY + offset (the gap A above the revealed content)
-        contBottom = clipRect.Bottom(); // == posY + lineY == the line's own y (the render's cut edge)
+        contTop = clipRect.y;           // == 0 (client; A2 overlap: the band covers from row 0)
+        contBottom = clipRect.Bottom(); // == lineY (client) == the line's own row (the render's cut edge)
     } else {
         contTop = contBottom = -1; // empty: nothing above the line
     }
@@ -1127,11 +1322,21 @@ void AutorollerWheelDelta(MainWindow* win, int wheelDelta) {
     }
     Rect vp = dm->GetViewPort();
     const int kPxPerNotch = 48;
-    int notches = wheelDelta / WHEEL_DELTA;
-    if (notches == 0) {
-        notches = wheelDelta > 0 ? 1 : -1; // touchpad sub-notch events: one step per event, consumed now
-    }
+    // item 3 (followup 134): FRACTIONAL notch accumulation — normal-scroll parity. Sub-notch
+    // touchpad events (delta 10-60) accrue instead of each consuming a full 48px step; a notch
+    // fires only once |accum| >= WHEEL_DELTA. Full notches (mouse wheel, arrows) behave exactly
+    // as before. The residual |accum| < WHEEL_DELTA holds by construction after every call;
+    // reset at autoroller start (no stale residual across sessions).
+    win->autoScroll.autorollerWheelAccum += (float)wheelDelta;
+    int notches = (int)(win->autoScroll.autorollerWheelAccum / WHEEL_DELTA); // trunc toward 0
+    win->autoScroll.autorollerWheelAccum -= (float)(notches * WHEEL_DELTA);
     int prev = (int)win->autoScroll.autorollerLineY;
+    // DIRECTION INTENT (item 1b): wheel-DOWN / arrow-down = FORWARD (resume the descent).
+    // A lone sub-notch event sets no intent (notches==0) — intent only once a real notch
+    // accrues. Mid-cycle wheel-up stays a pure scrub unless the scrub REACHES the top (below).
+    if (notches < 0) {
+        win->autoScroll.autorollerDirection = 1;
+    }
     float y = win->autoScroll.autorollerLineY - (float)(notches * kPxPerNotch); // up (positive delta) = revert
     if (y < 0.0f) {
         y = 0.0f; // bounded at the cycle's start
@@ -1139,7 +1344,42 @@ void AutorollerWheelDelta(MainWindow* win, int wheelDelta) {
     if (y > (float)vp.dy) {
         y = (float)vp.dy;
     }
-    win->autoScroll.autorollerLineY = y;
+    // item 1c (followup 134): scrub-result WRAP trigger — replaces the old revert fast-path
+    // (item 1), which required prev==0 AT EVENT TIME and lost the race against the live
+    // WM_TIMER: the tick re-raised lineY between wheel-up events, pinning the line at the top
+    // with a live timer (the user report). Fires on the SCRUB RESULT reaching the cycle top —
+    // timer-independent. Wheel-up AT or scrubbed TO the top reverts the last advance:
+    // viewport back one step, line to the BOTTOM, reverse sequence continues. Top-of-document
+    // guard: if the view cannot move back (MoveDocBy clamps at 0), PARK at the top
+    // (self-healing; wheel-down resumes forward).
+    if (notches > 0 && y <= 0.0f) {
+        if (win->autoScroll.autorollerCycleCount > 0) {
+            // the stable reverse engages HERE — same placement as the old fast-path: inside the
+            // cycleCount>0 guard. A doc-top PARK at cycleCount==0 must leave the direction
+            // UNTOUCHED (+1) so the forward tick still advances the first cycle (mode-semantics
+            // §11 timed out with direction=-1 set at the park).
+            win->autoScroll.autorollerDirection = -1;
+            int yBefore = dm->GetViewPort().y;
+            win->MoveDocBy(0, -AutorollerCycleStep(win)); // seam: item 4 shrinks the step by the lag O
+            if (dm->GetViewPort().y != yBefore) {
+                win->autoScroll.autorollerCycleCount--;
+                win->autoScroll.autorollerLineY = (float)vp.dy;
+                // log tag stays "revert": mode-semantics §11 parses '[autoroller] revert' (the
+                // file is outside this batch's write set)
+                LogInfo("[autoroller] revert cycle=%d posY=%d lineY=%d", win->autoScroll.autorollerCycleCount,
+                        dm->GetViewPort().y, (int)win->autoScroll.autorollerLineY);
+                // the wrap moved the view a full viewport + jumped the line to the bottom: a
+                // band invalidate is not enough (mirror the tick's cycle repaint)
+                InvalidateRect(win->hwndCanvas, nullptr, FALSE);
+                RecalcAutorollerEta(win);
+                return;
+            }
+        }
+        win->autoScroll.autorollerLineY = 0.0f; // doc-top PARK (wheel-down resumes forward)
+        // fall through to the band invalidate with y == 0
+    } else {
+        win->autoScroll.autorollerLineY = y;
+    }
     RECT rcClient{};
     GetClientRect(win->hwndCanvas, &rcClient);
     RECT rc{0, std::min(prev, (int)y), rcClient.right, std::max(prev, (int)y) + 4};
@@ -1343,7 +1583,9 @@ static Pixmap* AutorollerGetPreviewBmp(int pageNo, const Rect& anchored, float z
 }
 
 void AutorollerPaintContinuation(MainWindow* win, HDC hdc) {
-    if (!win->autoScroll.autorollerMode || !win->autoScroll.active) {
+    // item 3 G2: the trim-config pause keeps the line + band visible in place — draw while
+    // active OR paused-by-trim (the state is frozen then; resume keeps lineY exactly)
+    if (!win->autoScroll.autorollerMode || !(win->autoScroll.active || win->autoScroll.autoPausedByTrimConfig)) {
         return;
     }
     auto dm = win->AsFixed();
@@ -1409,18 +1651,36 @@ void AutorollerPaintContinuation(MainWindow* win, HDC hdc) {
     // Draw the descending line (2px). Color = peru (#CD853F) in BOTH themes (the owner's accepted
     // answer; the theme-edge and invert attempts were reverted as less visible). One named
     // constant, same pattern as the Page Hold frame in DisplayModel.cpp.
-    // Geometry (one origin): the line is drawn at viewPort.y + lineY - EXACTLY the preview clip's
-    // bottom (the render's cut edge); the offset A lives above the revealed content, not between
-    // the cut and the line.
+    // Geometry: this hdc is the screen-client paint DC (caller Canvas.cpp:5474, no translation;
+    // paintViewPortOffsetY already restored to 0 at Canvas.cpp:5091), so the line's client row
+    // is lineY. The geometry/test surface (AutorollerGetGeometry) reports the same client-space
+    // rows (contBottom == lineY). The band overlaps from row 0 (A2: no gap, no seam cut).
     static const COLORREF kAutorollerLineColor = RGB(205, 133, 63); // peru #CD853F
     int lineY = (int)win->autoScroll.autorollerLineY;
     COLORREF lineColor = kAutorollerLineColor;
     HPEN hPen = CreatePen(PS_SOLID, 2, lineColor);
     HPEN hOldPen = (HPEN)SelectObject(hdc, hPen);
-    MoveToEx(hdc, viewPort.x, viewPort.y + lineY, nullptr);
-    LineTo(hdc, viewPort.x + viewPort.dx, viewPort.y + lineY);
+    MoveToEx(hdc, 0, lineY, nullptr);
+    LineTo(hdc, viewPort.dx, lineY);
     SelectObject(hdc, hOldPen);
     DeleteObject(hPen);
+    // item 4 (followup 134): the BLUE lag line at row (vpDy - O) == AutorollerCycleStep — it
+    // marks the repeating strip [vpDy-O, vpDy): the bottom O pixels of the viewport re-appear
+    // at the top next cycle. Painted ONLY while the Trim Config dialog is open
+    // (trimConfigMode != 0) — the blue line is the trim-time handle for O (visibility + drag
+    // are gated; O itself keeps APPLYING to the advance when trim is off — persisted pref,
+    // read through AutorollerCycleStep). Same named-constant + 2px pen pattern as the peru
+    // line, accepted in both themes (owner's precedent). Drag: Canvas.cpp OnMouseLeftButtonDown.
+    if (win->trimConfigMode != 0) {
+        static const COLORREF kAutorollerLagLineColor = RGB(0, 80, 220); // blue, both themes
+        int lagRow = AutorollerCycleStep(win);
+        HPEN hPenLag = CreatePen(PS_SOLID, 2, kAutorollerLagLineColor);
+        HPEN hOldPenLag = (HPEN)SelectObject(hdc, hPenLag);
+        MoveToEx(hdc, 0, lagRow, nullptr);
+        LineTo(hdc, viewPort.dx, lagRow);
+        SelectObject(hdc, hOldPenLag);
+        DeleteObject(hPenLag);
+    }
 }
 
 // Recompute ETA for Autoroller mode
@@ -1449,8 +1709,13 @@ void RecalcAutorollerEta(MainWindow* win) {
     if (remainingPx <= 0 || pxPerSec <= 0) {
         win->autoScroll.etaMinutes = 0;
     } else {
-        float etaSec = remainingPx / pxPerSec;
-        win->autoScroll.etaMinutes = (int)(etaSec / 60.0f) + 1; // round up, floor 1 min
+        // item 4: a cycle takes vpDy/pxPerSec seconds but covers only (vpDy - O) NEW pixels —
+        // scale the rate by the cycle step so the ETA accounts for the lag (O=0 -> step == vpDy
+        // -> scale 1 -> identical to before). step >= 1 (vpDy > 0 checked above; O clamped).
+        int step = AutorollerCycleStep(win);
+        float effectivePxPerSec = pxPerSec * (float)step / (float)viewPort.dy;
+        float etaSec = effectivePxPerSec > 0.0f ? remainingPx / effectivePxPerSec : 0.0f;
+        win->autoScroll.etaMinutes = etaSec > 0.0f ? (int)(etaSec / 60.0f) + 1 : 0; // round up, floor 1 min
     }
 }
 
