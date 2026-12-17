@@ -1,3 +1,17 @@
+## 2026-12-17 (s111) — Pre-release audit batch: data-loss race fix + gate clean-build wipe fix + session-history fix + 3 audits
+
+### Added
+- 3 read-only pre-release audits (artifacts %TEMP%/opencode/artifacts/{responsiveness-audit,tmt-userdata-audit,flashcards-due-audit}/phase1/): (1) Win32 UI responsiveness vs web best practices — app already partial-responsive (PerMonitorV2 manifest + proportional sidebars rc.dx/4 + rebar rewrap); gaps F1 raw mins not DPI-scaled, F2 no width breakpoints (structural), F3/F5 fixed DIALOGEX clip + HandleToolbarOverflow no-op (ToolbarLayout.cpp:303). (2) .tmt userdata read/write — F1 HIGH data-loss race (real, Fixed below), F2 256-entry cap (LzmaSimpleArchive.h:17), F3/F4 corruption-no-recovery / migration-never-retried. (3) flashcards due/queue — Q1 studyOrder={tab,cardIdx} not rebuilt on mid-session add/delete (MEDIUM, bounds-guards only), Q2 toolbar count ignores filters, P1 stars (PDF author) vs due (sidecar) cross-store, SM-2 spec deviations (Again changes EF+interval0, no clock seam); star ease modifier CONFIRMED correct. All deferred findings -> TODO "Pre-release audit follow-ups (deferred)".
+
+### Fixed
+- F1 (CRITICAL data loss): the flashcard auto-save worker (Commands_Flashcard.cpp CreateThread ~:1023) and the UI reading-stats/profile writes (ReadingStats.cpp:248, ProfileData.cpp:3198) both ran UNLOCKED SidecarWrite whole-container read-modify-write on the same .tmt -> concurrent saves could lose the other side's entries. Fix: reentrant file-static CRITICAL_SECTION in SidecarContainer.cpp (RAII SidecarLock on Write/Read/ReadRaw/Exists/EnsureMigrated/MigrateLegacy); no deadlock (reentrant same-thread covers nested migration, single lock, held only over file-I/O + MoveFileExW, no pump). Only SidecarContainer.cpp 55+/0-.
+- BI-2 (gate reliability): verify-batch.ts step-3 "clean build" wipe `execFileSync("rm","-rf")` + empty catch was a SILENT no-op on Windows (rm not on system PATH -> ENOENT swallowed) -> out/ never wiped -> the gate's "clean build" was an incremental link over stale objects (AGENTS 6c lesson 5). Fix: fs.rmSync(recursive+force) + assert out/ gone + refuse-to-build-on-failure.
+- Session study-history hidden after tab-group delete: HomePage.cpp:2188 filtered session rows by groupExists, so study history of deleted tab groups vanished from the UI (data persists in study-sessions.txt; DeleteTabGroup/FreeTabGroup never delete it). Fix: drop the filter -> show every session with readSec+fcSec>0 (incl. deleted groups).
+
+### Verified
+- Incremental builds 0 errors / 0 warnings (HomePage + SidecarContainer). ad-hoc-sidecar-container PASS (nested-migration reentrancy, no hang) + ad-hoc-fc-invariant-hermetic PASS (F1 fix; agent ses_d7b759d4bffe788Hru8qXZoUNH).
+- Gate FULL GREEN (6/6 steps, 15/15 tests; encoding + fixture-guard + flow-map clean) on the TRUE cold build now enforced by the BI-2 wipe fix — this also clears the s110 "gate NOT VERIFIED — re-run on idle" note (HEAD carries s110 + this batch). Release prep state: CURR_VERSION=1.0.25, CHANGELOG v1.0.25 complete, README.es in sync, Compiled/ regenerated (release build 0/0).
+
 ## 2026-12-17 (s110) — Autoroller render-path perf: #2 skip-repaint + #4 cached shifted rects
 
 ### Changed

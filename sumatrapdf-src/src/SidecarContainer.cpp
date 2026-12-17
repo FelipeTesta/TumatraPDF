@@ -41,6 +41,47 @@
 
 namespace sidecar {
 
+// F1 race fix: SidecarWrite is an unlocked whole-container read-modify-write
+// (read the ENTIRE archive, parse every entry, then rewrite it via temp file +
+// MoveFileExW). The fc-save runs on a dedicated worker thread
+// (Commands_Flashcard.cpp FlashcardSaveWorker -> FcSaveWriteJob -> SidecarWrite)
+// while the UI thread flushes stats (ReadingStatsFlush / ProfileDataSaveNow ->
+// SidecarWrite). Two threads inside the RMW at once = classic lost update: the
+// second writer rebuilds the container from a stale read and clobbers the
+// first writer's entry. Serialize the container RMW with ONE file-static
+// reentrant CRITICAL_SECTION.
+//
+// Reentrancy: CRITICAL_SECTION is reentrant on the SAME thread, so the nested
+// paths SidecarRead->SidecarWrite, SidecarWrite->EnsureMigrated->
+// SidecarMigrateLegacy->SidecarWrite all re-acquire on the owning thread
+// without deadlock. Single lock, no lock-order. The lock is held only across
+// file I/O + MoveFileExW (no message pump, no UI wait, no cross-thread call),
+// so it cannot deadlock against another thread. gMigrated is read/written only
+// under this lock (EnsureMigrated / SidecarMigrateLegacy), making its
+// check-and-set atomic without needing std::atomic.
+//
+// One-time init via a function-local static (thread-safe magic static, VS2015+):
+// the heap-allocated section is intentionally NEVER deleted (process lifetime)
+// to avoid an exit-order race with a thread still entering the lock.
+struct SidecarLockInit {
+    SidecarLockInit() { InitializeCriticalSection(&cs); }
+    CRITICAL_SECTION cs;
+};
+
+static CRITICAL_SECTION& GetSidecarLock() {
+    static SidecarLockInit* inst = new SidecarLockInit();
+    return inst->cs;
+}
+
+// RAII guard: enter on construct, leave on destruct (reentrant-safe).
+class SidecarLock {
+  public:
+    SidecarLock() { EnterCriticalSection(&GetSidecarLock()); }
+    ~SidecarLock() { LeaveCriticalSection(&GetSidecarLock()); }
+    SidecarLock(const SidecarLock&) = delete;
+    SidecarLock& operator=(const SidecarLock&) = delete;
+};
+
 TempStr SidecarContainerPathTemp() {
     TempStr root = ProfileDataGetDataRootTemp();
     return path::JoinTemp(root, StrL("TumatraPDF_userdata.tmt"));
@@ -49,7 +90,13 @@ TempStr SidecarContainerPathTemp() {
 // one-time lazy migration of loose legacy sidecars into the container.
 // called on first read/write/exists so gGlobalPrefs is already initialized.
 static bool gMigrated = false;
+// gMigrated is only ever read/written under the sidecar lock (this function and
+// SidecarMigrateLegacy both run with the lock held), so the check-and-set below
+// is atomic across threads without std::atomic. The lock is reentrant, so the
+// callers that already hold it (SidecarRead/SidecarWrite/SidecarExists) do not
+// deadlock.
 static void EnsureMigrated() {
+    SidecarLock lock;
     if (!gMigrated) {
         gMigrated = true;
         SidecarMigrateLegacy();
@@ -147,6 +194,7 @@ bool SidecarProfileEntryWins() {
 }
 
 bool SidecarReadRaw(const char* name, Vec<u8>& out) {
+    SidecarLock lock;
     Str nm(name);
     TempStr containerPath = SidecarContainerPathTemp();
     Str container = file::ReadFile(Str(containerPath));
@@ -168,6 +216,7 @@ bool SidecarReadRaw(const char* name, Vec<u8>& out) {
 }
 
 bool SidecarRead(const char* name, Vec<u8>& out) {
+    SidecarLock lock;
     EnsureMigrated();
     Str nm(name);
     TempStr containerPath = SidecarContainerPathTemp();
@@ -212,6 +261,7 @@ bool SidecarRead(const char* name, Vec<u8>& out) {
 }
 
 bool SidecarExists(const char* name) {
+    SidecarLock lock;
     EnsureMigrated();
     Str nm(name);
     TempStr containerPath = SidecarContainerPathTemp();
@@ -233,6 +283,7 @@ bool SidecarExists(const char* name) {
 }
 
 bool SidecarWrite(const char* name, const u8* data, size_t len) {
+    SidecarLock lock;
     EnsureMigrated();
     Str nm(name);
     TempStr containerPath = SidecarContainerPathTemp();
@@ -433,6 +484,10 @@ static Str FormatStatsRows(Vec<DayStat>& daily, bool isFlashcard) {
 }
 
 int SidecarMigrateLegacy() {
+    // Serialize the whole migration too: it can be invoked directly (e.g. the
+    // T1 startup path) as well as via EnsureMigrated. Reentrant on the owning
+    // thread, so the nested SidecarWrite calls below do not deadlock.
+    SidecarLock lock;
     TempStr containerPath = SidecarContainerPathTemp();
     // Carry-over: the container used to be named "tumatraPDF-sidecar.tmt". When
     // the new name is absent but the old file exists in the same data root,

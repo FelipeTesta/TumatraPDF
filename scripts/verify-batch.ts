@@ -41,6 +41,7 @@ import {
   unlinkSync,
   mkdirSync,
   existsSync,
+  rmSync,
 } from "node:fs";
 import { join, sep } from "node:path";
 
@@ -418,24 +419,43 @@ ${changed.map((f) => `  ${f}`).join("\n")}`,
       );
     } else {
       lockHeld = true;
+      let wipeOk = true;
       if (!noClean) {
-        // wipe out/ (PCHs + objects) so the gate build is never a stale-object link
-        try {
-          execFileSync("rm", ["-rf", join(SRC, "out")], { cwd: ROOT });
-        } catch {}
+        // wipe out/ (PCHs + objects) so the gate build is never a stale-object link.
+        // fs.rmSync is cross-platform; the old execFileSync("rm", ...) + empty catch
+        // was a SILENT no-op on Windows (rm is not on the system PATH, the ENOENT was
+        // swallowed), so the "clean build" was really an incremental link over stale
+        // objects (AGENTS 6c lesson 5). Assert out/ is gone; refuse to build otherwise.
+        const outDir = join(SRC, "out");
+        if (existsSync(outDir)) {
+          try {
+            rmSync(outDir, { recursive: true, force: true });
+          } catch {
+            wipeOk = false;
+          }
+        }
+        if (existsSync(outDir)) wipeOk = false;
       }
-      const r = runBounded(
-        "3 build",
-        "bun",
-        ["cmd/build-test.ts"],
-        900000,
-        SRC,
-      ); // 15 min build
-      note(
-        "3 build",
-        r.code === 0 && !r.timedOut ? "PASS" : "FAIL",
-        r.timedOut ? "timed out" : `bun cmd/build-test.ts exit=${r.code}`,
-      );
+      if (!wipeOk) {
+        note(
+          "3 build",
+          "FAIL",
+          "clean-build wipe failed: out/ still exists - refusing to link over stale objects (AGENTS 6c lesson 5)",
+        );
+      } else {
+        const r = runBounded(
+          "3 build",
+          "bun",
+          ["cmd/build-test.ts"],
+          900000,
+          SRC,
+        ); // 15 min build
+        note(
+          "3 build",
+          r.code === 0 && !r.timedOut ? "PASS" : "FAIL",
+          r.timedOut ? "timed out" : `bun cmd/build-test.ts exit=${r.code}`,
+        );
+      }
     }
   }
 

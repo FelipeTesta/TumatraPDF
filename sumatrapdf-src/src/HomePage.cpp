@@ -2186,18 +2186,14 @@ void HomeStudyHistoryWnd::Paint(VirtWndPaintCtx& ctx) {
         ProfileDataGetSessionStats(sessionEntries);
         filtered.Reset();
         for (int i = 0; i < len(sessionEntries); i++) {
+            // Show every session that has study time, INCLUDING deleted ones:
+            // deleting a session (tab group) must not hide its study history. The
+            // rows persist in study-sessions.txt and ProfileDataGetSessionStats
+            // returns them. Owner requirement 2026-12-17: deleting a session must
+            // not delete its study history. This used to filter by groupExists,
+            // which hid the history of any session whose tab group was deleted.
             if (sessionEntries[i].readSec + sessionEntries[i].fcSec > 0) {
-                bool groupExists = false;
-                if (gGlobalPrefs && gGlobalPrefs->tabGroups) {
-                    for (int j = 0; j < len(*gGlobalPrefs->tabGroups); j++) {
-                        if ((*gGlobalPrefs->tabGroups)[j] &&
-                            str::EqI(sessionEntries[i].name, (*gGlobalPrefs->tabGroups)[j]->name)) {
-                            groupExists = true;
-                            break;
-                        }
-                    }
-                }
-                if (groupExists) filtered.Append(sessionEntries[i]);
+                filtered.Append(sessionEntries[i]);
             }
         }
         for (int i = 1; i < len(filtered); i++) {
