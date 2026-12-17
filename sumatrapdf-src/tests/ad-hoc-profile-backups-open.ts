@@ -1,7 +1,11 @@
 import { launchSumatra, waitForFrame, sendCommand } from "./win-automation";
 import { enumWindows, getWindowText, isWindowVisible, WM_CLOSE, postMessage } from "./winapi";
+import { cmdId } from "./util";
 
-const CMD_PROFILE_BACKUPS = 527;
+// cmdId by name, never a hardcoded integer — the Commands.h enum renumbers when
+// commands are added/removed (repo rule). Was 527 (= CmdEditImageApply); the real
+// CmdProfileBackups is 532, so this test was driving the wrong command.
+const CMD_PROFILE_BACKUPS = cmdId("CmdProfileBackups");
 
 function findWindowByTitle(sub: string): number {
   let found = 0;
