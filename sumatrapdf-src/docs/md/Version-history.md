@@ -18,6 +18,12 @@ The study filter now lists the real card count of every document of the session,
 
 The Autoroller gains a blue drag line near the bottom of the viewport: it marks how much of the viewport bottom re-appears at the top on the next cycle (the lag/overlap, in pixels). Drag it up or down to tune the overlap live, and the reading position advances by exactly the distance from the viewport bottom to the line — with the default (no overlap) the geometry is unchanged. The knob is the existing `AutorollerContinuationOffset` setting, edited in the Trim Config dialog as "Autoroller overlap (px)" (default 0).
 
+**Flashcards can now be ranked by importance (new):** a **Ranking** group appears in the flashcard toolbar, with three star buttons (one, two, three stars) — the same as the new **7 / 8 / 9** shortcuts — that classify the card you are studying (or the one selected in the List), the matching button lighting up. The **List** panel gets a star column showing the level as a number (so it costs no horizontal space), and the **Filter** dialog can include or exclude the cards of each level (0-3) from the study queue. A card that was never ranked counts as **2 stars**, so the documents you already have keep their exact scheduling; changing a level marks the document as modified (save it to keep the new level).
+
+**One timer instead of two (new):** the flashcard toolbar's own timer is gone — the **main toolbar's timer** is now the single one. While a study session runs it uses the study settings; while Auto-scroll/Autoroller runs it uses the auto-scroll settings; and the study's progress bar stays visible only during a study.
+
+**Refinements:** the Filter dialog now restores your last selection instead of re-ticking every document on open, and gains an **Apply** button; **Trim Config** is now a gear icon beside Trim; the toolbar wraps per button; **'5'** (and numpad 5) toggles the Flashcard Focus button; and during a cross-document study run the background tab is positioned at the next card's page.
+
 **New commands:**
 
 (none — the Autoroller reuses the existing Auto-scroll commands)
