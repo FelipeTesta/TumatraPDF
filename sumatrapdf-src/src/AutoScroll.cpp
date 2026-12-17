@@ -87,6 +87,8 @@ static float SnapSpeedMultiplier(float mlt) {
     return (float)lround(mlt * 100.0f) / 100.0f;
 }
 
+extern int gPageLayoutEpoch; // DisplayModel.cpp — bumped by every Relayout (#2 skip condition)
+
 // Calculate effective scroll speed in pixels per second
 float AutoScrollPxPerSec(MainWindow* win) {
     float speed = win->autoScroll.speed * win->autoScroll.speedMultiplier;
@@ -1164,6 +1166,23 @@ void AutorollerContinuousTick(MainWindow* win, HWND hwnd) {
     {
         Rect viewPort = dm->GetViewPort(); // CANVAS-CLIENT space
         int lineNow = (int)win->autoScroll.autorollerLineY;
+        // #2 skip-repaint (perf): the timer fires 64-100x/s but at low speed the line's
+        // INTEGER row is unchanged most ticks — the band on screen is then already correct.
+        // Skip the invalidate ONLY when every band input is provably unchanged: the line row,
+        // the viewport (scroll/cycle/resize), the anchor step (lag pref), direction, cycle
+        // count, and the layout epoch (any Relayout: zoom/rotation/mode/trim/document).
+        // Tile completions repaint on their own (PageVisibleNearby -> RepaintDisplay), so
+        // they never depend on this invalidate. When in doubt: repaint.
+        auto& as = win->autoScroll;
+        const bool bandUnchanged =
+            as.autorollerSkipValid && lineNow == prevLineY && viewPort.x == as.autorollerSkipVpX &&
+            viewPort.y == as.autorollerSkipVpY && viewPort.dx == as.autorollerSkipVpDx &&
+            viewPort.dy == as.autorollerSkipVpDy && AutorollerCycleStep(win) == as.autorollerSkipStep &&
+            as.autorollerDirection == as.autorollerSkipDir && as.autorollerCycleCount == as.autorollerSkipCycles &&
+            gPageLayoutEpoch == as.autorollerSkipEpoch;
+        if (bandUnchanged) {
+            return; // the band is already correct — no invalidate, no repaint
+        }
         // invalidate the WHOLE band (not just the strip at the line): the preview repaints the
         // band every tick and the buffer flush uses the paint rect - a strip-only invalidation
         // leaves the upper band showing the stale placeholder forever
@@ -1180,6 +1199,16 @@ void AutorollerContinuousTick(MainWindow* win, HWND hwnd) {
         }
         RECT rc{0, top, viewPort.dx, bottom};
         InvalidateRect(win->hwndCanvas, &rc, FALSE);
+        // refresh the #2 snapshot: this tick repainted, so the screen now matches these inputs
+        as.autorollerSkipValid = true;
+        as.autorollerSkipVpX = viewPort.x;
+        as.autorollerSkipVpY = viewPort.y;
+        as.autorollerSkipVpDx = viewPort.dx;
+        as.autorollerSkipVpDy = viewPort.dy;
+        as.autorollerSkipStep = AutorollerCycleStep(win);
+        as.autorollerSkipDir = as.autorollerDirection;
+        as.autorollerSkipCycles = as.autorollerCycleCount;
+        as.autorollerSkipEpoch = gPageLayoutEpoch;
     }
 }
 

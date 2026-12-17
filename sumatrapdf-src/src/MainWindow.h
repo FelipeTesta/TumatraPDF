@@ -413,6 +413,43 @@ struct MainWindow {
         // item 4: the blue lag line is being dragged (canvas DOWN sets it, UP clears it;
         // the MOVE branch reads it — tick/paint never do, O is read fresh from prefs)
         bool autorollerLagDragging = false;
+        // --- render-path perf (#2 skip-repaint) ---
+        // Snapshot of the last NON-SKIPPED tick's inputs. AutorollerContinuousTick skips the
+        // band invalidate ONLY while every input below is unchanged AND the line's integer row
+        // did not move: the band on screen is then provably identical to what a repaint would
+        // produce. invalid=false (default) => a session's first tick always repaints. Epoch =
+        // gPageLayoutEpoch (DisplayModel.cpp, bumped by every Relayout: zoom/rotation/mode/
+        // trim/media-box/document changes); vp covers scroll/cycle-advance/resize; step covers
+        // the lag pref; direction/cycleCount are the tick's own state. When in doubt: repaint.
+        bool autorollerSkipValid = false;
+        int autorollerSkipVpX = 0;
+        int autorollerSkipVpY = 0;
+        int autorollerSkipVpDx = 0;
+        int autorollerSkipVpDy = 0;
+        int autorollerSkipStep = -1;
+        int autorollerSkipDir = 0;
+        int autorollerSkipCycles = -1;
+        int autorollerSkipEpoch = -1;
+        // --- render-path perf (#4 cache shifted rects) ---
+        // Cached result of the SHIFTED RecalcVisibleParts for the preview band paint
+        // (Canvas.cpp OnPaintDocument). Key = (owner dm, viewport, anchor offset, page count,
+        // layout epoch): a HIT only when every component matches; any scroll / cycle advance /
+        // resize / zoom / relayout / document switch misses and recomputes. Stores the shifted
+        // pageOnScreen + visibleRatio per page (1-based); the unshifted restore always
+        // recomputes.
+        struct PreviewRectsCache {
+            DisplayModel* owner = nullptr;
+            int vpX = 0;
+            int vpY = 0;
+            int vpDx = 0;
+            int vpDy = 0;
+            int offset = 0;
+            int pageCount = 0;
+            int epoch = -1;
+            Vec<Rect> pageOnScreen;
+            Vec<float> visibleRatio;
+        };
+        PreviewRectsCache previewRects;
         // --- end autoroller feature ---
     } autoScroll;
     // Reading-stats webview path: per-window wall-clock reference so two

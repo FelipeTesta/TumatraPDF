@@ -5133,6 +5133,8 @@ static void FinalizeArchReferenceLine(MainWindow* win, int pageNo) {
     ScheduleRepaint(win, 0);
 }
 
+extern int gPageLayoutEpoch; // DisplayModel.cpp — bumped by every Relayout (#4 cache key)
+
 static void OnPaintDocument(MainWindow* win) {
     auto t = TimeGet();
     PAINTSTRUCT ps;
@@ -5172,7 +5174,49 @@ static void OnPaintDocument(MainWindow* win) {
                     // (vpDy - O == the blue lag row): the band shows exactly the content the
                     // next advance lands on.
                     dm->paintViewPortOffsetY = AutorollerCycleStep(win);
-                    dm->RecalcVisibleParts(); // page rects + visibility follow the shifted viewport
+                    // #4 cache shifted rects (perf): the shifted viewport (vp.y + cycleStep)
+                    // changes only on a CYCLE ADVANCE / zoom / scroll / relayout — not every
+                    // frame. HIT only when owner + viewport + anchor offset + page count +
+                    // layout epoch ALL match; else recompute and store. The unshifted restore
+                    // below always recomputes the real rects (authoritative for hit-testing).
+                    {
+                        auto& cache = win->autoScroll.previewRects;
+                        const int step = (int)dm->paintViewPortOffsetY;
+                        const int nPages = dm->PageCount();
+                        const bool hit = cache.owner == dm && cache.vpX == vp.x && cache.vpY == vp.y &&
+                                         cache.vpDx == vp.dx && cache.vpDy == vp.dy && cache.offset == step &&
+                                         cache.pageCount == nPages && cache.epoch == gPageLayoutEpoch &&
+                                         cache.pageOnScreen.len == nPages && cache.visibleRatio.len == nPages;
+                        if (hit) {
+                            for (int pageNo = 1; pageNo <= nPages; pageNo++) {
+                                PageInfo* pi = dm->GetPageInfo(pageNo);
+                                if (!pi) {
+                                    continue;
+                                }
+                                pi->pageOnScreen = cache.pageOnScreen[pageNo - 1];
+                                pi->visibleRatio = cache.visibleRatio[pageNo - 1];
+                            }
+                        } else {
+                            dm->RecalcVisibleParts(); // page rects + visibility follow the shifted viewport
+                            VecReserve(cache.pageOnScreen, nPages);
+                            VecReserve(cache.visibleRatio, nPages);
+                            cache.pageOnScreen.len = nPages;
+                            cache.visibleRatio.len = nPages;
+                            for (int pageNo = 1; pageNo <= nPages; pageNo++) {
+                                PageInfo* pi = dm->GetPageInfo(pageNo);
+                                cache.pageOnScreen[pageNo - 1] = pi ? pi->pageOnScreen : Rect(0, 0, 0, 0);
+                                cache.visibleRatio[pageNo - 1] = pi ? pi->visibleRatio : 0.0f;
+                            }
+                            cache.owner = dm;
+                            cache.vpX = vp.x;
+                            cache.vpY = vp.y;
+                            cache.vpDx = vp.dx;
+                            cache.vpDy = vp.dy;
+                            cache.offset = step;
+                            cache.pageCount = nPages;
+                            cache.epoch = gPageLayoutEpoch;
+                        }
+                    }
                     DrawDocument(win, bufHdc, paintRc);
                     dm->paintViewPortOffsetY = 0; // scoped to the preview paint only (mouse hits the real view)
                     dm->RecalcVisibleParts();     // restore the real page rects

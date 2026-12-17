@@ -1,3 +1,14 @@
+## 2026-12-17 (s110) — Autoroller render-path perf: #2 skip-repaint + #4 cached shifted rects
+
+### Changed
+- #2 skip-repaint (AutoScroll.cpp tick tail + AutoScrollState snapshot): tick skips the band invalidate when the line's INTEGER row did not move AND every band input unchanged (vp x/y/dx/dy, cycleStep, direction, cycleCount, `gPageLayoutEpoch` = bumped by every Relayout: zoom/rotation/mode/trim/document/media-box). Tile completions repaint on their own (PageVisibleNearby → RepaintDisplay) — skip never strands a ready tile. MEASURED (temporary [ar-perf] counters, since removed): invalidations 1023→99 per 20s at 6px/s = **-90.3%**; 4.5% at the 80px/s ceiling (line ≥1px/tick — honest, no fake win).
+- #4 cache shifted rects (Canvas.cpp preview pass + AutoScrollState.previewRects): the SHIFTED RecalcVisibleParts result cached keyed by (owner dm, vp, offset, pageCount, epoch); HIT = copy loop, MISS = recompute+store. Unshifted restore always recomputes (authoritative for hit-testing). MEASURED: shifted recomputes 1472→3 per 20s run — misses = exactly the 2 cycle advances + startup (99.8% hit); cache invalidates PRECISELY on anchor change.
+- `gPageLayoutEpoch` (DisplayModel.cpp, extern int): bumped at the end of every completed Relayout — the sole writer of pageInfo->pos is CopyDocumentLayoutToPageInfo (Relayout-only), grep-verified. Global (process-wide) — a relayout in another window over-invalidates (safe direction).
+
+### Verified
+- 5 autoroller probes GREEN standalone on the optimized build (autoroller 6m03 bandselect/multipage/grid/wheel/flicker; reverse c/d/e/trim/f/g/h; semantics §§11-12 pause/resume; geometry cut==peru + no seam; lag O-drag legs). Builds 0 errors / 0 warnings ×3. Temporary instrumentation REMOVED + rebuilt.
+- Gate --fast ×2 RED on step 4 ONLY, both environmental: run 1 = bandselect speed-up headless flake (32s, same test PASSED standalone 20min earlier); run 2 = control-pipe ENOENT ×2 at app startup (11s — the s109 congestion signature). Different tests, different signatures across runs ⇒ non-deterministic; lag/semantics/geometry (the deterministic cut==peru/band/skip/cache legs) green in BOTH gate runs. Gate NOT VERIFIED on this machine — re-run on idle before landing. Artifact: artifacts/autoroller-perf-opt/changes.md.
+
 ## 2026-12-17 (s109) — Autoroller phase2: unified FORWARD-neighbor preview anchor (both directions) + flicker parity
 
 ### Changed

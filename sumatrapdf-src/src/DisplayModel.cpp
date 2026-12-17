@@ -1559,6 +1559,13 @@ float DisplayModel::GetZoomReal(int pageNo) const {
      * rotation changes
      * switching between display modes
      * navigating to another page in non-continuous mode */
+// Render-path perf (#4 + #2): layout epoch — bumped by EVERY completed Relayout, the sole
+// writer of pageInfo->pos (CopyDocumentLayoutToPageInfo is called only from Relayout).
+// Readers key derived caches on it (Canvas preview-rects cache, AutoScroll skip-repaint
+// snapshot), so any layout change — zoom, rotation, display mode, trim, document switch,
+// media-box relayout — invalidates them. External linkage; users declare `extern int`.
+int gPageLayoutEpoch = 0;
+
 void DisplayModel::Relayout(float newZoomVirtual, int newRotation) {
     ReportIf(!pagesInfo);
     if (!pagesInfo) {
@@ -1642,6 +1649,7 @@ void DisplayModel::Relayout(float newZoomVirtual, int newRotation) {
     canvasSize = layout.canvasSize;
     zoomReal = layout.zoomReal;
     CopyDocumentLayoutToPageInfo(this, layout);
+    ++gPageLayoutEpoch; // #4/#2: page positions changed — invalidate derived layout caches
 
     ApplyViewportCrop();
 }
